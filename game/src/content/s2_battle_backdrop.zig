@@ -6,6 +6,8 @@ pub const secondary_projection = @import("s2_battle_secondary.zig");
 pub const light = @import("s2_battle_light.zig");
 pub const topology = @import("s2_battle_topology.zig");
 
+pub const layout = @import("s2_actor_page_layout.zig");
+
 pub const Layer = enum { terrain, secondary };
 pub const Span = struct { source: u32, offset: u32, bytes: u32 };
 pub const Resource = struct { span: Span, source_id: u8 };
@@ -90,6 +92,7 @@ pub const Material = struct {
     native_topology: ?topology.Proof = null,
     native_secondary: ?secondary_projection.Proof = null,
     native_light: ?light.Source = null,
+    actor_pages: ?layout.Prefix = null,
 
     pub fn filename(m: *const Material, buffer: []u8) ![]const u8 {
         return std.fmt.bufPrint(buffer, "backdrop-{d}-{d}-{x}.bin", .{ m.region, m.area, m.source });
@@ -124,6 +127,12 @@ pub const Material = struct {
             const cells = m.native_cells orelse return error.UnboundS2TerrainLighting;
             if (m.native_topology == null) return error.UnboundS2TerrainLighting;
             try s.validate(cells.initializer_code);
+        }
+        if (m.actor_pages) |p| {
+            if (m.native_topology == null or p.terrain.count != m.terrain.pages.len or p.terrain.flags != m.terrain.flags or
+                p.secondary.count != m.secondary.pages.len or p.secondary.flags != m.secondary.flags or
+                (p.decoration == null) != (m.decoration == null)) return error.UnboundS2ActorPageLayout;
+            _ = try p.open();
         }
         if (m.decoration) |d| {
             if (d.group == 0 or d.sprite_section == 0 or d.list == 0 or d.placements.len == 0 or d.placements.len > 24) return error.UnboundS2Backdrop;

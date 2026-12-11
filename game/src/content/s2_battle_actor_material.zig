@@ -17,10 +17,13 @@ pub const Identity = union(enum) {
         };
     }
 };
+pub const Sheet = @import("s2_actor_page_layout.zig").Sheet;
+pub const Sample = struct { uv: [2]u8, page: u8, clut: u8 };
 pub const Part = struct {
     origin: [2]i16, // original signed dx/dy; no recentering
     size: [2]u16,
     word_offset: u32, // tightly packed part, native row order
+    native: ?Sample = null, // original +4/+5 UV and +8/+9 page/CLUT, not the tight pixel offset
     flags: u8, // original subpiece +10; H/V are already applied to sampling
 };
 pub const Piece = struct {
@@ -37,6 +40,7 @@ pub const Material = struct {
     word_hash: Digest,
     word_count: u32,
     pieces: []const Piece,
+    sheet: ?Sheet = null, // no page allocation may be inferred from an old cropped atlas
 
     pub fn checkEnemy(m: *const Material, exact: Enemy) !void {
         if (m.identity != .enemy or !std.meta.eql(m.identity.enemy, exact)) return error.StaleS2ActorMaterial;
@@ -75,6 +79,11 @@ pub const Material = struct {
             m.pieces.len > 256 or m.word_count == 0 or m.word_count > 4 * 1024 * 1024 or
             std.mem.allEqual(u8, &m.source_hash, 0) or std.mem.allEqual(u8, &m.word_hash, 0))
             return error.StaleS2ActorMaterial;
+        if (m.sheet) |sheet| {
+            if (sheet.count == 0 or sheet.count > @import("s2_actor_page_layout.zig").max_sheet_pages or
+                sheet.flags & 31 == 0 or (sheet.flags & 0xe0 != 0x20 and sheet.flags & 0xe0 != 0x40))
+                return error.StaleS2ActorMaterial;
+        }
         var next_word: u64 = 0;
         for (m.pieces, 0..) |p, i| {
             if (p.row & 3 != 0 or p.row == 0 or @as(u64, p.row) + 20 > m.source_bytes or
@@ -85,6 +94,12 @@ pub const Material = struct {
             for (p.parts) |part| {
                 if (part.word_offset != next_word or part.size[0] == 0 or part.size[0] > 128 or
                     part.size[1] == 0 or part.size[1] > 128) return error.StaleS2ActorMaterial;
+                if (m.sheet) |sheet| {
+                    const sample = part.native orelse return error.StaleS2ActorMaterial;
+                    if (sample.page >= sheet.count or sample.clut >= (sheet.flags & 31) or
+                        @as(u16, sample.uv[0]) + part.size[0] > 128 or @as(u16, sample.uv[1]) + part.size[1] > 128)
+                        return error.StaleS2ActorMaterial;
+                } else if (part.native != null) return error.StaleS2ActorMaterial;
                 next_word += @as(u32, part.size[0]) * part.size[1];
                 for (0..2) |axis| {
                     min[axis] = @min(min[axis], part.origin[axis]);
@@ -161,4 +176,25 @@ test "checked piece ID and signed origin do not alias another active bank" {
     try std.testing.expectError(error.UnboundS2ActorPiece, asset.partWords(0, 0));
     try std.testing.expectEqualSlices(u8, &bytes, try asset.partWords(23, 0));
     try std.testing.expectError(error.InvalidS2ActorWords, Loaded.open(&m, &.{ 0x01, 0, 0, 0 }));
+}
+
+test "original offsets and palette/page aliases are optional together, not guessed from size" {
+    const id: Active = .{ .cid = 1, .lba = 91212, .extent = 0x100, .section = 0x80 };
+    var part = [_]Part{.{ .origin = .{ -2, 1 }, .size = .{ 2, 1 }, .word_offset = 0, .flags = 0, .native = .{ .uv = .{ 72, 80 }, .page = 1, .clut = 1 } }};
+    const pieces = [_]Piece{.{ .id = 23, .row = 0x30, .origin = .{ -2, 1 }, .size = .{ 2, 1 }, .parts = &part }};
+    var m = Material{ .identity = .{ .active = id }, .source_bytes = id.extent, .source_hash = hash("test source"), .word_hash = hash("test word"), .word_count = 2, .pieces = &pieces, .sheet = .{ .count = 2, .flags = 0x22 } };
+    try m.validate();
+    part[0].native.?.clut = 2;
+    try std.testing.expectError(error.StaleS2ActorMaterial, m.validate());
+    part[0].native.?.clut = 1;
+    part[0].native.?.page = 2;
+    try std.testing.expectError(error.StaleS2ActorMaterial, m.validate());
+    part[0].native.?.page = 1;
+    part[0].native.?.uv[0] = 127;
+    try std.testing.expectError(error.StaleS2ActorMaterial, m.validate());
+    part[0].native.?.uv[0] = 72;
+    m.sheet = null;
+    try std.testing.expectError(error.StaleS2ActorMaterial, m.validate());
+    part[0].native = null;
+    try m.validate();
 }

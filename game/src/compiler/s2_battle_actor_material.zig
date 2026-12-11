@@ -46,6 +46,10 @@ fn decode(scratch: std.mem.Allocator, arena: std.mem.Allocator, data: []const u8
     var bank = try source.parseRelocatedSection(scratch, data, base, section);
     defer bank.deinit(scratch);
     if (bank.pieces.len == 0 or bank.pieces.len > 256) return error.InvalidS2ActorMaterialSource;
+    const sheet: ?wire.Sheet = if (bank.c_count <= forms.backdrop.layout.max_sheet_pages)
+        .{ .count = bank.c_count, .flags = flags }
+    else
+        null;
     const rows = try off(data, base, try word(data, @as(usize, section) + 24), bank.pieces.len * 20);
 
     var pixels: std.ArrayList(u8) = .empty;
@@ -59,7 +63,7 @@ fn decode(scratch: std.mem.Allocator, arena: std.mem.Allocator, data: []const u8
         var low: [2]i32 = @splat(std.math.maxInt(i32));
         var high: [2]i32 = @splat(std.math.minInt(i32));
         for (parts, subpieces) |*part, src| {
-            part.* = .{ .origin = .{ src.dx, src.dy }, .size = .{ src.width, src.height }, .word_offset = @intCast(pixels.items.len / 2), .flags = src.source_flags };
+            part.* = .{ .origin = .{ src.dx, src.dy }, .size = .{ src.width, src.height }, .word_offset = @intCast(pixels.items.len / 2), .flags = src.source_flags, .native = if (sheet != null) .{ .uv = .{ src.u, src.v }, .page = src.page_idx, .clut = src.clut_idx } else null };
             for (0..2) |axis| {
                 low[axis] = @min(low[axis], part.origin[axis]);
                 high[axis] = @max(high[axis], @as(i32, part.origin[axis]) + part.size[axis]);
@@ -84,6 +88,7 @@ fn decode(scratch: std.mem.Allocator, arena: std.mem.Allocator, data: []const u8
         .identity = id,
         .source_bytes = std.math.cast(u32, data.len) orelse return error.InvalidS2ActorMaterialSource,
         .source_hash = wire.hash(data),
+        .sheet = sheet,
         .word_hash = wire.hash(pixels.items),
         .word_count = @intCast(pixels.items.len / 2),
         .pieces = try pieces.toOwnedSlice(arena),

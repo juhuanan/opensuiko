@@ -38,7 +38,14 @@ pub fn validNormalRow(d: Drop) bool {
     return eligibility(@fromBackingInt(@intCast(d.category())), d.item) == .ordinary;
 }
 
-pub const Preload = struct { local_id: u8, enemy_offset: usize, graphics_offset: usize };
+pub const Preload = struct {
+    local_id: u8,
+    enemy_offset: usize,
+    graphics_offset: usize,
+    /// Actual source section+4/+5 even when not a playable enemy. C8090
+    /// registers every preload in source order, not only occupied compacts.
+    sheet: ?backdrop.layout.Sheet = null,
+};
 pub const Formation = struct {
     declared_enemies: u8,
     /// SLUS 800BADD0: layout+20 is consulted before *each* ordinary

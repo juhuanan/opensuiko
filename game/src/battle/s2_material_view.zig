@@ -282,3 +282,127 @@ pub const AreaLit = struct {
         s.* = undefined;
     }
 };
+
+/// Resident MAIN sprites over the existing lit battlefield material, on a
+/// 320x240 surface. Alpha-zero palette words leave the previous layer intact.
+/// No final framebuffer, prop, shadow, child-effect or fade acknowledgment.
+pub const ActorStage = struct {
+    const source = form.actor_submission;
+    pub const Prior = form.actor_pages.Prior;
+    pub const Placement = struct {
+        actor: u8,
+        part: u8,
+        piece: u8,
+        slot: u8,
+        clut: u8,
+        depth: u16,
+        shape: source.Quad,
+
+        fn first(_: void, a: Placement, b: Placement) bool {
+            // Primary mesh is linked at main slot 505. All admitted ordinary
+            // main actors are 7..498. C513C submits party then enemies. A
+            // main bucket prepends; within each actor, reverse submission
+            // of its subpieces leaves their authored forward drawing order.
+            if (a.depth != b.depth) return a.depth > b.depth;
+            if (a.actor != b.actor) return a.actor > b.actor;
+            return a.part < b.part;
+        }
+    };
+    const Primitive = struct {
+        placement: Placement,
+        pixels: Part,
+        fn first(_: void, a: Primitive, b: Primitive) bool {
+            return Placement.first({}, a.placement, b.placement);
+        }
+    };
+    const Row = struct {
+        pose: source.Neutral,
+        center: [2]i16,
+        depth: u16,
+        axes: [2]u16,
+    };
+    const Setup = struct {
+        scene: form.Scene,
+        pages: form.actor_pages.Bindings,
+        rows: [12]Row = undefined,
+    };
+    owner: *const Primary,
+    asset_owner: *const form.Assets,
+    prior: *const Prior,
+    initial: Prior,
+    physical_party: [2]u8,
+    primitives: []Primitive,
+    allocator: std.mem.Allocator,
+
+    fn setup(primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets, prior: *const Prior) !Setup {
+        try primary.plan.ensureLive(h, q, request, assets);
+        const scene = try form.describe(h, q, request);
+        var out = Setup{ .scene = scene, .pages = try form.actor_pages.Bindings.allocate(h, q, &scene, prior) };
+        const camera = q.cam.sample();
+        const z = std.math.cast(i16, camera.focus[2]) orelse return error.UnboundS2ActorScale;
+        const focus = primary.plan.projection.vertex(.{ 0, 0, z });
+        for (scene.items(), 0..) |_, i| {
+            const id: u8 = @intCast(i);
+            const pose = try source.selectNeutral(h, q, request, id);
+            const anchor = try primary.plan.actorAnchor(h, q, request, assets, id);
+            if (!std.meta.eql(anchor.world, pose.world) or anchor.depth < 7 or anchor.depth > 498) return error.UnboundS2ActorSubmission;
+            out.rows[i] = .{ .pose = pose, .center = anchor.centered, .depth = anchor.depth, .axes = try source.scale(focus.sz, camera.scale[0], pose.base, pose.zoom_q12) };
+        }
+        return out;
+    }
+    fn placement(s: *const Setup, actor: u8, part: u8) !Placement {
+        if (actor >= s.scene.len) return error.StaleS2ActorSubmission;
+        const row = s.rows[actor];
+        const piece = s.scene.actors[actor].piece;
+        if (part >= piece.parts.len) return error.StaleS2ActorSubmission;
+        const sub = piece.parts[part];
+        const slot = try s.pages.slot(actor, sub);
+        const shape = try source.quad(row.center, sub, try form.page_layout.bias(slot), row.axes, row.pose.flip);
+        if (shape.sampling != .tight) return error.UnboundS2ActorPacketSampling;
+        return .{ .actor = actor, .part = part, .piece = piece.id, .slot = slot, .clut = sub.native.?.clut, .depth = row.depth, .shape = shape };
+    }
+
+    pub fn load(a: std.mem.Allocator, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets, prior: *const Prior) !ActorStage {
+        const s = try setup(primary, h, q, request, assets, prior);
+        var list: std.ArrayList(Primitive) = .empty;
+        defer list.deinit(a);
+        errdefer for (list.items) |p| p.pixels.deinit();
+        for (s.scene.items()) |actor| {
+            try list.ensureUnusedCapacity(a, actor.piece.parts.len);
+            for (0..actor.piece.parts.len) |sub| {
+                const loc = try placement(&s, actor.compact, @intCast(sub));
+                const pixels = try Part.load(a, &s.scene, assets, actor.compact, sub);
+                list.appendAssumeCapacity(.{ .placement = loc, .pixels = pixels });
+            }
+        }
+        std.mem.sort(Primitive, list.items, {}, Primitive.first);
+        return .{ .owner = primary, .asset_owner = assets, .prior = prior, .initial = prior.*, .physical_party = h.saved.?.physical_slots, .primitives = try list.toOwnedSlice(a), .allocator = a };
+    }
+    fn ensureLive(s: *const ActorStage, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
+        if (primary != s.owner or assets != s.asset_owner or !std.meta.eql(s.prior.*, s.initial) or h.saved == null or !std.meta.eql(s.physical_party, h.saved.?.physical_slots))
+            return error.StaleS2ActorSubmission;
+        const current = try setup(primary, h, q, request, assets, s.prior);
+        for (s.primitives) |row| {
+            const previous = row.placement;
+            if (!std.meta.eql(previous, try placement(&current, previous.actor, previous.part))) return error.StaleS2ActorSubmission;
+        }
+    }
+    pub fn draw(s: *const ActorStage, lit: *const AreaLit, primary: *const Primary, secondary: *const Secondary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
+        // Validate every actor before drawing even the first backdrop tile.
+        try s.ensureLive(primary, h, q, request, assets);
+        try lit.draw(primary, secondary, h, q, request, assets);
+        for (s.primitives) |row| {
+            const p = row.placement.shape;
+            const w = @as(i32, p.xy[3][0]) - p.xy[0][0];
+            const ht = @as(i32, p.xy[3][1]) - p.xy[0][1];
+            // For this positive unit-sampling contract, the cropped native
+            // UV deltas exactly equal screen extents. No texture stretching.
+            rl.drawTextureRec(row.pixels.texture.handle, .{ .x = 0, .y = 0, .width = @floatFromInt(w), .height = @floatFromInt(ht) }, .{ .x = @floatFromInt(@as(i32, p.xy[0][0]) + 160), .y = @floatFromInt(@as(i32, p.xy[0][1]) + 120) }, .white);
+        }
+    }
+    pub fn deinit(s: *ActorStage) void {
+        for (s.primitives) |p| p.pixels.deinit();
+        s.allocator.free(s.primitives);
+        s.* = undefined;
+    }
+};

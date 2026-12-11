@@ -190,6 +190,24 @@ pub fn produce(arena: std.mem.Allocator, io: std.Io, battle_dir: std.Io.Dir, dat
     return m;
 }
 
+fn actorPages(s: Source, bg: u32, terrain: wire.Texture, secondary: wire.Texture, d: ?wire.Decoration) !?wire.layout.Prefix {
+    const flags = try ps.readU32(s.data, bg);
+    // C6B5C may enqueue an extra secondary at flag 2. No stage other
+    // than the certified ordinary 0x51 queue may use this prefix.
+    if (flags != 0x51) return null;
+    const decorator: ?wire.layout.Sheet = if (d) |placement| header: {
+        const bytes = try s.span(placement.sprite_section, 6);
+        break :header .{ .count = bytes[4], .flags = bytes[5] };
+    } else null;
+    const prefix: wire.layout.Prefix = .{
+        .terrain = .{ .count = @intCast(terrain.pages.len), .flags = terrain.flags },
+        .secondary = .{ .count = @intCast(secondary.pages.len), .flags = secondary.flags },
+        .decoration = decorator,
+    };
+    _ = try prefix.open();
+    return prefix;
+}
+
 fn project(arena: std.mem.Allocator, data: []const u8, base: u32, region: u8, area: u8, bg: u32, source_digest: [32]u8, bytes: *std.ArrayList(u8)) !wire.Material {
     const s = Source{ .data = data, .base = base };
     const terrain = try texture(arena, s, try s.pointer(bg + 8), bytes);
@@ -222,6 +240,7 @@ fn project(arena: std.mem.Allocator, data: []const u8, base: u32, region: u8, ar
         .native_cells = native_cells,
         .native_topology = native_topology,
         .native_secondary = native_secondary,
+        .actor_pages = if (native_topology != null) actorPages(s, bg, terrain, secondary, dec) catch null else null,
         .native_light = if (native_topology != null and native_cells != null) @import("s2_battle_light.zig").read(data, base, bg, native_cells.?.initializer_code) catch null else null,
     };
     _ = try wire.Ready.open(&m, bytes.items);

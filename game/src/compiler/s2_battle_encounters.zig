@@ -186,7 +186,16 @@ pub const Encounter = struct {
             if (id > self.enemy_count or id >= 128) return error.InvalidS2Preload;
             const record = try self.bank.ptr(self.enemies + @as(usize, id) * 4);
             _ = try self.bank.span(record, 0xc0);
-            setup.preloads[i] = .{ .local_id = id, .enemy_offset = record, .graphics_offset = try self.bank.ptr(record + 0xbc) };
+            const graphics = try self.bank.ptr(record + 0xbc);
+            const header = self.bank.span(graphics, 32) catch null;
+            const sheet: ?wire.backdrop.layout.Sheet = if (header) |s| switch (s[5] & 0xe0) {
+                0x20, 0x40, 0x80 => if (s[4] != 0 and s[4] <= wire.backdrop.layout.max_sheet_pages and s[5] & 31 != 0)
+                    .{ .count = s[4], .flags = s[5] }
+                else
+                    null,
+                else => null,
+            } else null;
+            setup.preloads[i] = .{ .local_id = id, .enemy_offset = record, .graphics_offset = graphics, .sheet = sheet };
         }
         var formation_data: Formation = .{ .setup = setup, .record_offset = off, .native_flags = try self.bank.word(off + 16), .slots = @splat(null) };
         for (slots, 0..) |id, i| {

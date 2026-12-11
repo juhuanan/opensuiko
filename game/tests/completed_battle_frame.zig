@@ -674,3 +674,171 @@ test "ordinary source lighting refuses older valid projected material with no no
     };
     try std.testing.expectEqual(@as(usize, 2), count);
 }
+
+const ActorStageProbe = struct {
+    dir: std.Io.Dir,
+    seen: u8 = 0,
+    hashes: [2][32]u8 = undefined,
+
+    fn inspect(raw: *anyopaque, q: *Resident, h: *const Resident.loss_phase.Handoff, request: frames.Request) anyerror!void {
+        const self: *ActorStageProbe = @ptrCast(@alignCast(raw));
+        const a = std.testing.allocator;
+        const vb = q.source.b.area.region == 1;
+        const before = q.draws.*;
+        const history = q.ordinal;
+        const scene = try material.describe(h, q, request);
+        var assets = try material.Assets.load(&scene, io, self.dir, a);
+        defer assets.deinit();
+        var primary = try fv.Primary.load(a, h, q, request, &assets);
+        defer primary.deinit();
+        var secondary = try fv.Secondary.load(a, &primary, h, q, request, &assets);
+        defer secondary.deinit();
+        var prior = material.terrain_light.Prior.afterGraphicsReset();
+        var lit = try fv.AreaLit.load(a, &primary, h, q, request, &assets, &prior);
+        defer lit.deinit();
+        var initial: fv.ActorStage.Prior = .{};
+        try std.testing.expectError(error.UnboundS2ActorPagePrior, fv.ActorStage.load(a, &primary, h, q, request, &assets, &initial));
+        initial = .afterGraphicsReset(q, request.generation, request.visit + 1);
+        try std.testing.expectError(error.StaleS2ActorPagePrior, fv.ActorStage.load(a, &primary, h, q, request, &assets, &initial));
+        // Original controlled party supplied to the numerical list. Source
+        // physical save order determines PLAY allocation, not current HP.
+        initial = .afterGraphicsReset(q, request.generation, request.visit);
+        var stage = try fv.ActorStage.load(a, &primary, h, q, request, &assets, &initial);
+        defer stage.deinit();
+        try std.testing.expectEqual(if (vb) @as(usize, 5) else 6, stage.primitives.len);
+        var stale = request;
+        stale.generation += 1;
+        try std.testing.expectError(error.StaleS2MaterialPublication, stage.draw(&lit, &primary, &secondary, h, q, stale, &assets));
+        const saved = initial.reset;
+        initial.reset = null;
+        try std.testing.expectError(error.StaleS2ActorSubmission, stage.draw(&lit, &primary, &secondary, h, q, request, &assets));
+        initial.reset = saved;
+        try std.testing.expectEqual(if (vb) [2]u8{ 0, 1 } else [2]u8{ 1, 4 }, stage.physical_party);
+        const canvas_tex = try platform.loadPointCanvas(320, 240);
+        defer rl.unloadRenderTexture(canvas_tex);
+        rl.beginTextureMode(canvas_tex);
+        {
+            defer rl.endTextureMode();
+            rl.clearBackground(.blank);
+            try lit.draw(&primary, &secondary, h, q, request, &assets);
+        }
+        var base = try rl.loadImageFromTexture(canvas_tex.texture);
+        defer rl.unloadImage(base);
+        rl.imageFlipVertical(&base);
+        const terrain: [*]const [4]u8 = @ptrCast(base.data);
+        const want = try a.dupe([4]u8, terrain[0 .. 320 * 240]);
+        defer a.free(want);
+        // Independent original source rows + raw page-allocation/camera
+        // replay. Columns are compact, subpiece, physical texture slot,
+        // upper-left/visible extent and main OT. Prior GL terrain is kept
+        // under all transparent source words. Neither dimensions nor offsets
+        // here are copied from our new Quad or its sorting implementation.
+        const Check = struct { id: u8, part: u8, slot: u8, x: u16, y: u16, w: u8, ht: u8, depth: u16 };
+        const jo = Check{ .id = 1, .part = 0, .slot = 15, .x = 171, .y = 169, .w = 55, .ht = 48, .depth = 113 };
+        const ri = Check{ .id = 0, .part = 0, .slot = 11, .x = 127, .y = 169, .w = 48, .ht = 48, .depth = 111 };
+        const expected: []const Check = if (vb) &.{
+            .{ .id = 4, .part = 0, .slot = 18, .x = 150, .y = 81, .w = 32, .ht = 64, .depth = 145 },
+            .{ .id = 3, .part = 0, .slot = 22, .x = 92, .y = 84, .w = 48, .ht = 63, .depth = 142 },
+            .{ .id = 2, .part = 0, .slot = 18, .x = 48, .y = 87, .w = 32, .ht = 64, .depth = 140 },
+            jo,
+            ri,
+        } else &.{
+            .{ .id = 3, .part = 0, .slot = 17, .x = 142, .y = 89, .w = 40, .ht = 56, .depth = 145 },
+            .{ .id = 3, .part = 1, .slot = 18, .x = 142, .y = 105, .w = 48, .ht = 32, .depth = 145 },
+            .{ .id = 2, .part = 0, .slot = 20, .x = 48, .y = 87, .w = 32, .ht = 64, .depth = 140 },
+            .{ .id = 2, .part = 1, .slot = 21, .x = 48, .y = 87, .w = 16, .ht = 40, .depth = 140 },
+            jo,
+            ri,
+        };
+        for (stage.primitives, expected) |draw, ref| {
+            const p = draw.placement;
+            try std.testing.expect(p.actor == ref.id and p.part == ref.part and p.slot == ref.slot and p.depth == ref.depth);
+            try std.testing.expect(p.shape.xy[0][0] + 160 == ref.x and p.shape.xy[0][1] + 120 == ref.y and
+                p.shape.xy[3][0] - p.shape.xy[0][0] == ref.w and p.shape.xy[3][1] - p.shape.xy[0][1] == ref.ht);
+            const src = try assets.actor(&scene, ref.id);
+            const piece = scene.actors[ref.id].piece;
+            const words = try src.partWords(piece.id, ref.part);
+            for (0..ref.ht) |y| for (0..ref.w) |x| {
+                const i = (y * piece.parts[ref.part].size[0] + x) * 2;
+                const word = std.mem.readInt(u16, words[i..][0..2], .little);
+                if (word != 0) want[(y + ref.y) * 320 + x + ref.x] = MaterialProbe.rgba(word);
+            };
+        }
+        rl.beginTextureMode(canvas_tex);
+        {
+            defer rl.endTextureMode();
+            rl.clearBackground(.blank);
+            try stage.draw(&lit, &primary, &secondary, h, q, request, &assets);
+        }
+        var image = try rl.loadImageFromTexture(canvas_tex.texture);
+        defer rl.unloadImage(image);
+        rl.imageFlipVertical(&image);
+        const stage_px: [*]const [4]u8 = @ptrCast(image.data);
+        try std.testing.expectEqualSlices([4]u8, want, stage_px[0 .. 320 * 240]);
+        // Original CLUT samples are independent of this package. The two
+        // enemy banks and the uncovered underlying terrain differ by area.
+        const samples: []const [3]u16 = if (vb) &.{ .{ 151, 198, 0x14e7 }, .{ 194, 185, 0x7de8 }, .{ 56, 137, 0x30e4 }, .{ 107, 99, 0x35ad }, .{ 158, 131, 0x30e4 } } else &.{ .{ 151, 198, 0x14e7 }, .{ 194, 185, 0x7de8 }, .{ 58, 131, 0x35ad }, .{ 160, 125, 0x35ad } };
+        for (samples) |v| try std.testing.expectEqual(MaterialProbe.rgba(v[2]), stage_px[@as(usize, v[1]) * 320 + v[0]]);
+        // Terrain uses the already-qualified port pixel-center / nearest-UV
+        // convention. Do not use the PSX integer sample for the host subpass.
+        try std.testing.expectEqual(MaterialProbe.rgba(if (vb) 0x1d2a else 0x396b), terrain[198 * 320 + 151]);
+        var changed: usize = 0;
+        for (stage_px[0 .. 320 * 240], terrain[0 .. 320 * 240]) |actual, old| if (!std.meta.eql(actual, old)) {
+            changed += 1;
+        };
+        try std.testing.expect(changed > 0);
+        Sha.hash(std.mem.sliceAsBytes(stage_px[0 .. 320 * 240]), &self.hashes[self.seen], .{});
+        std.debug.print("S2 resident actors over lit material {s}: {d} actors, {d} admitted packets, {d} changed pixels; RGBA {s}. No completed frame.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", scene.len, expected.len, changed, std.fmt.bytesToHex(self.hashes[self.seen], .lower) });
+        try std.testing.expect(before.cursor == q.draws.cursor and before.bios_state == q.draws.bios_state and history == q.ordinal and h.phase == .frame_capture and q.stage == .loss_cleanup);
+        self.seen += 1;
+    }
+};
+
+test "ordinary native actor stage draws two source loss rosters on lit areas without completing capture" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const p = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_ACTOR_STAGE") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer a.free(p);
+    var d = try std.Io.Dir.cwd().openDir(io, p, .{});
+    defer d.close(io);
+    var dir = try d.openDir(io, "battle", .{});
+    defer dir.close(io);
+    const ctx = try CGL.start();
+    defer CGL.stop(ctx);
+    var probe = ActorStageProbe{ .dir = dir };
+    try @import("s2_ordinary_enemy_contact.zig").observeLossCapture(.{ .context = &probe, .materials = ActorStageProbe.inspect });
+    try std.testing.expect(probe.seen == 2 and !std.mem.eql(u8, &probe.hashes[0], &probe.hashes[1]));
+}
+
+test "ordinary native actor stage keeps prior cropped-only actors valid but cannot place them as native submissions" {
+    const a = std.testing.allocator;
+    const p = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_PREVIOUS_ACTOR_STAGE") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer a.free(p);
+    var d = try std.Io.Dir.cwd().openDir(io, p, .{});
+    defer d.close(io);
+    var dir = try d.openDir(io, "battle", .{});
+    defer dir.close(io);
+    const bytes = try dir.readFileAlloc(io, "trial.zon", a, .limited(8 * 1024 * 1024));
+    defer a.free(bytes);
+    var parsed = try battle.load(a, bytes);
+    defer parsed.deinit();
+    const cat = parsed.value.s2_ordinary_formations orelse return error.NoOldFormations;
+    var count: usize = 0;
+    for (cat.active_programs) |*actor| if (actor.material) |*old| {
+        try std.testing.expect(old.sheet == null);
+        const loaded = try wf.actor_material.Loaded.load(old, io, dir, a);
+        defer a.free(loaded.bytes);
+        for (old.pieces) |x| for (x.parts) |s| try std.testing.expect(s.native == null);
+        count += 1;
+    };
+    try std.testing.expect(count == 2);
+    for (cat.areas) |area| for (area.grounds) |g| if (g.material) |s| {
+        try std.testing.expect(s.native_light != null and s.actor_pages == null);
+    };
+}
