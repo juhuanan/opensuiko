@@ -1609,6 +1609,12 @@ test "actual resident loss callbacks fade and write the two defeated physical pa
 const loss_handoff = @import("s2_loss_handoff.zig");
 const ResidentScope = enum { first_list, second_input, defeat_request, defeat_callback };
 fn runResidentCases(scope: ResidentScope) !void {
+    return runResidentCasesObserved(scope, null);
+}
+pub fn observeLossCapture(observer: loss_handoff.Observer) !void {
+    return runResidentCasesObserved(.defeat_callback, observer);
+}
+fn runResidentCasesObserved(scope: ResidentScope, observer: ?loss_handoff.Observer) !void {
     const want_menu = scope != .first_list;
     const want_loss = scope == .defeat_request or scope == .defeat_callback;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1638,7 +1644,8 @@ fn runResidentCases(scope: ResidentScope) !void {
         for ([_][2]u32{ .{ 0x800bac20, 0xa05027c0 }, .{ 0x800c9dcc, 0x0c0325e9 }, .{ 0x800c9de8, 0xa043006a }, .{ 0x800bbfc4, 0x90622177 }, .{ 0x800bc00c, 0x90622172 }, .{ 0x800bc01c, 0x8c622190 }, .{ 0x800bc038, 0x0c02bdc1 }, .{ 0x800bc044, 0x0c023c1d }, .{ 0x800bc054, 0x906427c0 }, .{ 0x800bc05c, 0x0c024b09 } }) |r|
             try std.testing.expectEqual(r[1], std.mem.readInt(u32, slus[r[0] - base ..][0..4], .little));
     }
-    const handoff_inputs: ?loss_handoff.Inputs = if (scope == .defeat_callback) try loss_handoff.Inputs.fromOriginal(a, s.all, slus, overlays) else null;
+    var handoff_inputs: ?loss_handoff.Inputs = if (scope == .defeat_callback) try loss_handoff.Inputs.fromOriginal(a, s.all, slus, overlays) else null;
+    if (handoff_inputs) |*bound| bound.observer = observer;
     const ko = battle.s2_ko_playback;
     const ph = battle.s2_contact;
     const ah = battle.actor_host;

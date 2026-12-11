@@ -5,6 +5,7 @@ const std = @import("std");
 pub const io = @import("s2_loss_requests.zig");
 pub const party = @import("s2_loss_party.zig");
 pub const lights = @import("s2_loss_lighting.zig");
+pub const frames = @import("s2_loss_frame.zig");
 
 const same = std.meta.eql;
 const phase7: u32 = 0x800bc118;
@@ -159,6 +160,17 @@ pub const Handoff = struct {
             return error.StaleS2LossPhase;
         try h.lighting.capture(q);
         try h.fade.post(h.binding, frame);
+    }
+    /// Inspect the suspended transfer, without disposing anything, mutating
+    /// audio/RNG or acknowledging any pixels. The native render posthook for
+    /// this very callback has *not* happened yet.
+    pub fn pendingFrame(h: *const Handoff, q: anytype, frame: u32) !frames.Request {
+        try h.check(q);
+        const saved = h.saved orelse return error.StaleS2LossPhase;
+        if (h.phase != .frame_capture or q.stage != .loss_cleanup or h.returned_zero != frame or q.ordinal == std.math.maxInt(u32) or
+            frame != q.ordinal + 1 or h.fade.layer == null or h.fade.layer.?.frame != q.ordinal or saved.frame != frame or
+            !same(saved.stamp, try stamp(q)) or q.source.phase != .disposed or q.source.count != 0) return error.StaleS2LossPhase;
+        return .{ .attempt = q, .handoff = h, .visit = h.binding.visit, .generation = h.binding.generation, .callback = frame, .previous_submission = q.ordinal };
     }
     /// Resume BB458 after its owned main actually returned zero. Missing
     /// audio or a stale party RAM borrow cannot release the subsequent

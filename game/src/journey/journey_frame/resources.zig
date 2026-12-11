@@ -96,7 +96,7 @@ pub const Resources = struct {
     effect_atlas: ?rl.Texture2D = null,
     floor: rl.Texture2D,
     battle_ground: ?rl.Texture2D = null,
-    canvas: rl.RenderTexture2D,
+    canvas: raylib_app.completed_canvas.Canvas,
     outgoing_canvas: rl.RenderTexture2D,
     field_canvas: rl.RenderTexture2D,
     war_renderer: WarRenderer,
@@ -200,10 +200,10 @@ pub const Resources = struct {
         };
         errdefer if (battle_ground) |ground| rl.unloadTexture(ground);
 
-        const canvas = try raylib_app.loadPointCanvas(640, 480);
-        errdefer rl.unloadRenderTexture(canvas);
+        var canvas = try raylib_app.completed_canvas.Canvas.init(640, 480);
+        errdefer canvas.deinit();
 
-        const outgoing_canvas = try raylib_app.loadPointCanvas(canvas.texture.width, canvas.texture.height);
+        const outgoing_canvas = try raylib_app.loadPointCanvas(canvas.gpu.texture.width, canvas.gpu.texture.height);
         errdefer rl.unloadRenderTexture(outgoing_canvas);
 
         const field_canvas = try raylib_app.loadPointCanvas(512, 432);
@@ -246,7 +246,7 @@ pub const Resources = struct {
         self.war_renderer.deinit();
         rl.unloadRenderTexture(self.field_canvas);
         rl.unloadRenderTexture(self.outgoing_canvas);
-        rl.unloadRenderTexture(self.canvas);
+        self.canvas.deinit();
         if (self.battle_ground) |ground| rl.unloadTexture(ground);
         rl.unloadTexture(self.floor);
         if (self.effect_atlas) |image| rl.unloadTexture(image);
@@ -274,7 +274,7 @@ pub const Resources = struct {
 
     pub fn syncPartyBackground(self: *Resources, active: bool) !void {
         if (active) {
-            if (self.party_background == null) self.party_background = try party_view.Background.capture(self.canvas.texture);
+            if (self.party_background == null) self.party_background = try party_view.Background.capture(self.canvas.gpu.texture);
         } else if (self.party_background) |background| {
             background.deinit();
             self.party_background = null;

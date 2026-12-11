@@ -801,6 +801,12 @@ pub fn build(b: *std.Build) !void {
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
     _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load" }, false);
     _ = r.addTest(s2_slice_tests, "tests/s2_ordinary_enemy_contact.zig", &.{ "battle", "s2_ordinary_formations", "s2_status_vram" }, false);
+    // Real software OpenGL target, not a window/original executable. Opt in
+    // separately from the portable numerical/field suite.
+    const draw_frame_test = r.addTest(b.step("test-frame-capture", "Check completed scene readback on a windowless graphics backend"), "tests/completed_battle_frame.zig", &.{ "raylib", "raylib_app", "platform_views", "ui", "battle", "field", "s2_ordinary_formations", "s2_status_vram" }, false);
+    draw_frame_test.root_module.linkLibrary(raylib.artifact("raylib"));
+    if (r.target.result.os.tag == .macos) draw_frame_test.root_module.linkFramework("OpenGL", .{});
+
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);

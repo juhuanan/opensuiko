@@ -650,19 +650,22 @@ pub const Presentation = struct {
                 rl.beginTextureMode(res.outgoing_canvas);
                 defer rl.endTextureMode();
                 rl.clearBackground(.black);
-                rl.drawTextureRec(res.canvas.texture, frame_source, .{ .x = 0, .y = 0 }, .white);
+                rl.drawTextureRec(res.canvas.gpu.texture, frame_source, .{ .x = 0, .y = 0 }, .white);
             }
             if (self.has_battle_field_frame) self.fade = .{} else self.fade.begin();
         }
         self.presented_mode = next_mode;
         {
-            rl.beginTextureMode(res.canvas);
-            defer rl.endTextureMode();
+            // Commit the actual scene target only after every draw succeeds.
+            // This is the port canvas, not an S2 resident's native draw page.
+            const pass = try res.canvas.begin(null, if (scene == .battle) .{ .shared_battle = &state.combat } else .{ .journey_scene = state });
+            errdefer res.canvas.abort(pass);
             rl.clearBackground(.black);
             try drawActiveScene(&context, boot_state, state, title, res, scene);
             if (self.has_battle_field_frame and scene == .battle and state.combat.phase == .entering) {
                 if (battle_entrance.wipeRadius(state.combat.camera_ticks)) |radius| drawBattleWipe(res.outgoing_canvas.texture, radius);
             }
+            _ = try res.canvas.finish(pass);
         }
 
         // Keep the last valid layout through unsupported transient window sizes.
@@ -670,7 +673,7 @@ pub const Presentation = struct {
         rl.beginDrawing();
         defer rl.endDrawing();
         rl.clearBackground(.black);
-        const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.texture;
+        const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;
         rl.drawTexturePro(frame, frame_source, .{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .width = @floatFromInt(layout.width), .height = @floatFromInt(layout.height) }, .{ .x = 0, .y = 0 }, 0, .white);
         const opacity = self.fade.alpha();
         if (opacity != 0) {

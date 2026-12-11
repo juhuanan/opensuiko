@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+pub const completed_canvas = @import("completed_canvas.zig");
 
 pub fn drawTexturedQuad(atlas: rl.Texture2D, rect: rl.Rectangle, vertices: [4]rl.Vector2, tint: rl.Color, flip_y: bool) void {
     const gl = rl.gl;

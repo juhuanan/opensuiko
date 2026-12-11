@@ -12,7 +12,12 @@ const eq = std.testing.expectEqual;
 const err = std.testing.expectError;
 const same = std.meta.eql;
 
+pub const Observer = struct {
+    context: *anyopaque,
+    inspect: *const fn (*anyopaque, phase.frames.Request) anyerror!void,
+};
 pub const Inputs = struct {
+    observer: ?Observer = null,
     all: []const u8,
     directory: [2]xp.Area,
 
@@ -38,8 +43,10 @@ pub const Inputs = struct {
             .{ 0x8006d87c, 0x0c023c47 }, .{ 0x8008f20c, 0x24050002 }, .{ 0x8008f308, 0x00620018 }, .{ 0x8008f374, 0xa462122e },
             .{ 0x800bc13c, 0xa482034a }, .{ 0x800bc180, 0xa0400000 }, .{ 0x800bc1bc, 0xac602178 }, .{ 0x800cfc0c, 0xa2220000 },
             .{ 0x800d03ec, 0xac62001c }, .{ 0x800d000c, 0x92020000 }, .{ 0x800bb4d8, 0x0c02eed8 }, .{ 0x800bbc84, 0x0c01cbf4 },
-            .{ 0x800bbc98, 0xa062002c }, .{ 0x800bbca4, 0xa4400032 }, .{ 0x800bb4e0, 0x0c023ab9 }, .{ 0x8008eb28, 0x0c035c9d },
-            .{ 0x8008eb4c, 0x0c035c9d },
+            .{ 0x800bbc98, 0xa062002c }, .{ 0x800bbca4, 0xa4400032 }, .{ 0x8006d904, 0xac8200e0 }, .{ 0x8006d954, 0x0c035bc2 },
+            .{ 0x8008eaec, 0x24050240 }, .{ 0x8008eaf8, 0x24060100 }, .{ 0x8008eb0c, 0x8c4300e0 }, .{ 0x8008eb10, 0x240200c0 },
+            .{ 0x8008eb2c, 0xa7a20012 }, .{ 0x8008eb34, 0x24050300 }, .{ 0x8008eb40, 0x24020080 }, .{ 0x8008eb50, 0xa7a30010 },
+            .{ 0x800bb4e0, 0x0c023ab9 }, .{ 0x8008eb28, 0x0c035c9d }, .{ 0x8008eb4c, 0x0c035c9d },
         }) |r| try eq(r[1], std.mem.readInt(u32, exe[r[0] - base ..][0..4], .little));
         return result;
     }
@@ -162,7 +169,13 @@ pub fn verify(r: *Resident, bag: anytype, input: *const Inputs, vb: bool) !void 
     try err(error.StaleS2LossPartyMemory, r.finishDefeatCallback(phase71, &h, &w));
     try expect(!w.used and same(h.compact_ko, [2]u8{ 0, 0 }) and image[hp0] == before[hp0]);
     image[0x9490 + last_slot] ^= 1;
+    try err(error.StaleS2LossPhase, h.pendingFrame(r, phase71));
     try r.finishDefeatCallback(phase71, &h, &w);
+    const capture = try h.pendingFrame(r, phase71);
+    try eq(completed, capture.previous_submission);
+    if (input.observer) |o| try o.inspect(o.context, capture);
+    try expect(capture.attempt == @as(*const anyopaque, @ptrCast(r)) and capture.handoff == @as(*const anyopaque, @ptrCast(&h)));
+    try err(error.StaleS2LossPhase, h.pendingFrame(r, phase71 - 1));
     try expect(w.used and h.phase == .frame_capture and same(h.saved.?.physical_slots, map) and h.saved.?.frame == phase71 and same(h.compact_ko, [2]u8{ 1, 1 }));
     var expected = before;
     @memset(expected[hp0..][0..2], 0);
