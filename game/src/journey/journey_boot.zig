@@ -15,6 +15,10 @@ const field_audio = @import("field_audio");
 pub const LevelDraws = battle.systems.Draws;
 pub const ParsedSeed = new_game.Parsed;
 
+const title_ui = journey_content.title;
+// Borrow Boot's existing opening state; ordinary menu ticks do not copy a Journey.
+pub const TitleStep = struct { effect: title_ui.Effect, opening: ?*const engine.State = null };
+
 pub const Boot = struct {
     allocator: std.mem.Allocator,
     path: []u8,
@@ -45,6 +49,46 @@ pub const Boot = struct {
         if (self.hero_name_override) |old| self.allocator.free(old);
         self.hero_name_override = name;
         return state;
+    }
+
+    pub fn titleNameProfile(self: *const Boot) ?*const title_ui.native_names.Profile {
+        if (!self.bundle.s2_retail_start_origin) return null;
+        const initial = self.bundle.s2_initial_party orelse return null;
+        return if (initial.title_name_input) |*keys| keys else null;
+    }
+
+    pub fn prepareTitle(self: *const Boot) title_ui.State {
+        var state = title_ui.State.bootWithMovies();
+        state.opening_context = true;
+        state.awaiting_start = true;
+        state.setNamingDefault(self.namingDefault());
+        state.s2_name_keys = self.titleNameProfile();
+        if (state.s2_name_keys != null) {
+            // MovieSpec/attract are S1 assets. Present the port title shell
+            // until the S2 streams/BOOT scheduler have an actual owner.
+            state.phase = .title;
+            state.attract_idle_limit = 0;
+        }
+        return state;
+    }
+
+    /// The same input owner runs in the launcher and without a window.
+    /// A portable named opening is not a returned PS1 title clock sample.
+    pub fn tickTitle(self: *Boot, state: *title_ui.State, input: title_ui.Input) !TitleStep {
+        if (state.s2_name_keys != self.titleNameProfile()) return error.UnboundS2TitleProfile;
+        const before = state.*;
+        const effect = state.tick(input);
+        if (effect != .start_opening) return .{ .effect = effect };
+        errdefer state.* = before;
+        if (state.s2_name_keys != null) {
+            const draft = state.s2_named orelse return error.UnboundS2TitleName;
+            if (!std.meta.eql(draft, state.s2_name.draft) or draft.len == 0 or state.s2_prompt != .import_save or state.yes)
+                return error.UnboundS2TitleName;
+            const text = try draft.toText();
+            if (!std.mem.eql(u8, state.heroName(), text.slice())) return error.UnboundS2TitleName;
+        }
+        self.state = try self.newStateNamed(state.heroName());
+        return .{ .effect = effect, .opening = &self.state };
     }
 
     pub fn namingDefault(self: Boot) []const u8 {

@@ -22,7 +22,7 @@ const optional_games = journey.dice.games;
 pub const dice_presentation = @import("dice_presentation");
 const world_view = @import("world_view");
 pub const duel_presentation = @import("duel_presentation");
-const title = @import("pause_menu").title;
+pub const title = @import("pause_menu").title;
 
 pub const Diagnostic = struct {
     path: []const u8 = "",

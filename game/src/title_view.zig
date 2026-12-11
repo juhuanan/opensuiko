@@ -79,6 +79,12 @@ pub fn draw(state: title.State, episode_name: []const u8, context: *const ui.Con
 }
 
 pub fn drawWithMedia(state: title.State, episode_name: []const u8, context: *const ui.Context, media: ?*const Media) void {
+    // Both media and fallback callers use the same qualified S2 name UI.
+    // Do not borrow the S1 hero reel, background, or keyboard for this board.
+    if (state.phase == .hero_name and state.s2_name_keys != null) {
+        drawS2Naming(state, episode_name, context);
+        return;
+    }
     if (media) |m| {
         if (m.water != null and m.logo != null) {
             drawPS1Composition(state, episode_name, context, m);
@@ -168,6 +174,60 @@ fn drawHeroNaming(state: title.State, context: *const ui.Context, hero_spin: ?rl
     if (start_selected) rl.drawRectangle(342, 356, 98, 28, .{ .r = 212, .g = 175, .b = 55, .a = 95 });
     context.text("DEL", 188, 360, 20, if (del_selected) .gold else .ray_white);
     context.text("START", 352, 360, 20, if (start_selected) .gold else .ray_white);
+}
+
+fn drawS2Naming(state: title.State, episode_name: []const u8, context: *const ui.Context) void {
+    const profile = state.s2_name_keys.?;
+    const name = state.hero_name_buf[0..@min(state.hero_name_len, state.hero_name_buf.len)];
+    const selected = state.s2_name.position;
+    const highlight: rl.Color = .{ .r = 212, .g = 175, .b = 55, .a = 95 };
+
+    context.window(42, 32, 556, 398);
+    context.text(episode_name, 66, 50, 16, .light_gray);
+    context.text("Name your hero", 66, 76, 24, .gold);
+    context.window(250, 70, 322, 47);
+    context.text(if (name.len == 0) "_" else name, 268, 82, 20, .ray_white);
+
+    switch (state.s2_prompt) {
+        .board => {
+            context.window(68, 128, 504, 258);
+            for (profile.widths, 0..) |count, r| {
+                const y = 143 + @as(i32, @intCast(r)) * 27;
+                for (0..count) |c| {
+                    const cell = profile.cell(@intCast(r), @intCast(c)) orelse continue;
+                    const glyph = cell.glyph;
+                    const x = 92 + @as(i32, @intCast(c)) * 36;
+                    const active = selected.row == r and selected.col == c;
+                    if (active) rl.drawRectangle(x - 5, y - 2, 26, 25, highlight);
+                    const label = [_]u8{if (glyph.portable) glyph.display orelse '*' else '*'};
+                    context.text(&label, x, y, 19, if (!glyph.portable) .light_gray else if (active) .gold else .ray_white);
+                }
+            }
+            for ([_][]const u8{ "Delete", "End" }, 0..) |label, col| {
+                const x = 174 + @as(i32, @intCast(col)) * 208;
+                const active = selected.row == 8 and selected.col == col;
+                if (active) rl.drawRectangle(x - 8, 342, 94, 28, highlight);
+                context.text(label, x, 346, 20, if (active) .gold else .ray_white);
+            }
+            context.text("* Unavailable in this version", 82, 396, 14, .light_gray);
+        },
+        .confirm_name => {
+            context.window(96, 156, 448, 188);
+            context.text("Use this name?", 127, 181, 23, .ray_white);
+            context.text(if (state.yes) "> Yes     Edit" else "  Yes   > Edit", 194, 251, 22, .gold);
+        },
+        .import_save => {
+            context.window(96, 156, 448, 188);
+            context.text("Import a Suikoden I save?", 127, 181, 22, .ray_white);
+            context.text("Save import is not available yet.", 127, 220, 15, .light_gray);
+            context.text(if (state.yes) "> Yes     No" else "  Yes   > No", 194, 263, 22, .gold);
+        },
+    }
+    if (state.message.len != 0) context.text(state.message, 82, 413, 14, .gold);
+    context.text(if (state.s2_prompt == .board)
+        "Arrows / D-pad: choose   Enter / Confirm: select   Esc / Cancel: delete"
+    else
+        "Arrows / D-pad: choose   Enter / Confirm: select", 66, 447, 14, .light_gray);
 }
 
 fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *const ui.Context, m: *const Media) void {

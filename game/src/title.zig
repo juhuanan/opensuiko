@@ -1,3 +1,4 @@
+pub const native_names = @import("s2_title_name_input");
 const slots = @import("save_slots.zig");
 pub const start_label = "Start authored episode";
 pub const confirmation_label = "Start this authored episode?";
@@ -46,6 +47,7 @@ pub const Input = struct {
     confirm: bool = false,
     cancel: bool = false,
     erase: bool = false,
+    shortcut: bool = false,
     text: []const u8 = "",
     pub fn any(self: Input) bool {
         return self.up or self.down or self.left or self.right or self.confirm or self.cancel or self.erase or self.text.len != 0;
@@ -67,13 +69,20 @@ pub const State = struct {
     hero_name_buf: [max_hero_name]u8 = .{ 'T', 'i', 'r', 0, 0, 0, 0, 0 },
     hero_name_len: usize = 3,
     default_hero_name: []const u8 = "Tir",
+    // Present only for a loaded, source-qualified retail S2 name board.
+    // The ordinary title host owns this edit until the no-import handoff.
+    s2_name_keys: ?*const native_names.Profile = null,
+    s2_name: native_names.State = .{},
+    s2_prompt: enum { board, confirm_name, import_save } = .board,
+    s2_edges: u3 = 0,
+    s2_named: ?native_names.Draft = null,
     name_cursor_row: usize = 6,
     name_cursor_col: usize = 6,
     message: []const u8 = "",
     summaries: [slots.count]slots.Summary = slots.emptySummaries(),
 
     pub fn heroName(self: *const State) []const u8 {
-        if (self.hero_name_len == 0) return self.default_hero_name;
+        if (self.hero_name_len == 0 and self.s2_name_keys == null) return self.default_hero_name;
         return self.hero_name_buf[0..self.hero_name_len];
     }
 
@@ -129,7 +138,24 @@ pub const State = struct {
         }
         return .none;
     }
-    pub fn tick(self: *State, input: Input) Effect {
+    pub fn tick(self: *State, sample: Input) Effect {
+        var input = sample;
+        if (self.s2_name_keys != null) {
+            // The portable controller delivers button edges and directional
+            // navigation separately, like GAME+1120 vs direction repeat.
+            // Never let END answer the next prompt before release.
+            const held: u3 = @as(u3, @intFromBool(sample.erase or sample.cancel)) |
+                (@as(u3, @intFromBool(sample.confirm)) << 1) |
+                (@as(u3, @intFromBool(sample.shortcut)) << 2);
+            const fresh = held & ~self.s2_edges;
+            self.s2_edges = held;
+            input.erase = sample.erase and fresh & 1 != 0;
+            input.cancel = sample.cancel and fresh & 1 != 0;
+            input.confirm = fresh & 2 != 0;
+            input.shortcut = fresh & 4 != 0;
+            // Raw OS text is not a physical key on the US BOOT24 board.
+            input.text = "";
+        }
         if (input.any()) self.title_idle_ticks = 0;
         if (self.phase == .movie) {
             if (input.any()) {
@@ -143,7 +169,10 @@ pub const State = struct {
             if (input.confirm) self.awaiting_start = false;
             return .none;
         }
-        if (self.phase == .hero_name) return self.tickHeroName(input);
+        if (self.phase == .hero_name) {
+            if (self.s2_name_keys) |profile| return self.tickS2Name(profile, input);
+            return self.tickHeroName(input);
+        }
         const move_up = input.up or input.left;
         const move_down = input.down or input.right;
         if (self.phase == .episode_confirm) {
@@ -185,6 +214,14 @@ pub const State = struct {
             1 => {
                 if (self.opening_context) {
                     self.phase = .hero_name;
+                    if (self.s2_name_keys != null) {
+                        self.s2_name = .{};
+                        self.s2_named = null;
+                        self.s2_prompt = .board;
+                        self.hero_name_buf = @splat(0);
+                        self.hero_name_len = 0;
+                        return .none;
+                    }
                     self.name_cursor_row = 6;
                     self.name_cursor_col = 6;
                 } else {
@@ -193,6 +230,63 @@ pub const State = struct {
                 }
             },
             else => return .quit,
+        }
+        return .none;
+    }
+
+    // Portable selection/confirmation. No optical, original window/cursor
+    // callback, finalizer, play-clock post, or random draw is implied here.
+    fn tickS2Name(self: *State, profile: *const native_names.Profile, input: Input) Effect {
+        switch (self.s2_prompt) {
+            .board => {
+                const key: native_names.Key = if (input.cancel or input.erase) .erase else if (input.confirm) .confirm else if (input.shortcut) .shortcut_end else if (input.up) .up else if (input.down) .down else if (input.right) .right else if (input.left) .left else return .none;
+                const change = self.s2_name.apply(profile, key) catch |err| {
+                    self.message = switch (err) {
+                        error.RandomNameHeld => "Choose a name. The original random-name draw is unavailable.",
+                        error.UnboundS2NameGlyph => "This symbol cannot be saved. Choose another.",
+                        error.S2NameFull => "The name already has eight characters.",
+                        else => "The original name board is unavailable.",
+                    };
+                    return .none;
+                };
+                self.message = "";
+                const draft = self.s2_name.draft.toText() catch return .none;
+                self.hero_name_buf = draft.bytes;
+                self.hero_name_len = draft.len;
+                if (change == .confirm_name) {
+                    self.s2_prompt = .confirm_name;
+                    self.yes = true;
+                }
+            },
+            .confirm_name => {
+                if (input.confirm and self.yes) {
+                    self.s2_named = self.s2_name.draft;
+                    self.s2_prompt = .import_save;
+                    self.yes = false; // BOOT24's default row is NO.
+                    self.message = "";
+                } else if (input.confirm or input.cancel or input.erase) {
+                    self.s2_prompt = .board;
+                    self.s2_named = null;
+                    // 801636E8/F0 reopens the board at (0,0), retaining the draft.
+                    self.s2_name.position = .{};
+                    self.message = "";
+                } else if (input.up or input.down) self.yes = !self.yes;
+            },
+            .import_save => {
+                if (input.confirm and self.yes) {
+                    self.message = "Suikoden I save import is not available.";
+                } else if (input.confirm or ((input.cancel or input.erase) and !input.up and !input.down)) {
+                    // The original cancel resolves to NO; portable launch
+                    // never opens a card or claims the original callback.
+                    if (self.s2_named == null) return .none;
+                    self.yes = false;
+                    self.phase = .playing;
+                    return .start_opening;
+                } else if (input.up or input.down) {
+                    self.yes = !self.yes;
+                    self.message = "";
+                }
+            },
         }
         return .none;
     }

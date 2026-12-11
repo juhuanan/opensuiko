@@ -5,6 +5,7 @@ const forms = @import("s2_ordinary_formations");
 const items = @import("s2_item_catalogue");
 const roster = @import("s2_roster");
 const zon = @import("zon_load");
+pub const name_input = @import("s2_title_name_input");
 pub const schema = "suikoden2-initial-party/1";
 pub const path = "s2_start_party";
 pub const max_bytes = 160 * 1024;
@@ -69,6 +70,7 @@ pub const Packet = struct {
     moment: enum { named_new_game_initialization },
     // Optional for the previous packet schema. Absence is not a name lease.
     name_copy: ?names.Claim = null,
+    title_name_input: ?name_input.Profile = null, // absent from earlier packages; not an executed title return
     level_growth: ?growth.Rules = null,
     random_origin: ?random.Source = null, // algorithm, not a clock/seed
     active_mask: u8,
@@ -107,6 +109,10 @@ pub const Packet = struct {
         if (!equal(&std.fmt.bytesToHex(records.finalResult(), .lower), "c7b2eb24c81ce821700f24b933b4ac657272cbd7e60b00e1fd089b9aead11f6b") or
             !equal(&std.fmt.bytesToHex(classes.finalResult(), .lower), "61fbba598d6b85cb369d708b6567eb41a7f4e33adec8029d56801bcdd7bf3ce9")) return error.S2ColdActorMismatch;
         if (p.name_copy) |copy| try copy.validate();
+        if (p.title_name_input) |*keys| {
+            if (p.name_copy == null) return error.UnboundS2TitleNameAliases;
+            try keys.validate();
+        }
         if (p.level_growth) |*rates| try rates.validate();
         if (p.random_origin) |s| {
             try s.validate();

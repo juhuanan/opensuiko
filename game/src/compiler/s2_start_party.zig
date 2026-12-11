@@ -112,7 +112,7 @@ pub fn observe(a: std.mem.Allocator, exe: []const u8, boot_entry: catalog.Catalo
     const sections = try coldActorTables(all);
     const actors = try a.alloc(wire.Actor, 85);
     for (actors, 0..) |*r, cid| r.* = try actor(sections, @intCast(cid));
-    const result = wire.Packet{ .schema = wire.schema, .source = .{ boot_file, all_file, dogu_file }, .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)), .shared_seed_sha256 = "", .moment = .named_new_game_initialization, .name_copy = try name_source.observe(exe, boot), .random_origin = try @import("s2_random_origin_source.zig").observe(exe, boot), .level_growth = try @import("s2_level_growth_source.zig").observe(exe, sections.fixed), .active_mask = first, .physical_slots = slots, .actors = actors, .bag = bag };
+    const result = wire.Packet{ .schema = wire.schema, .source = .{ boot_file, all_file, dogu_file }, .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)), .shared_seed_sha256 = "", .moment = .named_new_game_initialization, .name_copy = try name_source.observe(exe, boot), .title_name_input = try @import("s2_title_name_keys.zig").observe(boot, exe), .random_origin = try @import("s2_random_origin_source.zig").observe(exe, boot), .level_growth = try @import("s2_level_growth_source.zig").observe(exe, sections.fixed), .active_mask = first, .physical_slots = slots, .actors = actors, .bag = bag };
     try result.verifySource();
     return result;
 }
@@ -173,8 +173,14 @@ test "US cold load selects the indexed ALL extent, not the debug PARTY or standa
     try t.expectEqual(@as(u32, 122147), name_copy.source_lba);
     try t.expectEqual([2]u8{ 1, 153 }, name_copy.chosen_rows);
     var prior = p;
+    try t.expect(prior.title_name_input != null);
     prior.name_copy = null;
-    try prior.verifySource(); // legacy remains readable; no copy authority
+    try t.expectError(error.UnboundS2TitleNameAliases, prior.verifySource());
+    prior.title_name_input = null;
+    try prior.verifySource(); // genuine prior packets lack both claims
+    prior = p;
+    prior.title_name_input.?.rows[0][0] ^= 1;
+    try t.expectError(error.InvalidS2NameProfile, prior.verifySource());
     const native = try coldActorTables(all);
     var mismatched: usize = 0;
     for (native.actors, other) |x, y| mismatched += @intFromBool(x != y);

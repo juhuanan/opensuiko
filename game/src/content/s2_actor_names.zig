@@ -69,6 +69,19 @@ fn glyph(c: u8) ?u8 {
     };
 }
 
+/// Only a native spelling the current name/save encoder maps back to the
+/// same byte is portable. Other physical board glyphs must remain unknown.
+pub fn portableGlyph(native: u8) ?u8 {
+    const inverse = comptime blk: {
+        var table: [256]?u8 = @splat(null);
+        for (32..127) |i| if (glyph(@intCast(i))) |g| {
+            table[g] = @intCast(i);
+        };
+        break :blk table;
+    };
+    return inverse[native];
+}
+
 pub const Text = struct {
     bytes: [stride - 1]u8 = @splat(0),
     len: u8 = 0,

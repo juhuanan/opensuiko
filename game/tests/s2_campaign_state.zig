@@ -106,6 +106,7 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     if (claimed.name_copy == null) return error.MissingS2NameCopy;
     var legacy = claimed.*;
     legacy.name_copy = null;
+    legacy.title_name_input = null; // the older real packet has neither name capability
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
 

@@ -53,11 +53,8 @@ const App = struct {
             .boot_state = boot_state,
             .state = initial_state,
             .resources = try resources_mod.Resources.init(init_ctx, boot_state, &initial_state),
-            .title = pause.title.State.bootWithMovies(),
+            .title = boot_state.prepareTitle(),
         };
-        app.title.opening_context = true;
-        app.title.setNamingDefault(boot_state.namingDefault());
-        app.title.awaiting_start = true;
         _ = app.input.recovery.begin(.title);
         inspectTitleSaves(init_ctx, boot_state.save_path, &app.state, &app.title);
         return app;
@@ -81,7 +78,7 @@ const App = struct {
 
     fn stepTitle(self: *App, frame_input: input_mod.FrameInput, frame_seconds: f32) !bool {
         const safe = frame_input.safe;
-        const effect = self.title.tick(.{
+        const step = try self.boot_state.tickTitle(&self.title, .{
             .up = safe.navigation == .up,
             .down = safe.navigation == .down,
             .left = safe.navigation == .left,
@@ -90,11 +87,12 @@ const App = struct {
             .cancel = safe.cancel,
             .erase = self.title.phase == .hero_name and frame_input.erase_key,
             .text = frame_input.title_text,
+            .shortcut = safe.menu and !safe.cancel,
         });
         self.input.typed_len = 0;
-        switch (effect) {
+        switch (step.effect) {
             .quit => return false,
-            .start_opening => self.resetSession(try self.boot_state.newStateNamed(self.title.heroName()), false),
+            .start_opening => self.resetSession(step.opening.?.*, false),
             .start_episode => self.resetSession(try self.boot_state.newState(), false),
             .inspect => if (self.boot_state.save_path) |save| {
                 persistence.apply(self.init_ctx, save, &self.state, .inspect_saves) catch {
@@ -190,8 +188,9 @@ const App = struct {
 
         self.input.dice_input.pressed = .{};
         if (self.state.mode == .game_over) {
-            self.title = .{ .opening_context = true };
-            self.title.setNamingDefault(self.boot_state.namingDefault());
+            self.title = self.boot_state.prepareTitle();
+            self.title.phase = .title;
+            self.title.awaiting_start = false;
             inspectTitleSaves(self.init_ctx, self.boot_state.save_path, &self.state, &self.title);
             try self.resources.audio_player.update(package.rooms[self.state.field_state.room].id, self.state.audioScene(), null);
             _ = self.input.recovery.begin(.title);
