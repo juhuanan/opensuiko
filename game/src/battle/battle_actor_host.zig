@@ -172,6 +172,9 @@ pub const Actor = struct {
     draw_size_q12: i32 = 4096,
     draw_angles: [3]i16 = .{ 0, 0, 0 },
     machine: ?vm.Machine = null,
+    // Resident, non-art actor program's real local storage. Null preserves
+    // normal drawable/auxiliary dispatch and unbound anchor behavior.
+    control_scratch: ?*[8]u16 = null,
     signals: u16 = 0,
     shared_value: i16 = 0,
     record_flags: u8 = 0,

@@ -65,9 +65,9 @@ pub const Defender = struct {
 
     pub fn armed(cid: u8, actor: Actor, base: [7]u8, armor: []const stats.Armor, weapon: stats.Weapon, level: u8, weapon_rune: ?u8, counter: ?i8) !Defender {
         const power = try weapon.at(cid, level);
-        // These neutral human weapon/armor operands were independently
-        // established for Riou and Jowy; do not apply them to other actors.
-        if (cid != 1 and cid != 80) return error.UnboundS2CommandActor;
+        // Riou/Jowy attack or guard; Nanami's checked neutral current loadout
+        // may guard/receive a KO reaction, not issue an unverified Attack.
+        if (cid != 1 and cid != 80 and cid != 18) return error.UnboundS2CommandActor;
         const s = try stats.Adjusted.equipped(base, actor, armor);
         var out = try fromAdjusted(actor, s, weapon.class, weapon_rune, counter);
         const o = s.offense(power);

@@ -454,8 +454,8 @@ test "one ordinary numbered action list owns current HP, physical KOs and workin
     _ = try twins.step(try twins.ticket(), &equal.cursor);
     _ = try twins.step(try twins.ticket(), &equal.cursor);
     const ks = twins.records();
-    try std.testing.expect(ks[0].defeat.?.enemy.profile == ks[1].defeat.?.enemy.profile and ks[0].defeat.?.enemy.local_id == 1 and ks[1].defeat.?.enemy.local_id == 1 and
-        ks[0].defeat.?.enemy.compact == 2 and ks[1].defeat.?.enemy.compact == 0 and ks[0].defeat.?.killer == 0 and ks[1].defeat.?.killer == 1);
+    try std.testing.expect(ks[0].contact.defeat.?.enemy.profile == ks[1].contact.defeat.?.enemy.profile and ks[0].contact.defeat.?.enemy.local_id == 1 and ks[1].contact.defeat.?.enemy.local_id == 1 and
+        ks[0].contact.defeat.?.enemy.compact == 2 and ks[1].contact.defeat.?.enemy.compact == 0 and ks[0].contact.defeat.?.killer == 0 and ks[1].contact.defeat.?.killer == 1);
 
     // Either real foreign formation wins the speed check; an actual hit
     // stops its *human* target, not an enemy slot or a victory. This is the
@@ -527,7 +527,7 @@ test "ordered FST party-KO check releases two real lists once, never pays a resu
     var held: acts.Actions = .{};
     try prepareList(&held, &before, .{ 0, 0 }, party, s.all, fst, false);
     _ = try held.step(try held.ticket(), &before.cursor);
-    for (0..2) |_| try std.testing.expectError(error.UnboundS2KoObservers, held.observeKnockout(held.records()[0], &before.cursor));
+    for (0..2) |_| try std.testing.expectError(error.UnboundS2KoObservers, held.observeKnockout(held.records()[0].contact, &before.cursor));
     try std.testing.expect(held.phase == .require_knockout_observer and held.last_observation == null and held.party_turns[0].round_flags == 0x40 and before.cursor.cursor == 9);
     // Current compact actors are queried by original CID, never guessed from
     // formation position, campaign recruit flags or English display names.
@@ -559,7 +559,7 @@ test "ordered FST party-KO check releases two real lists once, never pays a resu
         var q: acts.Actions = .{};
         try prepareList(&q, &sample, .{ 0, 0 }, party, s.all, fst, false);
         _ = try q.step(try q.ticket(), &sample.cursor);
-        const first = &q.records()[0];
+        const first = &q.records()[0].contact;
         try std.testing.expect(q.phase == .require_knockout_observer and first.issuer == case.first and first.affected == case.first_victim and
             q.enemies[first.issuer - q.n].ref.formation == case.formation);
         try std.testing.expectError(error.S2ActionListHeld, q.ticket());
@@ -586,7 +586,7 @@ test "ordered FST party-KO check releases two real lists once, never pays a resu
             q.party_turns[case.first_victim].round_flags == 0 and q.party_turns[last_victim].round_flags == 0x40 and
             sample.cursor.cursor == case.count and sample.cursor.bios_state == case.word and q.count == 2);
         try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(first.*, &sample.cursor)); // earlier even though same attempt
-        const last = &q.records()[1];
+        const last = &q.records()[1].contact;
         const end = sample.cursor;
         try std.testing.expect((try q.observeKnockout(last.*, &sample.cursor)).len == 0);
         if (case.r == 2) {
@@ -610,9 +610,137 @@ test "ordered FST party-KO check releases two real lists once, never pays a resu
         q = .{};
         try prepareListForVisit(&q, &sample, .{ 0, 0 }, party, s.all, fst, false, 20);
         const fresh = (try q.step(try q.ticket(), &sample.cursor)).?;
-        try std.testing.expect(first == &q.records()[0] and fresh.origin.generation == 20 and old_first.origin.generation == 19 and fresh.amount == old_first.amount);
+        try std.testing.expect(first == &q.records()[0].contact and fresh.origin.generation == 20 and old_first.origin.generation == 19 and fresh.amount == old_first.amount);
         try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(old_first, &sample.cursor));
         try std.testing.expect(q.phase == .require_knockout_observer and (try q.observeKnockout(fresh, &sample.cursor)).len == 0);
     }
     try std.testing.expect(party[0].hp == 24 and party[1].hp == 20);
+}
+
+test "KO command 9 queues one observed type-13 node; the shared actor host, not polling, finishes each holder" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pkg = try dir(a, "SUIKODEN_TEST_S2_KO_FORMATIONS");
+    defer pkg.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var programs = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer programs.close(io);
+    var loaded = try battle.load(std.testing.allocator, try pkg.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer loaded.deinit();
+    const s = try Sources.read(a, actors);
+    const powers = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, programs, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const catalog = loaded.value.s2_ordinary_formations.?;
+    const nanami = try armedHuman(&s, powers, 18, 4);
+    try std.testing.expect(nanami.hp == 16 and nanami.defender.offense.?.speed == 17 and nanami.defender.offense.?.attack == 21);
+    try std.testing.expectEqual([3]u8{ 3, 14, 0 }, nanami.defender.actor.armor);
+    // These are genuine neutral actor records in a controlled formation,
+    // not an assertion about the late-game story roster or surviving icons.
+    const Case = struct { r: u8, ar: u8, seed: u32, victim: u8, source: u32, killer: u8, damage: u16, draws: usize, word: u32 };
+    for ([_]Case{
+        .{ .r = 2, .ar = 1, .seed = 8, .victim = 1, .source = 0x37f44, .killer = 2, .damage = 54, .draws = 13, .word = 0x011f4695 },
+        .{ .r = 8, .ar = 2, .seed = 0, .victim = 80, .source = 0x21c40, .killer = 5, .damage = 147, .draws = 11, .word = 0xafe533d7 },
+    }) |tc| {
+        const people = [_]forms.PartyTarget{ try armedHuman(&s, powers, tc.victim, 1), nanami };
+        var f = try FightSample.init(catalog, tc.r, tc.ar, 1, tc.seed);
+        try std.testing.expect(f.live[0].ref.formation == tc.source);
+        var q: acts.Actions = .{};
+        try prepareList(&q, &f, .{ null, null }, people, s.all, fst, false);
+        if (tc.r == 2) {
+            const miss = (try q.step(try q.ticket(), &f.cursor)).?;
+            try std.testing.expect(miss.kind == .miss and miss.issuer == 3 and miss.target == 0 and miss.after.hp == 24 and f.cursor.cursor == 7);
+        }
+        const ko = (try q.step(try q.ticket(), &f.cursor)).?;
+        try std.testing.expect(ko.affected == 0 and ko.issuer == tc.killer and ko.amount == tc.damage and ko.after.hp == 0 and ko.defeat == null);
+        try std.testing.expectEqual(tc.draws, f.cursor.cursor);
+        try std.testing.expectEqual(tc.word, f.cursor.bios_state.?);
+        const held = try q.observeKnockout(ko, &f.cursor);
+        try std.testing.expect(held.len == 1 and held.items()[0] == 1 and q.phase == .require_observer_effect);
+        const before = q.count;
+        var copy = f.cursor;
+        try std.testing.expectError(error.StaleS2Knockout, q.applyObserverEffect(ko, &copy));
+        var altered = ko;
+        altered.amount += 1;
+        try std.testing.expectError(error.StaleS2Knockout, q.applyObserverEffect(altered, &f.cursor));
+        try std.testing.expect(q.count == before and q.meters[1] == 0);
+        const event = try q.applyObserverEffect(ko, &f.cursor);
+        try std.testing.expect(q.ownsObserver(event) and q.records().len == before + 1 and q.records()[before] == .observers and
+            event.issuer == 0 and event.len == 1 and std.meta.eql(event.cause, ko.origin));
+        try std.testing.expectEqualDeep(acts.ObserverRecord.Effect{ .compact = 1, .cid = 18, .before = 0x08000000, .after = 0x08020000 }, event.items()[0]);
+        try std.testing.expect(q.people[1].defender.actor.status == 0x08020000 and q.party_turns[1].status == 0x08020000 and
+            q.people[1].hp == 16 and q.people[0].hp == 0 and q.meters[1] == 100 and q.party_turns[0].turn.used == 0 and q.party_turns[1].turn.used == 0);
+        try std.testing.expectError(error.StaleS2Knockout, q.applyObserverEffect(ko, &f.cursor));
+        if (tc.r == 8) {
+            // Other enemies have unspent turns. Do not carry pre-Fury stats across 400C8.
+            try std.testing.expectError(error.UnboundS2PostObserverStats, q.step(try q.ticket(), &f.cursor));
+            try std.testing.expect(q.phase == .observer_recorded and f.cursor.cursor == tc.draws and f.cursor.bios_state == tc.word);
+            continue;
+        }
+        try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null and q.phase == .list_exhausted);
+        const playback = battle.s2_ko_playback;
+        const host = battle.actor_host;
+        var act: [4]host.Actor = @splat(host.Actor.anchor(.{ 0, 0, 0 }, .{ 0, 0, 0 }, null));
+        var rt: host.Runtime = .{ .actors = &act };
+        var row: [4]playback.Row = undefined;
+        for (&row, 0..) |*r, i| r.* = .{ .identity = if (i < 2) .{ .party = people[i].cid } else .{ .enemy = q.enemies[i - 2].ref }, .flags = 1, .status = if (i == 0) ko.after.status else 0, .amount = 37, .scratch = @splat(73) };
+        // Controlled playback cutpoint *after* prior hit presentation. We
+        // do not use a KO status or result flag to advance any original head.
+        var view = playback.View{ .list = &q, .runtime = &rt, .rows = &row, .particles = null, .selected = ko.origin };
+        var player: playback.Playback = .{};
+        try std.testing.expectError(error.StaleS2ObserverPlayback, player.begin(&view, event));
+        view.selected = event.origin;
+        var fake = event;
+        fake.effects[0].after ^= 4;
+        try std.testing.expectError(error.StaleS2ObserverPlayback, player.begin(&view, fake));
+        act[2].highlights = 1;
+        try std.testing.expect(!try player.begin(&view, event)); // a different, ACTIVE compact is busy
+        row[2].flags &= ~@as(u16, 1); // inactive busy actor is no native wait
+        try std.testing.expectError(error.UnboundS2ObserverIcon, player.begin(&view, event));
+        var pool: [24]playback.Particle = @splat(.{ .flags = 2, .handle = 0 });
+        pool[9] = .{ .flags = 0, .handle = 0 };
+        view.particles = &pool;
+        try std.testing.expectError(error.UnboundS2ObserverIcon, player.begin(&view, event));
+        try std.testing.expect(!view.may_advance_record and q.observed_nodes == 0 and row[1].status == 0 and act[1].machine == null);
+        // Deliberately occupied control (not a claim about the actual scene):
+        // with no free effect row the original skips ONLY the new status icon.
+        pool[9].handle = 17;
+        row[1].status = 4; // unbound independent displayed prior
+        try std.testing.expectError(error.UnboundS2ObserverDisplayTransition, player.begin(&view, event));
+        row[1].status = 0; // actual held visual input, not copied from numerical +88
+        act[1].signals = 0xf425;
+        act[1].position_q12 = .{ 49152, -4096, 10240 };
+        try std.testing.expect(try player.begin(&view, event));
+        try std.testing.expect(view.may_advance_record and row[1].status == 0x08020000 and row[1].amount == 37 and act[1].owner == 1 and
+            row[1].flags == 3 and row[1].program_id == 99 and std.meta.eql(row[1].target_q12, act[1].position_q12) and
+            act[1].signals == 0x425 and act[1].highlights == 1 and act[1].machine.?.remaining == 1 and !player.complete());
+        var competing: playback.Playback = .{};
+        try std.testing.expectError(error.StaleS2ObserverPlayback, competing.begin(&view, event));
+        var alias = player;
+        try std.testing.expectError(error.StaleS2ObserverPlayback, alias.observeHalt(&view, 1));
+        try std.testing.expectError(error.StaleS2ObserverPlayback, player.observeHalt(&view, 0));
+        for (0..2) |_| try std.testing.expect(!try player.observeHalt(&view, 1));
+        try rt.stepActor(2); // different actor cannot resume the program
+        try std.testing.expect(!try player.observeHalt(&view, 1));
+        view.selected = ko.origin; // another selected node cannot steal this actor's installed job
+        act[1].highlights |= 8; // op38 clears BOTH original self bits
+        try rt.stepActor(1);
+        try std.testing.expect(act[1].machine.?.halted and act[1].highlights == 0 and act[1].control_scratch == null and
+            std.mem.allEqual(u16, &row[1].scratch, 0));
+        try std.testing.expect(try player.observeHalt(&view, 1) and player.complete());
+        try std.testing.expectError(error.StaleS2ObserverPlayback, player.observeHalt(&view, 1));
+        try std.testing.expect(row[1].amount == 37 and row[0].amount == 37 and row[0].scratch[0] == 73 and
+            q.records().len == before + 1 and q.people[1].hp == 16 and q.people[0].hp == 0 and q.phase == .list_exhausted and
+            f.cursor.cursor == tc.draws and f.cursor.bios_state == tc.word);
+        // This resource-free dispatch cannot execute a sprite, motion, or any external action.
+        const bad = battle.actor_program.Program{ .id = "bad", .instructions = &.{ .{ .command = .{ .animation = 1 } }, .{ .halt = {} } } };
+        try std.testing.expectError(error.InvalidControlProgram, rt.dispatchSelfControl(2, bad, &row[2].scratch));
+        try std.testing.expect(act[2].machine == null);
+    }
+    // +11 and +12 clear even if the respective status was already absent.
+    var timers = acts.Timers{ .status12 = 7, .status13 = 4 };
+    var meter: u8 = 36;
+    try std.testing.expectEqual(@as(u32, 0x08020020), acts.setFury(0x08080020, &meter, &timers));
+    try std.testing.expect(meter == 100 and timers.status12 == 0 and timers.status13 == 0);
 }

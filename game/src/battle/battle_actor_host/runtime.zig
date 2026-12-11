@@ -28,9 +28,37 @@ pub const Runtime = struct {
         const current = try self.actor(id);
         if (current.resource == null) return error.MissingActorResource;
         if (owner_id) |index| _ = try self.actor(index);
+        current.control_scratch = null;
         current.owner = owner_id;
         current.machine = vm.Machine.init(program, id);
         try current.machine.?.dispatch(self.host());
+    }
+
+    /// Dispatch a resident self-owned busy program, even on a headless
+    /// binding. Do not use this path to bypass missing art, motion or any
+    /// other resource. It is resumed only by the usual per-actor step.
+    pub fn dispatchSelfControl(self: *Runtime, id: u16, script: vm.Program, scratch: *[8]u16) !void {
+        if (script.instructions.len == 0 or script.instructions.len > 512 or script.instructions[script.instructions.len - 1] != .halt) return error.InvalidControlProgram;
+        for (script.instructions, 0..) |op, i| switch (op) {
+            .delay => |d| if (d == 0) return error.InvalidControlProgram,
+            .halt => if (i + 1 != script.instructions.len) return error.InvalidControlProgram,
+            .command => |c| if (c != .highlight or c.highlight.target != .self) return error.InvalidControlProgram,
+            else => return error.InvalidControlProgram,
+        };
+        const a = try self.actor(id);
+        a.owner = id;
+        a.signals &= 0x0fff;
+        a.control_scratch = scratch;
+        a.machine = vm.Machine.init(script, id);
+        try a.machine.?.dispatch(self.host());
+        clearFinishedControl(a);
+    }
+
+    fn clearFinishedControl(a: *actor_host.Actor) void {
+        if (a.control_scratch) |scratch| if (a.machine != null and a.machine.?.halted) {
+            scratch.* = @splat(0); // BF9F8, op0
+            a.control_scratch = null;
+        };
     }
 
     // The scene advances camera once before dispatching/updating actors.
@@ -40,9 +68,16 @@ pub const Runtime = struct {
 
     pub fn stepActor(self: *Runtime, id: u16) !void {
         const current = try self.actor(id);
-        if (current.resource == null) return;
+        if (current.resource == null) {
+            if (current.control_scratch != null) {
+                if (current.machine) |*m| try m.update(self.host());
+                clearFinishedControl(current);
+            }
+            return;
+        }
         current.advanceAnimation();
         if (current.machine) |*machine| try machine.update(self.host());
+        clearFinishedControl(current);
         if (current.pending_tail_return) {
             current.pending_tail_return = false;
             const external = self.external orelse return error.MissingExternalHost;

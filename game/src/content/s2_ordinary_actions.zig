@@ -21,14 +21,15 @@ pub const Input = struct {
 /// The clean release does not yet bind every held/armor passive. Admit
 /// independently checked neutral equipment (including empty/unequipped
 /// slots); never treat any other item as having only its stat adjustment.
-fn plainEquipment(a: strike.target.Actor) bool {
+fn plainEquipment(a: strike.target.Actor, guard_nanami: bool) bool {
     for (a.armor) |id| switch (id) {
         0, 1, 13, 14 => {},
+        3 => if (!guard_nanami) return false,
         else => return false,
     };
     for (a.accessories) |item| {
         if (item.item == 0 and item.item_type == 0) continue;
-        if ((item.item == 46 or item.item == 50) and item.item_type == 0x10) continue;
+        if ((item.item == 46 or item.item == 50 or (guard_nanami and item.item == 45)) and item.item_type == 0x10) continue;
         // First aid and Jizo: the latter must still hold at the lethal
         // branch until its separate inventory/effect writer exists.
         if ((item.item == 1 or item.item == 6 or item.item == 30) and item.item_type > 0 and item.item_type <= 15) continue;
@@ -51,6 +52,30 @@ pub const Record = struct {
     draws: struct { from: usize, to: usize },
     defeat: ?KO = null, // in actual append order; no inferred credit for unhandled counters
 };
+/// FST emits command 9 on the KO'd issuer, NOT on the living observer.
+/// A type-13 action contains effect-9 entries, each with amount zero. Their
+/// current status is retained per target, in source relationship order.
+pub const ObserverRecord = struct {
+    origin: Ticket,
+    cause: Ticket,
+    issuer: u8,
+    len: u8 = 0,
+    effects: [6]Effect = @splat(.{}),
+    pub const Effect = struct { compact: u8 = 0, cid: u8 = 0, before: u32 = 0, after: u32 = 0 };
+    pub fn items(r: *const ObserverRecord) []const Effect {
+        return r.effects[0..r.len];
+    }
+};
+pub const Node = union(enum) { contact: Record, observers: ObserverRecord };
+
+/// These independent FST reaction counters (row +11/+12) are cleared by
+/// status 11, even if the corresponding ailment was already absent.
+pub const Timers = struct { status12: u8 = 0, status13: u8 = 0 };
+pub fn setFury(prior: u32, meter: *u8, timers: *Timers) u32 {
+    meter.* = 100;
+    timers.* = .{};
+    return (prior | @as(u32, 0x00020000)) & ~@as(u32, 0x000c0000);
+}
 const Stream = struct {
     word: u32,
     count: usize,
@@ -60,7 +85,7 @@ const Stream = struct {
     }
 };
 pub const Ticket = struct { owner: *const Actions, generation: u64, index: usize, base: Stream };
-pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, no_living_enemies };
+pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, observer_recorded, no_living_enemies };
 
 pub const Actions = struct {
     anchor: ?*const Actions = null,
@@ -82,10 +107,13 @@ pub const Actions = struct {
     luck: [6]?u16 = @splat(null),
     rates: [6]@FieldType(Input, "rates") = @splat(null),
     meters: [6]u8 = @splat(0),
+    reaction_timers: [6]Timers = @splat(.{}), // C7C00/+04, before the first round
     stagger: [6]u8 = @splat(0),
     targets: strike.target.Round = .{},
-    list: [24]Record = undefined, // 6 party + at most 3 per physical enemy
+    list: [30]Node = undefined, // 24 ordinary turns + at most one KO reaction per human (no revival)
     count: u8 = 0,
+    // A type-13 node can be taken once by its current presentation owner.
+    observed_nodes: u30 = 0,
     last_observation: ?struct { cause: *const Record, targets: form.KoRelations.Targets } = null,
 
     /// First-round FST entry only. C770C constructs clean reaction rows;
@@ -115,11 +143,14 @@ pub const Actions = struct {
             var m = input.member;
             try m.validate(&ids, &positions);
             const d = m.defender;
+            // Nanami's actual class-1 neutral initial gear has no matching
+            // passive on this branch. This does not bind her Attack/skills.
+            const guard_nanami = m.cid == 18 and input.chosen == .defend;
             const o = d.offense orelse return error.MissingS2EffectiveStats;
-            if (o.cid != m.cid or (m.cid != 1 and m.cid != 80) or d.weapon_class != 1 or o.weapon_rune != 0 or d.defense == null or d.evasion == null or
+            if (o.cid != m.cid or (m.cid != 1 and m.cid != 80 and !guard_nanami) or d.weapon_class != 1 or o.weapon_rune != 0 or d.defense == null or d.evasion == null or
                 d.actor.status != 0 or m.hp != m.max_hp or d.counter_state != 0 or input.round_flags != 0 or !std.mem.allEqual(u8, &d.actor.runes, 0))
                 return error.UnboundS2FirstRoundActor;
-            if (!plainEquipment(d.actor)) return error.UnboundS2RoundEquipment;
+            if (!plainEquipment(d.actor, guard_nanami)) return error.UnboundS2RoundEquipment;
             if (input.rates) |r| if (r.cid != m.cid) return error.StaleS2CommandActor;
             switch (input.chosen) {
                 .attack => |ref| {
@@ -138,11 +169,11 @@ pub const Actions = struct {
 
     pub fn ticket(self: *const Actions) !Ticket {
         if (self.anchor != self) return error.StaleS2ActionFrame;
-        if (self.phase != .acting and self.phase != .checked_knockout) return error.S2ActionListHeld;
+        if (self.phase != .acting and self.phase != .checked_knockout and self.phase != .observer_recorded) return error.S2ActionListHeld;
         return .{ .owner = self, .generation = self.generation, .index = self.count, .base = self.base };
     }
 
-    pub fn records(self: *const Actions) []const Record {
+    pub fn records(self: *const Actions) []const Node {
         return self.list[0..self.count];
     }
 
@@ -157,7 +188,7 @@ pub const Actions = struct {
     pub fn observeKnockout(self: *Actions, cause: Record, draws: anytype) !form.KoRelations.Targets {
         if (self.anchor != self or self.phase != .require_knockout_observer or self.count == 0 or
             cause.origin.owner != self or cause.origin.generation != self.generation or
-            !std.meta.eql(cause, self.list[self.count - 1]) or self.random_owner != @as(*const anyopaque, @ptrCast(draws)) or
+            self.list[self.count - 1] != .contact or !std.meta.eql(cause, self.list[self.count - 1].contact) or self.random_owner != @as(*const anyopaque, @ptrCast(draws)) or
             !std.meta.eql(self.base, try Stream.read(draws))) return error.StaleS2Knockout;
         const victim = cause.affected;
         if (victim >= self.n or cause.defeat != null or cause.before.hp == 0 or cause.after.hp != 0 or
@@ -169,7 +200,7 @@ pub const Actions = struct {
             row.* = .{ .cid = p.cid, .status = p.defender.actor.status };
         }
         const targets = try relations.afterKnockout(victim, party[0..self.n]);
-        self.last_observation = .{ .cause = &self.list[self.count - 1], .targets = targets };
+        self.last_observation = .{ .cause = &self.list[self.count - 1].contact, .targets = targets };
         if (targets.len != 0) {
             // 4018C/403CC: actual preemption selects command 9 on the
             // VICTIM. Handler 3EAB8 owns a distinct type-13 multi-target
@@ -178,6 +209,51 @@ pub const Actions = struct {
             self.phase = .require_observer_effect;
         } else self.phase = .checked_knockout;
         return targets;
+    }
+
+    /// FST 3EAB8 re-reads the relation in the chosen KO frame, then appends ONE
+    /// type-13 list node. There is no ordinary turn spend, target/critical roll,
+    /// damage or KO credit. Do not expose partially written multi-target rows.
+    pub fn applyObserverEffect(self: *Actions, cause: Record, draws: anytype) !ObserverRecord {
+        if (self.anchor != self or self.phase != .require_observer_effect or self.count == 0 or
+            self.count == self.list.len or self.random_owner != @as(*const anyopaque, @ptrCast(draws)) or
+            !std.meta.eql(self.base, try Stream.read(draws))) return error.StaleS2Knockout;
+        const held = self.last_observation orelse return error.StaleS2Knockout;
+        const last = &self.list[self.count - 1];
+        if (last.* != .contact or held.cause != &last.contact or cause.origin.owner != self or cause.origin.generation != self.generation or
+            !std.meta.eql(cause, last.contact) or held.targets.len == 0 or held.targets.victim != cause.affected or
+            !std.meta.eql(self.vitals(cause.affected), cause.after)) return error.StaleS2Knockout;
+        var people: [6]form.KoRelations.Member = undefined;
+        for (self.people[0..self.n], people[0..self.n]) |p, *row| row.* = .{ .cid = p.cid, .status = p.defender.actor.status };
+        const rel = self.b.ko_observers orelse return error.UnboundS2KoObservers;
+        const now = try rel.afterKnockout(cause.affected, people[0..self.n]);
+        if (!std.meta.eql(held.targets, now)) return error.StaleS2Knockout;
+        var out = ObserverRecord{ .issuer = cause.affected, .cause = cause.origin, .origin = .{
+            .owner = self,
+            .generation = self.generation,
+            .index = self.count,
+            .base = self.base,
+        } };
+        for (now.items()) |id| {
+            const actor = &self.people[id].defender.actor;
+            const before = actor.status;
+            actor.status = setFury(before, &self.meters[id], &self.reaction_timers[id]);
+            self.party_turns[id].status = actor.status;
+            out.effects[out.len] = .{ .compact = id, .cid = self.people[id].cid, .before = before, .after = actor.status };
+            out.len += 1;
+        }
+        self.list[self.count] = .{ .observers = out };
+        self.count += 1;
+        self.phase = .observer_recorded;
+        self.realign();
+        return out;
+    }
+
+    pub fn ownsObserver(self: *const Actions, event: ObserverRecord) bool {
+        const i = event.origin.index;
+        return self.anchor == self and event.origin.owner == self and event.origin.generation == self.generation and i > 0 and i < self.count and
+            self.list[i] == .observers and std.meta.eql(event, self.list[i].observers) and self.list[i - 1] == .contact and
+            std.meta.eql(event.cause, self.list[i - 1].contact.origin);
     }
 
     /// The only ordinary contact writer. The landed player resolver checks the
@@ -193,9 +269,16 @@ pub const Actions = struct {
             // selector invocation at 40178 does. If all turns are used, the
             // staged clear below is discarded rather than changing the row.
             const observed = a.last_observation orelse return error.StaleS2Knockout;
-            if (observed.targets.len != 0 or observed.cause != &self.list[self.count - 1]) return error.StaleS2Knockout;
+            if (observed.targets.len != 0 or observed.cause != &self.list[self.count - 1].contact) return error.StaleS2Knockout;
             a.party_turns[observed.cause.affected].round_flags &= ~@as(u16, 0x40);
             a.phase = .acting;
+        }
+        // 400C8 refreshes per-actor effective stats at the next selection.
+        // Once Fury worked, do not feed stale pre-Fury values to another turn.
+        // A spent first-round list needs no new selection or RNG.
+        if (a.phase == .observer_recorded) {
+            for (a.party_turns[0..a.n]) |p| if (try p.turn.pending()) return error.UnboundS2PostObserverStats;
+            for (a.enemy_turns[0..a.m]) |e| if (try e.turn.pending()) return error.UnboundS2PostObserverStats;
         }
         const action = try order.next(a.context, a.party_turns[0..a.n], a.enemy_turns[0..a.m], draws) orelse {
             self.phase = .list_exhausted;
@@ -267,7 +350,7 @@ pub const Actions = struct {
         a.realign();
         a.base = try Stream.read(draws);
         r.draws.to = a.base.count;
-        a.list[a.count] = r;
+        a.list[a.count] = .{ .contact = r };
         a.count += 1;
         self.* = a;
         return r;
