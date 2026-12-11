@@ -102,6 +102,7 @@ pub fn acquire(io: std.Io, scratch: std.mem.Allocator, image: anytype, rows: []c
     var packet = try decode(req, raw, k);
     packet.command_rules = try @import("s2_battle_menu_source.zig").acquire(io, scratch, image, rows, raw, exe);
     packet.status_sheet = try @import("s2_battle_status_sheet.zig").emit(io, scratch, battle_dir, raw, req.dest, exe);
+    packet.record_pages = try @import("s2_battle_status_sheet.zig").emitRecordPages(io, scratch, battle_dir, raw, req.dest, exe);
     return packet;
 }
 

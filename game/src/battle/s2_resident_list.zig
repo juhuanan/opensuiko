@@ -10,6 +10,9 @@ const ko = @import("s2_knockout_playback.zig");
 const vm = @import("battle_actor_program.zig");
 const host = @import("battle_actor_host.zig");
 const succ = @import("s2_round_successor.zig");
+pub const defeat = @import("s2_resident_defeat.zig");
+const corpse = @import("s2_party_corpse.zig");
+const sheet = form.second_pilot.sheet;
 pub const ContinueInput = succ.Control;
 pub const MenuInput = succ.MenuInput;
 pub const MenuPhase = @import("s2_second_menu.zig").Phase;
@@ -38,6 +41,8 @@ const Idle = struct {
     alternate: ?Cycle,
     selector: u8,
     rate: u8,
+    dead: ?corpse.Corpse = null,
+    active_play: ?*const f.ActivePrograms = null,
     code: [4]vm.Instruction = undefined,
     cursor: f.Cursor = undefined,
     active: ?u8 = null, // zero-based issued node, NOT local enemy number
@@ -107,7 +112,21 @@ pub const RecordTrace = struct {
     issuer_done: ?u32 = null,
     released: ?u32 = null,
 };
-pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, successor, held };
+pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, successor, second_page, defeat_requested, held };
+pub const Loss = struct {
+    material: *const sheet.RecordReady,
+    prior: [30]?RecordTrace,
+    prior_count: u8,
+    first_page: sheet.RecordInstall,
+    second_page: ?sheet.RecordInstall = null,
+    admitted: u32,
+    second_page_at: ?u32 = null,
+    corpse_at: [6]?u32 = @splat(null),
+    freed: ?u32 = null,
+    freed_nodes: u8 = 0,
+    freed_effects: u8 = 0,
+    pending: ?defeat.FadeRequest = null,
+};
 const Controller = @This();
 anchor: ?*const Controller = null,
 view: *ko.View = undefined,
@@ -140,19 +159,24 @@ shots: u32 = 0,
 drained_at: ?u32 = null,
 hold: ?anyerror = null,
 continuation: ?succ.Next = null,
+loss: ?Loss = null,
+// Render formation +107 is independent of compacts' numerical formation slots.
+// Our hosted first list did not move a party member; do not guess the rear
+// promotion C97A4 would perform for a different originally occupied column.
+display_slots: [6]u8 = @splat(0),
 pad: ?u16 = null,
 pass: enum { outside, main, resource, after_sprites } = .outside,
 
 fn bindIdle(q: *const actions.Actions, id: u8) !Idle {
     if (id < q.n) {
         const cid = q.people[id].cid;
-        for (q.b.active_programs) |p| if (p.cid == cid) {
+        for (q.b.active_programs) |*p| if (p.cid == cid) {
             try p.validate();
             const src = p.neutral_idle orelse return error.UnboundS2ResidentIdle;
             const tr = p.evade orelse return error.UnboundS2ResidentIdle;
             const clip = tr.find(0) orelse return error.UnboundS2ResidentIdle;
             if (clip.loops) return error.UnboundS2ResidentIdle;
-            return .{ .normal = .{ .id = 0, .source = src, .count = null, .clip = clip }, .alternate = null, .selector = 0, .rate = 0 };
+            return .{ .normal = .{ .id = 0, .source = src, .count = null, .clip = clip }, .alternate = null, .selector = 0, .rate = 0, .active_play = p };
         };
         return error.UnboundS2ResidentIdle;
     }
@@ -237,6 +261,7 @@ pub fn bind(q: *Controller, v: *ko.View, pool: *c.FixedPool, rng: *Draws, cam: *
         }
     }
     q.* = .{ .anchor = q, .view = v, .source = list, .generation = list.generation, .pool = pool, .runtime = v.runtime, .body = v.runtime.actors.ptr, .rows = v.rows.ptr, .effects = v.effect_banks.?, .draws = rng, .cam = cam, .expected_word = rng.bios_state.?, .expected_draw = rng.cursor, .ordinal = at, .count = list.count, .n = list.n, .m = list.m };
+    for (list.people[0..list.n], 0..) |person, i| q.display_slots[i] = person.defender.actor.formation_slot;
     list.playback_owner = q;
     v.return_camera = .{ .owner = q, .apply = returnShot };
     v.may_advance_record = true;
@@ -254,7 +279,7 @@ pub fn bind(q: *Controller, v: *ko.View, pool: *c.FixedPool, rng: *Draws, cam: *
 }
 fn check(q: *Controller) !void {
     const v = q.view;
-    if (q.pass != .outside or q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != (if (q.continuation) |n| (if (n.numbers) |r| r.len else if (n.freed != null) @as(u8, 0) else q.count) else q.count) or
+    if (q.pass != .outside or q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != (if (q.loss) |l| (if (l.freed != null) @as(u8, 0) else q.count) else if (q.continuation) |n| (if (n.numbers) |r| r.len else if (n.freed != null) @as(u8, 0) else q.count) else q.count) or
         q.source.n != q.n or q.source.m != q.m or v.runtime != q.runtime or v.runtime.actors.ptr != q.body or v.rows.ptr != q.rows or v.rows.len != @as(usize, q.n) + q.m or v.runtime.actors.len != v.rows.len or
         v.particles != q.pool.cells or v.effect_banks != q.effects or !q.effects.live(q.source) or v.child_camera != q.cam or v.camera == null or v.return_camera == null or v.return_camera.?.owner != @as(*anyopaque, @ptrCast(q)) or
         v.list.random_owner != @as(*const anyopaque, @ptrCast(q.draws)) or q.draws.bios_state != q.expected_word or q.draws.cursor != q.expected_draw or !q.draws.valid()) return error.StaleS2ResidentList;
@@ -272,10 +297,30 @@ fn nodeIssuer(node: actions.Node) u8 {
         inline else => |r| r.issuer,
     };
 }
-fn reselect(q: *Controller, id: u8, previous: u8) !void {
+fn reselect(q: *Controller, id: u8, previous: u8, frame: u32) !void {
     const v = q.view;
     const x = &q.idle[id];
     const row = &v.rows[id];
+    if (id < q.n and row.status == ko_bit) {
+        const loss = if (q.loss) |*l| l else return error.UnboundS2RecipientKnockout;
+        const ci = x.active orelse return error.UnboundS2RecipientKnockout;
+        const ct = &q.contacts[ci];
+        if (ct.corpse_source != corpse.source or ct.resource.record.target != id or ct.resource.record.after.hp != 0 or
+            !ct.target_detached or ct.ticket.round != q.source.round or row.ko_ack or loss.corpse_at[id] != null or x.dead != null or x.active_play != ct.resource.active)
+            return error.UnboundS2RecipientKnockout;
+        const slot = q.display_slots[id];
+        if (slot == 0 or slot > 6 or q.source.people[id].defender.actor.formation_slot != slot) return error.UnboundS2DisplayRealignment;
+        if (slot <= 3) for (q.display_slots[0..q.n]) |other| if (other == slot + 3) return error.UnboundS2DisplayRealignment;
+        x.dead = .{};
+        try x.dead.?.start(&v.runtime.actors[id], row, id, ct.resource.active);
+        // No occupied rear; original C97A4 requires no swap. Only now
+        // does C9DE8 publish +106 and clear pending reposition bit 0x80.
+        row.ko_ack = true;
+        row.flags &= ~@as(u16, 0x80);
+        x.active = null;
+        loss.corpse_at[id] = frame;
+        return;
+    }
     if (row.status & ~@as(u32, 0x08000000) != 0 or row.flags & 0x80 != 0) return error.UnboundS2ResidentStatus;
     var pick: u8 = 0;
     // C9F88: the draw precedes the same-program check. It is still owed on
@@ -296,14 +341,21 @@ fn gate(q: *Controller, frame: u32) !void {
         .outer_wait => {
             // BBE5C installed BEF0 with a fresh 30. BF68 returns immediately
             // while positive; only the 30th invocation enters node disposal.
-            // A surviving party AND enemy on this normal no-win list cannot
-            // arm BF18's winning preload, even if the input flag is set.
-            if (q.source.phase != .list_exhausted or q.delay <= 1 or try q.source.disposition() != .next_commands)
+            // Neither admitted disposition can arm BF18's victory preload.
+            if (q.source.phase != .list_exhausted or q.delay <= 1 or try q.source.disposition() != (if (q.loss != null) actions.Actions.Exit.no_party_control else .next_commands))
                 return error.UnboundS2ListDisposal;
             q.delay -= 1;
             if (q.delay == 1) q.stage = .before_disposal;
         },
         .before_disposal => try q.dispose(frame),
+        .second_page => {
+            const l = &q.loss.?;
+            const n = &q.continuation.?;
+            if (frame != l.admitted + 1 or l.second_page != null) return error.StaleS2RecordPages;
+            l.second_page = try l.material.install(q, 77, &n.sheet_session, n.presentation.?.backing, n.resource.?, &n.read.?, n.lease);
+            l.second_page_at = frame;
+            q.stage = .scan; // SEC 3F460 finishes; subsequent BBE08 owns the list
+        },
         .successor => if (q.continuation) |*n| try n.main(q, frame) else return error.UnboundS2SecondPilot,
         .scan => {
             q.delay -%= 1;
@@ -370,6 +422,7 @@ fn gate(q: *Controller, frame: u32) !void {
                 q.shots = shots;
                 return;
             }
+            if (q.loss != null and r.after.hp == 0) try q.contacts[i].bindKnockout(q, r.origin, corpse.source);
             q.traces[i].?.started = frame;
             q.idle[r.issuer].active = i;
             if (q.next == q.count) {
@@ -428,12 +481,103 @@ pub fn advanceMenu(q: *Controller, frame: u32, held: u16) !void {
     try q.drive(frame);
 }
 
+/// The two resource calls are on separate SEC callbacks. Even a valid
+/// read/lease and the original texture backing cannot issue the next
+/// upload outside that callback or from a copy of this owner.
+pub fn ownsSecondPage(q: *const Controller, slot: u8, s: *const sheet.Session) bool {
+    const n = if (q.continuation) |*n| n else return false;
+    if (q.anchor != q or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.pass != .main or &n.sheet_session != s or n.numbers == null)
+        return false;
+    return switch (slot) {
+        76 => q.stage == .successor and q.loss == null and n.phase == .numerical_end and n.numbers.?.frame == q.ordinal + 1,
+        77 => q.stage == .second_page and q.loss != null and q.loss.?.second_page == null and q.loss.?.admitted == q.ordinal,
+        else => false,
+    };
+}
+
+/// Resume the owned callback stopped INSIDE SEC 3F054; the actor/camera
+/// pass before this callback already ran. All-enemy, plain physical,
+/// flags-zero loss is presently the only newly admitted prepass class.
+pub fn continueSecondList(q: *Controller, frame: u32, words: *const sheet.RecordReady) !void {
+    if (q.anchor != q or q.stage != .successor or q.loss != null or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1)
+        return error.StaleS2ResidentFrame;
+    try q.check();
+    const n = if (q.continuation) |*s| s else return error.UnboundS2SecondPilot;
+    const num = n.numbers orelse return error.UnboundS2SecondListPlayback;
+    if (n.phase != .numerical_end or n.round != 2 or frame != num.frame or q.source.round != n.round or num.hold != null or num.len == 0 or num.after != q.draws.cursor or
+        q.source.base.count != num.after or q.source.base.word != q.draws.bios_state.? or
+        q.source.phase != .list_exhausted or try q.source.disposition() != .no_party_control or !try n.ready(q) or n.nested != .inactive or n.status_phase != .released or
+        q.source.flags != 0 or q.source.contact_nodes != 0 or q.source.released_contacts != 0 or q.source.observed_nodes != 0)
+        return error.UnboundS2SecondListPlayback;
+    const h = (try q.source.b.encounter.at(q.source.enemies[0].ref.ordinal)).setup.playback_hooks orelse return error.UnboundS2EndingHook;
+    if (h.entry != 0 or h.ending != 0 or h.terminal == null or h.terminal.? != 0) return error.UnboundS2EndingHook;
+    var victims: u6 = 0;
+    for (q.source.records(), 0..) |node, i| {
+        if (node != .contact) return error.UnboundS2ListPrepass;
+        const r = node.contact;
+        if (r.origin.index != i or r.origin.round != n.round or r.issuer < q.n or r.affected != r.target or
+            (r.kind != .hit and r.kind != .miss) or r.defeat != null) return error.UnboundS2ListPrepass;
+        const src = try q.source.incomingPrograms(r.origin);
+        if (r.after.hp == 0) {
+            if (r.kind != .hit or r.before.hp == 0 or r.after.status != ko_bit or q.view.rows[r.target].status & ko_bit != 0 or q.view.rows[r.target].ko_ack)
+                return error.UnboundS2RecipientKnockout;
+            const bit = @as(u6, 1) << @intCast(r.target);
+            if (victims & bit != 0) return error.UnboundS2RecipientKnockout;
+            victims |= bit;
+            _ = try src.active.corpseSequence();
+            const slot = q.display_slots[r.target];
+            if (slot == 0 or slot > 6 or q.source.people[r.target].defender.actor.formation_slot != slot) return error.UnboundS2DisplayRealignment;
+            if (slot <= 3) for (q.display_slots[0..q.n]) |other| if (other == slot + 3) return error.UnboundS2DisplayRealignment;
+        }
+    }
+    if (@popCount(victims) != q.n) return error.UnboundS2RecipientKnockout;
+    if (n.presentation == null or n.read == null or n.resource == null) return error.UnboundS2RecordPages;
+    // Original 3F3C4 calls 763E0 for slot 76 after the no-control
+    // decision. No reroll and no second charge for the current actor pass.
+    q.pass = .main;
+    defer q.pass = .outside;
+    const first = words.install(q, 76, &n.sheet_session, n.presentation.?.backing, n.resource.?, &n.read.?, n.lease) catch |err| {
+        if (n.sheet_session.released) |r| if (r.failed) {
+            q.stage = .held;
+            q.hold = err;
+        };
+        return err;
+    };
+    q.loss = .{ .material = words, .prior = q.traces, .prior_count = q.count, .admitted = frame, .first_page = first };
+    q.traces = @splat(null);
+    q.count = num.len;
+    q.next = 0;
+    q.current = null;
+    q.mixed = false;
+    q.delay = 20;
+    q.drained_at = null;
+    for (q.source.party_turns[0..q.n]) |*member| member.round_flags &= ~@as(u16, 0x30);
+    q.view.selected = origin(q.source.records()[0]);
+    q.view.may_advance_record = true;
+    q.view.camera.?.issuer = -1;
+    q.stage = .second_page;
+    q.finishFrame(frame, false, false, false) catch |err| {
+        q.stage = .held;
+        q.hold = err;
+        q.expected_draw = q.draws.cursor;
+        q.expected_word = q.draws.bios_state.?;
+        return err;
+    };
+}
+
 fn canDispose(q: *Controller) !void {
-    if (q.continuation == null or q.continuation.?.freed != null or q.stage != .before_disposal or q.delay != 1 or
+    if (q.continuation == null or (if (q.loss) |l| l.freed != null else q.continuation.?.freed != null) or q.stage != .before_disposal or q.delay != 1 or
         q.drained_at == null or q.ordinal - q.drained_at.? != 29 or q.next != q.count or q.count == 0 or
-        q.source.phase != .list_exhausted or try q.source.disposition() != .next_commands) return error.UnboundS2ListDisposal;
+        q.source.phase != .list_exhausted or try q.source.disposition() != (if (q.loss != null) actions.Actions.Exit.no_party_control else .next_commands)) return error.UnboundS2ListDisposal;
     const hooks = (try q.source.b.encounter.at(q.source.enemies[0].ref.ordinal)).setup.playback_hooks orelse return error.UnboundS2ListDisposal;
     if (hooks.ending != 0) return error.UnboundS2EndingHook;
+    if (q.loss != null) {
+        if (hooks.terminal == null or hooks.terminal.? != 0 or q.source.flags != 0) return error.UnboundS2EndingHook;
+        for (q.source.people[0..q.n], q.view.rows[0..q.n], q.idle[0..q.n]) |p, row, i| {
+            if (p.hp != 0 or p.defender.actor.status != ko_bit or row.status != ko_bit or !row.ko_ack or i.dead == null)
+                return error.UnboundS2KillAcknowledgment;
+        }
+    }
     const observed: u30 = @truncate((@as(u32, 1) << @intCast(q.count)) - 1);
     if (q.source.contact_nodes != observed or q.source.released_contacts != observed or q.source.observed_nodes != 0) return error.StaleS2ResidentList;
     // Our supported actors have relinquished all node borrows. Keep a live
@@ -455,8 +599,13 @@ fn dispose(q: *Controller, frame: u32) !void {
     // in list order. Port storage is bounded inline, not the PS1 heap.
     for (q.contacts[0..q.count]) |*ct| {
         ct.* = .{};
-        n.freed_effects += 1;
-        n.freed_nodes += 1;
+        if (q.loss) |*l| {
+            l.freed_nodes += 1;
+            l.freed_effects += 1;
+        } else {
+            n.freed_effects += 1;
+            n.freed_nodes += 1;
+        }
     }
     q.source.count = 0;
     q.source.phase = .disposed;
@@ -464,6 +613,18 @@ fn dispose(q: *Controller, frame: u32) !void {
     q.source.released_contacts = 0;
     q.source.last_observation = null;
     q.current = null;
+    if (q.loss) |*l| {
+        // SEC cleared the overlay queue without arming 113 or 109. This
+        // is the resident BC038 branch, not a field result. BABE8..BAC20
+        // stored whether the actual selected flags have either affinity bit.
+        const setup = (try q.source.b.encounter.at(q.source.enemies[0].ref.ordinal)).setup;
+        const h = setup.playback_hooks.?;
+        l.pending = try defeat.afterDisposed(.{ .round = q.source.round, .records = q.count, .freed_effects = l.freed_effects, .freed_nodes = l.freed_nodes, .list_head_clear = q.source.count == 0, .list_cursor_clear = q.current == null }, .{ .no_enemy_control = 0, .party_loss = @intFromBool(try q.source.disposition() == .no_party_control), .alternate_exit = 0 }, .{ .ending = h.ending, .outcome = h.terminal }, q.source.flags, @intFromBool(q.source.flags & 0x14000000 != 0));
+        l.freed = frame;
+        q.delay = 0;
+        q.stage = .defeat_requested;
+        return;
+    }
     n.freed = frame;
     n.phase = .select;
     q.delay = 0;
@@ -476,13 +637,25 @@ fn dispose(q: *Controller, frame: u32) !void {
 pub fn continueRound(q: *Controller, frame: u32) !void {
     if (q.anchor != q or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1) return error.StaleS2ResidentFrame;
     try q.check();
+    if (q.loss != null) return error.UnboundS2RoundDisposition;
     try q.canDispose();
     try q.drive(frame);
 }
+
+/// Retire the second list only after native BC80C clear and the separate
+/// BBEF0 countdown. A KO receipt, or numerical HP alone, cannot enter here.
+pub fn continueDefeat(q: *Controller, frame: u32) !void {
+    if (q.anchor != q or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1) return error.StaleS2ResidentFrame;
+    try q.check();
+    if (q.loss == null) return error.UnboundS2RoundDisposition;
+    try q.canDispose();
+    try q.drive(frame);
+}
+
 pub fn advance(q: *Controller, frame: u32) !void {
     if (q.anchor != q) return error.StaleS2ResidentList;
     try q.check();
-    if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
+    if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .defeat_requested or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
     if (q.stage == .successor) switch (q.continuation.?.phase) {
         .needs_menu_and_sheet, .menu_input, .prepare_commands, .issue_commands => return error.UnboundS2SecondRoundPresentation,
         .numerical_end => return q.continuation.?.numbers.?.hold orelse error.UnboundS2SecondListPlayback,
@@ -512,6 +685,9 @@ fn perform(q: *Controller, frame: u32) !void {
         const x = &q.idle[k];
         if (x.active) |idx| {
             try q.contacts[idx].updateResidentActor(id);
+        } else if (x.dead) |*dead| {
+            if (!row.ko_ack) return error.UnboundS2KillAcknowledgment;
+            try dead.verify(a, &v.rows[k], id, x.active_play.?); // raw opcode 1 stays installed, unlike idle-reselecting 0.
         } else {
             try x.verify(id, a, row);
             try a.machine.?.update(x.callbacks());
@@ -527,9 +703,9 @@ fn perform(q: *Controller, frame: u32) !void {
             if (try ct.residentReadyIdle(id)) {
                 const trace = &q.traces[idx].?;
                 if (id == ct.resource.record.issuer) trace.issuer_done = frame else trace.recipient_done = frame;
-                try q.reselect(id, row.program_id.?);
+                try q.reselect(id, row.program_id.?, frame);
             }
-        } else if (a.machine.?.halted) try q.reselect(id, row.program_id.?);
+        } else if (x.dead == null and a.machine.?.halted) try q.reselect(id, row.program_id.?, frame);
     }
     for (q.contacts[0..q.count], 0..) |*ct, i| if (ct.anchor != null and ct.phase == .actor) {
         try ct.finishResidentActorPass();
@@ -547,7 +723,7 @@ fn perform(q: *Controller, frame: u32) !void {
     const bbd38 = q.stage == .successor and q.continuation.?.phase == .wait_pilot;
     q.pass = .main;
     try q.gate(frame);
-    if (q.continuation) |n| if (n.numbers) |r| if (r.frame == frame) {
+    if (q.loss == null) if (q.continuation) |n| if (n.numbers) |r| if (r.frame == frame) {
         // Freeze WITHIN SEC 3F054, either at an unimplemented numeric
         // decision or before original outcome program and camera prepass.
         // Nothing after main (sprites, graphics, idle clock) ran twice or
@@ -556,8 +732,14 @@ fn perform(q: *Controller, frame: u32) !void {
         q.expected_word = q.draws.bios_state.?;
         return;
     };
+    try q.finishFrame(frame, in_outer_wait, resident_poll, bbd38);
+}
+fn finishFrame(q: *Controller, frame: u32, in_outer_wait: bool, resident_poll: bool, bbd38: bool) !void {
+    const v = q.view;
     q.pass = .resource;
-    if (resident_poll or bbd38) if (q.continuation) |*n| try n.poll(q, frame);
+    // No-party SEC path does not queue another overlay at D4544. The
+    // original idle/particle and +116 owners still run in their usual order.
+    if (q.loss == null and (resident_poll or bbd38)) if (q.continuation) |*n| try n.poll(q, frame);
 
     for (0..v.rows.len) |who| {
         const id: u8 = @intCast(who);
@@ -574,6 +756,7 @@ fn perform(q: *Controller, frame: u32) !void {
                 q.idle[r.target].active = @intCast(index);
                 trace.pose = frame;
                 if (ct.resource.reaction == .miss) try ct.resumeMiss() else {
+                    if (ct.boundary == .recipient_number) try ct.resumeFirstNumber(q.draws);
                     if (ct.boundary != .recipient_child) return error.UnboundS2ResidentRecipient;
                     _ = try ct.resumeChildren(q.draws);
                     try ct.resumeHit(q.draws);
@@ -589,6 +772,8 @@ fn perform(q: *Controller, frame: u32) !void {
         const x = &q.idle[id];
         if (x.active) |idx| {
             try q.contacts[idx].tickResidentSprite(@intCast(id));
+        } else if (x.dead) |*dead| {
+            try dead.tick(a, &v.rows[id], @intCast(id), x.active_play.?);
         } else {
             x.cursor.tick();
             x.present(a);

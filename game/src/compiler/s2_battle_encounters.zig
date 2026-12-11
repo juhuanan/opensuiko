@@ -179,7 +179,7 @@ pub const Encounter = struct {
         const head = try self.bank.span(off, 10);
         var setup: Setup = .{ .declared_enemies = head[0], .preloads = @splat(null), .turn_override = self.bank.word(layout + 20) catch null };
         if (self.bank.span(layout + 8, 8)) |hooks| {
-            setup.playback_hooks = .{ .entry = std.mem.readInt(u32, hooks[0..4], .little), .ending = std.mem.readInt(u32, hooks[4..8], .little) };
+            setup.playback_hooks = .{ .entry = std.mem.readInt(u32, hooks[0..4], .little), .ending = std.mem.readInt(u32, hooks[4..8], .little), .terminal = self.bank.word(layout + 16) catch null };
         } else |_| {} // an older/short layout cannot grant playback
         for (head[4..10], 0..) |id, i| {
             if (id == 0) continue;

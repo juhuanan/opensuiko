@@ -39,6 +39,7 @@ pub const Packet = struct {
     // The source contains three out-of-table class tags: they remain held.
     opening_classes: [83]u8,
     status_sheet: ?sheet.Manifest = null,
+    record_pages: ?sheet.RecordManifest = null,
     command_rules: ?commands.Rules = null,
 
     pub fn classFor(p: *const Packet, cid: u8) !Class {
@@ -50,6 +51,7 @@ pub const Packet = struct {
 
     pub fn validate(p: *const Packet) !void {
         if (p.status_sheet) |m| try m.validate();
+        if (p.record_pages) |m| try m.validate();
         if (p.command_rules) |r| try r.validate();
         var h = std.crypto.hash.sha2.Sha256.init(.{});
         for ([8]u32{ p.selector, p.lba, p.bytes, p.destination, p.header_offset, p.init_offset, p.pilot_offset, p.class_table_offset }) |v| {

@@ -17,6 +17,7 @@ pub const Row = struct {
     program_id: ?u8 = null, // work+33; resident, not a PLAY directory ID
     target_q12: [3]i32 = .{ 0, 0, 0 }, // copied from target's current position on dispatch
     status: u32, // displayed +100, not the already updated numerical +88
+    ko_ack: bool = false, // C9DE8: presentation KO admitted after resident motion handling
     amount: u16, // displayed +108; effect 9 does not write this field
     scratch: [8]u16, // resident actor program local +132
 };

@@ -44,7 +44,7 @@ pub const Formation = struct {
     turn_override: ?u32 = null,
     // BADA4: formation layout+8 chooses a custom pre-playback owner.
     // BADB8: layout+12 is a distinct ending hook; neither is layout+20.
-    playback_hooks: ?struct { entry: u32, ending: u32 } = null,
+    playback_hooks: ?struct { entry: u32, ending: u32, terminal: ?u32 = null } = null,
     /// +4..9 is the original, ordered resource list, not the combatants!
     /// An unused resource in this list is legal and must not become an enemy.
     preloads: [6]?Preload,
@@ -436,6 +436,17 @@ pub const Bound = struct {
     /// the borrowed numerical cursor/target counters, never HP, KO, or rewards;
     /// a round owner can enclose these in its own atomic action transaction.
     pub fn measureEnemyAction(b: Bound, active: ActiveEnemy, party: []const PartyTarget, targets: *strike.target.Round, draws: anytype) !Measured {
+        return (try b.measureEnemy(active, party, targets, draws, false)) orelse return error.UnboundS2NoTargetRetry;
+    }
+
+    /// FST 3C084/SEC 3B83C: reroll the live move on each failed command,
+    /// then try slot zero directly. Null is a real consumed enemy turn
+    /// without a contact node, never an unsupported profile or status.
+    pub fn measureEnemyWithRetry(b: Bound, active: ActiveEnemy, party: []const PartyTarget, targets: *strike.target.Round, draws: anytype) !?Measured {
+        return b.measureEnemy(active, party, targets, draws, true);
+    }
+
+    fn measureEnemy(b: Bound, active: ActiveEnemy, party: []const PartyTarget, targets: *strike.target.Round, draws: anytype, retry: bool) !?Measured {
         const ref = active.ref;
         if (!std.meta.eql(try b.actorAt(ref.ordinal, ref.physical), ref)) return error.StaleS2EnemyActor;
         const v = try b.encounter.at(ref.ordinal);
@@ -452,14 +463,33 @@ pub const Bound = struct {
         }
         var proposed = draws.*;
         var counts = targets.*;
-        const move = try p.basic.select(active.slot_zero_uses, &proposed);
-        // Basic.fromProfile admits only the original policy 0/100, flags 0x0121.
-        const i = (try counts.choose(.{ .selector = 0, .rate = 100 }, 0x0121, actors[0..party.len], &proposed)) orelse return error.UnboundS2NoTargetRetry;
+        const policy: strike.target.Policy = .{ .selector = 0, .rate = 100 };
+        const flags = 0x0121; // Basic.fromProfile already bound this exact native row.
+        const first = try p.basic.select(active.slot_zero_uses, &proposed);
+        var chosen = try counts.choose(policy, flags, actors[0..party.len], &proposed);
+        if (chosen == null and retry) {
+            // SEC 3B898..3B8A0 / FST 3C0E0..3C0E8: ten weighted
+            // attempts total, each using the same current actor and bagless
+            // numerical state. A failed target never reduces the use byte.
+            for (1..10) |_| {
+                _ = try p.basic.select(active.slot_zero_uses, &proposed);
+                chosen = try counts.choose(policy, flags, actors[0..party.len], &proposed);
+                if (chosen != null) break;
+            }
+            // 3B8AC/3B8C0 (FST 3C0F4/3C108) recheck slot zero's
+            // admissibility and uses. In this singleton lane the unchanged
+            // row already passed those checks; dispatch without a new roll.
+            if (chosen == null) chosen = try counts.choose(policy, flags, actors[0..party.len], &proposed);
+        }
+        const i = chosen orelse {
+            if (retry) draws.* = proposed;
+            return null;
+        };
         const m = party[i];
-        const hit = try strike.resolve(move, active.effective_luck, m.defender, &proposed);
+        const hit = try strike.resolve(first, active.effective_luck, m.defender, &proposed);
         const hp = if (hit == .hit) try strike.partyHpBranch(hit, m.hp, m.max_hp, m.defender.actor) else null;
         draws.* = proposed;
         targets.* = counts;
-        return .{ .issuer = ref, .target = i, .target_cid = m.cid, .contact = hit, .hp_branch = hp };
+        return Measured{ .issuer = ref, .target = i, .target_cid = m.cid, .contact = hit, .hp_branch = hp };
     }
 };

@@ -109,7 +109,7 @@ pub const Next = struct {
             .available => {},
         }
     }
-    fn ready(n: *const Next, q: anytype) !bool {
+    pub fn ready(n: *const Next, q: anytype) !bool {
         try n.check(q);
         if (n.asset != .available) return false;
         const p = if (q.source.b.continuation) |*s| s else return error.UnboundS2SecondPilot;

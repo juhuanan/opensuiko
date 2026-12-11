@@ -411,6 +411,21 @@ test "neutral idle requires its actual bounded PLAY program and has no default f
     try std.testing.expect(try neutralIdle(&data, 32, 2, 76) == null);
 }
 
+fn activeCorpse(a: std.mem.Allocator, body: []const u8, base: u32, data: []const u8, sprite: u32) !feedback.PartyCorpse {
+    // C9DAC probes working KO bit 23 and dispatches EE6B8, where
+    // the second instruction is original opcode 12, sequence 3.
+    const vw = @import("catalog.zig").vword;
+    for ([_][2]u32{
+        .{ 0x800c9dac, 0x0c0324be }, .{ 0x800c9db0, 0x3c050080 },
+        .{ 0x800c9dc4, 0x0c02fd64 }, .{ 0x800c9dc8, 0x24c6e6b8 },
+        .{ 0x800ee6c0, 0x0003000c },
+    }) |w| if (try vw(body, base, w[0]) != w[1]) return error.UnboundS2PartyCorpse;
+    const source = try art.readSequence(data, 0, sprite, 3);
+    var clip = source.sequence;
+    clip.frames = try a.dupe(feedback.Frame, clip.frames);
+    return .{ .row = @intCast(source.row_offset), .frames_at = try word(data, source.row_offset + 4), .clip = clip };
+}
+
 /// Bind only a currently supported combatant's actual active table extent.
 /// 8008F5D4 selects this lookup for six normal slots. 8008F638 saves file+4;
 /// the command directory and battle sprite are file+8/+12, NOT file+28.
@@ -460,7 +475,7 @@ pub fn active(a: std.mem.Allocator, exe: []const u8, entry: @import("catalog.zig
             try anchors.append(a, try art.readAnchor(data, 0, spr, fr.piece));
         }
     }
-    const p: feedback.ActivePrograms = .{ .hit_anchors = try anchors.toOwnedSlice(a), .neutral_idle = try neutralIdle(data, tab, count, spr), .cid = @intCast(cid), .lba = std.math.cast(u32, entry.lba) orelse return error.StaleS2ActorPrograms, .extent = @intCast(data.len), .table = tab, .sprite = spr, .count = count, .hit_row = @intCast(hit.row_offset), .hit_clip = clip, .evade_offset = try word(data, tab + 12), .evade = track(a, data, 0, tab, spr, count, 3) catch |err| switch (err) {
+    const p: feedback.ActivePrograms = .{ .corpse = try activeCorpse(a, body, base, data, spr), .hit_anchors = try anchors.toOwnedSlice(a), .neutral_idle = try neutralIdle(data, tab, count, spr), .cid = @intCast(cid), .lba = std.math.cast(u32, entry.lba) orelse return error.StaleS2ActorPrograms, .extent = @intCast(data.len), .table = tab, .sprite = spr, .count = count, .hit_row = @intCast(hit.row_offset), .hit_clip = clip, .evade_offset = try word(data, tab + 12), .evade = track(a, data, 0, tab, spr, count, 3) catch |err| switch (err) {
         error.UnknownS2ActionTrack, error.UnboundS2ActionMotion, error.UnboundS2ActionWait, error.UnboundS2ActionParticle => null,
         else => return err,
     } };

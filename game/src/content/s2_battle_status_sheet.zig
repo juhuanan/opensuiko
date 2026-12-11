@@ -63,6 +63,86 @@ pub const Ready = struct {
     }
 };
 
+pub const record_filename = "sec-record-pages.bin";
+pub const record_page_bytes = 8_192;
+pub const record_byte_count = 2 * record_page_bytes;
+
+pub const RecordPage = struct { slot: u8, container: u32, payload_bytes: u32, rect: Rect };
+pub const RecordManifest = struct {
+    table: u32 = 0x26ab4,
+    pages: [2]RecordPage = .{
+        .{ .slot = 76, .container = 0x25670, .payload_bytes = 2_906, .rect = .{ .x = 896, .y = 256, .w = 32, .h = 128 } },
+        .{ .slot = 77, .container = 0x261d0, .payload_bytes = 2_268, .rect = .{ .x = 928, .y = 256, .w = 32, .h = 128 } },
+    },
+
+    pub fn validate(m: *const RecordManifest) !void {
+        if (!std.meta.eql(m.*, RecordManifest{})) return error.UnboundS2RecordPages;
+    }
+};
+const record_hashes = [2][]const u8{
+    "e89167ce2fb400d289839767cc653ef6f3aaa87b8fc42af4bd8e63ab8dfc63d9",
+    "3c2e3001f9dfd920a671a1620733d4bf9a07821ec931c2635725c641bc3c8660",
+};
+const record_store_hash = "177280c06b9dacba9343670d0f1ae479e5149cab9c04e425eb0ca30095a68132";
+
+pub const RecordInstall = union(enum) {
+    occupied: u8,
+    installed: struct { slot: u8, rect: Rect, hash: [32]u8 },
+};
+
+pub const RecordReady = struct {
+    manifest: *const RecordManifest,
+    bytes: []const u8,
+
+    pub fn open(manifest: *const RecordManifest, bytes: []const u8) !RecordReady {
+        try manifest.validate();
+        if (bytes.len != record_byte_count or !matches(hash(bytes), record_store_hash))
+            return error.InvalidS2RecordWords;
+        return .{ .manifest = manifest, .bytes = bytes };
+    }
+
+    pub fn load(manifest: *const RecordManifest, io: std.Io, battle_dir: std.Io.Dir, allocator: std.mem.Allocator) !RecordReady {
+        const bytes = try battle_dir.readFileAlloc(io, record_filename, allocator, .limited(record_byte_count + 1));
+        errdefer allocator.free(bytes);
+        return open(manifest, bytes);
+    }
+
+    /// SEC 3F3C4 and 3F460 separately call SLUS 763E0. 7625C
+    /// returns -1 for an unrelated occupied slot, without touching VRAM.
+    /// A write/backend failure after a claim is terminal for this receipt:
+    /// do not refire a partially completed native call.
+    pub fn install(r: *const RecordReady, owner: anytype, slot: u8, s: *Session, backing: *Backing, resource: anytype, read: anytype, lease: anytype) !RecordInstall {
+        if (@as(*const anyopaque, @ptrCast(owner)) != lease.owner or !owner.ownsSecondPage(slot, s)) return error.StaleS2RecordPages;
+        const f = if (s.released) |*f| f else return error.UnreleasedS2StatusPages;
+        const surface = backing.surface orelse return error.UnboundS2StatusBacking;
+        if (!resource.isCompletedFor(read, lease) or s.pending != null or f.session != s or f.backing != backing or
+            backing.claim != null or backing.owner != lease.owner or backing.visit != lease.visit or backing.generation != lease.generation or
+            f.issue != lease.issue or backing.last_issue != lease.issue or f.program != @as(*const anyopaque, @ptrCast(resource.packet)) or
+            f.read != @as(*const anyopaque, @ptrCast(read)) or !std.meta.eql(f.surface, surface) or f.failed or
+            f.next >= 2 or slot != 76 + f.next)
+            return error.StaleS2RecordPages;
+        const manifest = if (resource.packet.record_pages) |*m| m else return error.UnboundS2RecordPages;
+        if (manifest != r.manifest or (f.record != null and f.record.? != r)) return error.StaleS2RecordPages;
+        try manifest.validate();
+        const pages = if (backing.occupied_pages) |*p| p else return error.UnboundS2StatusBacking;
+        const i = f.next;
+        const bitmask = bit(slot);
+        if (r.bytes.len != record_byte_count) return error.InvalidS2RecordWords;
+        const word_bytes = r.bytes[@as(usize, i) * record_page_bytes ..][0..record_page_bytes];
+        if (!matches(hash(word_bytes), record_hashes[i])) return error.InvalidS2RecordWords;
+        f.record = r;
+        f.next += 1;
+        if (pages[slot / 32] & bitmask != 0) return .{ .occupied = slot };
+        pages[slot / 32] |= bitmask;
+        f.failed = true;
+        const rect = manifest.pages[i].rect;
+        const seen = try surface.blit(surface.ptr, rect, word_bytes);
+        if (!matches(seen, record_hashes[i])) return error.S2RecordWriteMismatch;
+        f.failed = false;
+        return .{ .installed = .{ .slot = slot, .rect = rect, .hash = seen } };
+    }
+};
+
 pub const Surface = struct {
     ptr: *anyopaque,
     blit: *const fn (*anyopaque, Rect, []const u8) anyerror![32]u8,
@@ -143,8 +223,21 @@ const Pending = struct {
     installed: ?Installed = null,
 };
 
+const Released = struct {
+    session: *const Session,
+    backing: *Backing,
+    surface: Surface,
+    program: *const anyopaque,
+    read: *const anyopaque,
+    issue: u64,
+    next: u8 = 0,
+    record: ?*const RecordReady = null,
+    failed: bool = false,
+};
+
 pub const Session = struct {
     pending: ?Pending = null,
+    released: ?Released = null,
 
     fn owner(backing: *const Backing, resource: anytype, read: anytype, lease: anytype) !Surface {
         if (!resource.isCompletedFor(read, lease) or backing.owner != lease.owner or
@@ -221,6 +314,7 @@ pub const Session = struct {
         for (p.palettes) |id| backing.occupied_cluts.?[id / 32] &= ~bit(id);
         backing.last_issue = p.issue;
         backing.claim = null;
+        s.released = .{ .session = s, .backing = backing, .surface = p.surface, .program = p.program, .read = p.read, .issue = p.issue };
         s.pending = null;
     }
 };

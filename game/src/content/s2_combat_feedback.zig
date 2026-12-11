@@ -168,6 +168,33 @@ pub const EnemyPrograms = struct {
     }
 };
 
+/// Resident C9DAC dispatches SLUS EE6B8 on a plain KO'd active
+/// human. That script selects sequence 3 from the CURRENT PLAY battle
+/// section. This is only its image sequence, not its command/release.
+pub const PartyCorpse = struct {
+    row: u32,
+    frames_at: u32,
+    clip: Sequence,
+
+    pub fn validate(c: PartyCorpse, owner: ActivePrograms) !void {
+        const row: u32, const at: u32, const piece: u8 = switch (owner.cid) {
+            1 => if (owner.lba == 91_212 and owner.extent == 40_944 and owner.table == 0x34 and owner.sprite == 0x3250)
+                .{ 0x31d0, 0x3100, 23 }
+            else
+                return error.StaleS2PartyCorpse,
+            80 => if (owner.lba == 90_792 and owner.extent == 19_544 and owner.table == 0x24 and owner.sprite == 0x34a4)
+                .{ 0x342c, 0x3368, 24 }
+            else
+                return error.StaleS2PartyCorpse,
+            else => return error.UnboundS2PartyCorpse,
+        };
+        try c.clip.validate();
+        if (c.row != row or c.frames_at != at or c.clip.id != 3 or c.clip.loops or c.clip.frames.len != 1 or
+            !std.meta.eql(c.clip.frames[0], Frame{ .piece = piece, .duration = 1, .params = .{ 0, 0 } }))
+            return error.StaleS2PartyCorpse;
+    }
+};
+
 /// Active (slots 0..5) PLAY resource. The character selects a different
 /// executable directory from guests. The battle section is NOT the field atlas.
 pub const ActivePrograms = struct {
@@ -181,6 +208,7 @@ pub const ActivePrograms = struct {
     evade: ?Track,
     hit_row: u32,
     hit_clip: Sequence,
+    corpse: ?PartyCorpse = null,
     /// table[0] of this exact active PLAY. Present only for the ordinary
     /// zero-selector/rate, select own sequence 0, wait, then halt-0 loop.
     neutral_idle: ?u32 = null,
@@ -191,6 +219,11 @@ pub const ActivePrograms = struct {
         for (p.hit_anchors) |a| if (a.piece == piece) return a;
         return error.UnboundS2ChildAnchor;
     }
+    pub fn corpseSequence(p: ActivePrograms) !Sequence {
+        try p.validate();
+        return (p.corpse orelse return error.UnboundS2PartyCorpse).clip;
+    }
+
     pub fn validate(p: ActivePrograms) !void {
         if (p.cid == 0 or p.cid >= 85 or p.lba == 0 or p.extent < 36 or
             p.table < 36 or p.table & 3 != 0 or p.sprite < 36 or p.sprite & 3 != 0 or p.sprite == p.table or
@@ -200,6 +233,7 @@ pub const ActivePrograms = struct {
             return error.StaleS2ActorPrograms;
         if (p.neutral_idle) |pc| if (pc & 1 != 0 or pc < @as(u64, p.table) + 4 * (@as(u64, p.count) + 1) or @as(u64, pc) + 8 > p.sprite or pc == p.evade_offset) return error.StaleS2ActorPrograms;
         try p.hit_clip.validate();
+        if (p.corpse) |c| try c.validate(p);
         if (p.hit_anchors.len > p.hit_clip.frames.len) return error.StaleS2ActorPrograms;
         for (p.hit_anchors, 0..) |v, i| {
             if (v.row & 3 != 0 or v.row == 0 or @as(u64, v.row) + 20 > p.extent or v.attachment == 0 or @as(u64, v.attachment) + 2 > p.extent) return error.StaleS2ActorPrograms;

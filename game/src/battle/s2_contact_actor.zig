@@ -106,7 +106,7 @@ pub const Receipt = struct { ticket: forms.actions.Ticket, source: u32, sequence
 /// Pair-local release, before C9CA8 selects the next enemy idle (possibly a
 /// real shared draw). It never releases the list, a later actor, or a field.
 pub const MissRelease = PairRelease; // compatibility for the original miss-only caller
-pub const PairRelease = struct { ticket: forms.actions.Ticket, return_source: u32, neutral_source: u32, return_at: usize, target_halted_at: usize, issuer_halted_at: usize, coordinator_written: bool };
+pub const PairRelease = struct { ticket: forms.actions.Ticket, return_source: u32, neutral_source: ?u32, corpse_source: ?u32 = null, return_at: usize, target_halted_at: usize, issuer_halted_at: usize, coordinator_written: bool };
 pub const ChildRequest = struct {
     ticket: forms.actions.Ticket,
     source_pc: u32,
@@ -132,6 +132,7 @@ pub const ChildBurst = struct {
         return b.rows[0..b.count];
     }
 };
+const EffectContext = struct { bank: *primitives.Bank, rules: *const f.child.Resident, rng: *Draws };
 const BirthContext = struct { bank: *const f.child.Packet, rng: *Draws, last: usize, position: [3]i16 };
 const MissTail = struct {
     back: *const f.Track,
@@ -165,12 +166,15 @@ pub const Contact = struct {
     code: [128]vm.Instruction = undefined,
     recipient_code: [128]vm.Instruction = undefined,
     recipient_len: usize = 0,
+    corpse_source: ?u32 = null,
+    early_number_done: bool = false,
+    early_number: ?EffectContext = null,
     depth: ?attachment.Sample = null,
     burst: ?ChildBurst = null,
     births: ?BirthContext = null,
     burst_word: ?u32 = null,
     burst_fixed_pass: usize = 0,
-    effects: ?struct { bank: *primitives.Bank, rules: *const f.child.Resident, rng: *Draws } = null,
+    effects: ?EffectContext = null,
     boundary: Boundary = .recipient_motion,
     issuer_latch: ?usize = null, // issuing P1 instruction, not a second signal word
     clip: ?f.Cursor = null,
@@ -302,7 +306,8 @@ pub const Contact = struct {
                 };
                 rec_len += 1;
                 if (external) {
-                    if (boundary == .recipient_child) {
+                    const number_then_children = boundary == .recipient_number and rec_len < plan.steps.len and plan.steps[rec_len].op == .child;
+                    if (boundary == .recipient_child or number_then_children) {
                         // The ORIGINAL consecutive op32s share one dispatch. Keep the
                         // next actual PC as an explicit hold, never as a fake halt.
                         while (rec_len < plan.steps.len and plan.steps[rec_len].op == .child) {
@@ -341,6 +346,25 @@ pub const Contact = struct {
         q.contact_nodes |= @as(u30, 1) << @intCast(t.index);
         return true;
     }
+    /// C9DBC selects the resident corpse holder, but only the real list
+    /// owner can dispatch it, once this exact recipient's P8 has halted.
+    pub fn bindKnockout(p: *Contact, owner: *const anyopaque, ticket: forms.actions.Ticket, corpse_source: u32) !void {
+        try p.check();
+        const r = p.resource.record;
+        if (p.driver != owner or p.corpse_source != null or p.receipt != null or p.tail != null or
+            !std.meta.eql(p.ticket, ticket) or corpse_source != 0x800ee6b8 or p.resource.reaction != .hit or
+            r.after.hp != 0 or r.after.status != 0x00800000) return error.UnboundS2RecipientKnockout;
+        _ = try p.resource.active.corpseSequence();
+        p.corpse_source = corpse_source;
+    }
+
+    fn idleEligible(p: *const Contact, id: u8, status: u32) bool {
+        return if (id == p.resource.record.target and p.corpse_source != null)
+            status == 0x00800000
+        else
+            status & ~@as(u32, 0x08000000) == 0;
+    }
+
     /// Continue the already performed P3, not another impact or a fresh pose.
     /// Older packets with no proven neutral PLAY selector hold here. The
     /// resident coordinator and other compact actors are NOT advanced by us.
@@ -437,6 +461,48 @@ pub const Contact = struct {
         if (s.op != .child or c.sequence.id != a.animation or c.index != a.frame or c.remaining != a.frame_remaining) return error.StaleS2ContactHost;
         return .{ .ticket = p.ticket, .source_pc = p.resource.reaction.hit.program + 2 * @as(u32, s.word), .sprite_extent_lba = p.resource.active.lba, .sequence = c.sequence.id, .piece = c.frame().piece, .child = s.op.child, .pool = p.pool };
     }
+    fn effectContext(p: *Contact, rng: *Draws) !EffectContext {
+        const q = p.v.list;
+        if (q.random_owner != @as(*const anyopaque, @ptrCast(rng)) or !rng.valid() or rng.bios_state == null) return error.StaleS2ChildDraws;
+        const child_bank = if (q.b.child_bank) |*bank| bank else return error.UnboundS2ChildBank;
+        if (p.v.registered_children != child_bank) return error.UnboundS2ChildBank;
+        const rules = if (child_bank.resident) |*v| v else return error.UnboundS2ResidentEffects;
+        const bank = p.v.effect_banks orelse return error.UnboundS2ResidentEffects;
+        if (!bank.live(q) or p.v.resident_fx != rules or p.v.effect_updates != true) return error.UnboundS2ResidentEffects;
+        return .{ .bank = bank, .rules = rules, .rng = rng };
+    }
+
+    /// VC02's number is the first parked effect, before the op32s. A
+    /// full bank leaves the VM parked on this original op33 without
+    /// allocating children, moving actors, or advancing the RNG.
+    pub fn resumeFirstNumber(p: *Contact, rng: *Draws) !void {
+        try p.check();
+        if (p.driver == null or p.phase != .first_pose or p.resource.reaction != .hit or p.boundary != .recipient_number or
+            p.early_number_done or p.early_number != null or p.effects != null or p.tail != null) return error.S2ContactNotContinuable;
+        const current = try p.v.list.incomingPrograms(p.ticket);
+        if (current.active != p.resource.active or current.reaction != .hit or current.reaction.hit != p.resource.reaction.hit) return error.StaleS2ContactHost;
+        const r = current.record;
+        const a = p.recipient();
+        const m = a.machine orelse return error.StaleS2ContactHost;
+        const steps = current.reaction.hit.steps;
+        if (m.instructions.ptr != &p.recipient_code or !m.resuming_command or a.owner != r.issuer or
+            p.v.rows[r.target].program_id != 99 or m.pc + 1 >= p.recipient_len or
+            steps[m.pc].op != .queue_number or steps[m.pc + 1].op != .child) return error.S2ContactNotContinuable;
+        const args = steps[m.pc].op.queue_number;
+        if (args[0] != 0 or args[1] != 0) return error.UnboundS2DisplayStyle;
+        const x = try p.effectContext(rng);
+        p.early_number = x;
+        defer p.early_number = null;
+        try a.machine.?.dispatch(p.host());
+        if (a.machine.?.pc == m.pc and a.machine.?.resuming_command) return error.S2FirstNumberBankFull;
+        if (a.machine.?.pc != m.pc + 1 or !a.machine.?.resuming_command) {
+            p.phase = .held;
+            return error.StaleS2ContactHost;
+        }
+        p.early_number_done = true;
+        p.boundary = .recipient_child;
+    }
+
     /// Resume ONLY the blocked group-1 run in its existing BF590 machine.
     /// BC528's external choices and the live BF registration are not inferred
     /// from a package. No second damage, award, record release, or field tick.
@@ -524,12 +590,10 @@ pub const Contact = struct {
         const m = try q.incomingPrograms(p.ticket);
         if (m.active != p.resource.active or m.reaction != .hit or m.reaction.hit != p.resource.reaction.hit or (p.driver == null and !std.meta.eql(p.v.selected, p.ticket))) return error.StaleS2ContactHost;
         if (q.random_owner != @as(*const anyopaque, @ptrCast(rng)) or rng.cursor != p.burst.?.after or rng.bios_state == null or rng.bios_state != p.burst_word or !rng.valid() or p.pool.passes != p.burst_fixed_pass) return error.StaleS2ChildDraws;
-        const child_bank = if (q.b.child_bank) |*bank| bank else return error.UnboundS2ChildBank;
-        if (p.v.registered_children != child_bank) return error.UnboundS2ChildBank;
-        const rules = if (child_bank.resident) |*v| v else return error.UnboundS2ResidentEffects;
-        const bank = p.v.effect_banks orelse return error.UnboundS2ResidentEffects;
-        if (!bank.live(q) or p.v.resident_fx != rules or p.v.effect_updates != true) return error.UnboundS2ResidentEffects;
-        if (p.v.camera == null or p.v.party_updates != true or m.active.neutral_idle == null or m.active.evade == null or m.active.evade.?.find(0) == null or p.v.rows[m.record.target].status & ~@as(u32, 0x08000000) != 0) return error.UnboundS2RecipientIdle;
+        const effects = try p.effectContext(rng);
+        if (p.v.camera == null or p.v.party_updates != true or (p.corpse_source == null and m.active.neutral_idle == null) or
+            m.active.evade == null or m.active.evade.?.find(0) == null or
+            !p.idleEligible(m.record.target, p.v.rows[m.record.target].status)) return error.UnboundS2RecipientIdle;
         _ = try p.v.currentIssuer();
         const back = try p.returnProgram();
         const a = p.recipient();
@@ -544,21 +608,23 @@ pub const Contact = struct {
         // Only an ordinary contiguous birth/number prefix while seq1 is
         // published, followed by the actual bound movement/fade/idle tail.
         var later = false;
-        var numbered = false;
+        var numbered = p.early_number_done;
+        var number_in_tail = false;
         var sound: usize = 0;
         for (plan.steps[first..], first..) |st, k| {
             compiled[k] = switch (st.op) {
                 .spray => |x| blk: {
-                    if (later or numbered or x.magnitude[0] <= 0) return error.UnboundS2RecipientTail;
+                    if (later or number_in_tail or x.magnitude[0] <= 0) return error.UnboundS2RecipientTail;
                     break :blk marker;
                 },
                 .plume => |x| blk: {
-                    if (later or numbered or x.parameter <= 0 or x.parameter > 255) return error.UnboundS2RecipientTail;
+                    if (later or number_in_tail or x.parameter <= 0 or x.parameter > 255) return error.UnboundS2RecipientTail;
                     break :blk marker;
                 },
                 .queue_number => |args| blk: {
                     if (later or numbered or args[0] != 0 or args[1] != 0 or a.signals & 0x800 != 0 or m.record.amount & 0x8000 != 0) return error.UnboundS2RecipientTail;
                     numbered = true;
+                    number_in_tail = true;
                     break :blk marker;
                 },
                 .motion => |x| blk: {
@@ -590,7 +656,7 @@ pub const Contact = struct {
         _ = try p.hitAnchor();
         errdefer p.phase = .held;
         @memcpy(p.recipient_code[first..plan.steps.len], compiled[first..plan.steps.len]);
-        p.effects = .{ .bank = bank, .rules = rules, .rng = rng };
+        p.effects = effects;
         p.tail = .{ .back = back };
         p.recipient_len = plan.steps.len;
         a.machine.?.instructions = p.recipient_code[0..p.recipient_len];
@@ -605,20 +671,28 @@ pub const Contact = struct {
         if (a.animation != p.resource.active.hit_clip.id or clip.sequence.id != a.animation or clip.index != a.frame or clip.remaining != a.frame_remaining or !sample.live(p.v.child_camera orelse return error.UnboundS2ChildTransform, a.position_q12, row.depth_inputs orelse return error.UnboundS2ChildTransform, p.callback)) return error.StaleS2ChildTransform;
         return sample.locate((try p.resource.active.hitAnchor(clip.frame().piece)).xy);
     }
-    fn primitiveCommand(p: *Contact) !bool {
-        const x = p.effects.?;
+    fn queueNumber(p: *Contact, x: EffectContext, pc: u32) !bool {
         const a = p.recipient();
         const row = &p.v.rows[p.resource.record.target];
+        if (row.amount != p.receipt.?.visual_amount or a.signals & 0x800 != 0) return error.UnboundS2DisplayStyle;
+        return x.bank.number(x.rules, pc, row.amount, try p.hitAnchor(), p.depth.?.pose.scale[0]);
+    }
+    fn earlyNumberCommand(p: *Contact, x: EffectContext) !bool {
         const plan = p.resource.reaction.hit;
-        const st = plan.steps[a.machine.?.pc];
+        const st = plan.steps[p.recipient().machine.?.pc];
+        if (st.op != .queue_number) return false;
+        return p.queueNumber(x, plan.program + 2 * @as(u32, st.word));
+    }
+    fn primitiveCommand(p: *Contact) !bool {
+        const x = p.effects.?;
+        const row = &p.v.rows[p.resource.record.target];
+        const plan = p.resource.reaction.hit;
+        const st = plan.steps[p.recipient().machine.?.pc];
         const pc = plan.program + 2 * @as(u32, st.word);
         switch (st.op) {
             .spray => |op| try x.bank.spray(x.rules, pc, op, try p.hitAnchor(), x.rng),
             .plume => |op| try x.bank.plume(x.rules, pc, op, try p.hitAnchor(), x.rng),
-            .queue_number => {
-                if (row.amount != p.receipt.?.visual_amount or a.signals & 0x800 != 0) return error.UnboundS2DisplayStyle;
-                return x.bank.number(x.rules, pc, row.amount, try p.hitAnchor(), p.depth.?.pose.scale[0]);
-            },
+            .queue_number => return p.queueNumber(x, pc),
             .tint => |v| row.tint = v,
             .reset_tint => row.tint = null,
             .object_offset => |xy_off| row.object_offset = xy_off,
@@ -645,7 +719,7 @@ pub const Contact = struct {
         if (p.v.list.released_contacts & mask != 0) return error.StaleS2ContactHost;
         p.v.list.released_contacts |= mask;
         p.phase = .released;
-        return .{ .ticket = p.ticket, .return_source = t.back.source, .neutral_source = p.resource.active.neutral_idle.?, .return_at = t.return_at.?, .target_halted_at = t.target_halt.?, .issuer_halted_at = t.issuer_halt.?, .coordinator_written = t.coordinator_written };
+        return .{ .ticket = p.ticket, .return_source = t.back.source, .neutral_source = if (p.corpse_source == null) p.resource.active.neutral_idle.? else null, .corpse_source = p.corpse_source, .return_at = t.return_at.?, .target_halted_at = t.target_halt.?, .issuer_halted_at = t.issuer_halt.?, .coordinator_written = t.coordinator_written };
     }
     fn host(p: *Contact) vm.Host {
         return .{ .context = p, .command = command, .ready = ready };
@@ -712,7 +786,10 @@ pub const Contact = struct {
         const issuer = id == p.resource.record.issuer;
         const a = p.subject(id, .self);
         // Only the original parked recipient command can be resumed.
-        if (!issuer and c == .effect) return if (p.effects != null) p.primitiveCommand() else p.childCommand();
+        if (!issuer and c == .effect) {
+            if (p.early_number) |x| return p.earlyNumberCommand(x);
+            return if (p.effects != null) p.primitiveCommand() else p.childCommand();
+        }
         if (resuming) return error.StaleS2ContactHost;
         switch (c) {
             .animation => |seq| {
@@ -821,7 +898,9 @@ pub const Contact = struct {
         p.phase = .callback;
     }
     fn captureDepth(p: *Contact) !void {
-        if (!p.target_detached and ((p.tail == null and p.boundary == .recipient_child) or (p.effects != null and p.recipient().machine.?.resuming_command))) {
+        if (!p.target_detached and ((p.tail == null and (p.boundary == .recipient_child or p.boundary == .recipient_number)) or
+            (p.effects != null and p.recipient().machine.?.resuming_command)))
+        {
             p.depth = null;
             // C573C..5798: a later P8 install also sets bit 2. It cannot
             // retroactively manufacture a depth for a prior ineligible row.
@@ -851,7 +930,7 @@ pub const Contact = struct {
         const t = &p.tail.?;
         if (a.movement != null or a.machine.?.pc + 1 != a.machine.?.instructions.len or
             (if (issuer) !t.cleared_enemy or p.issuer_detached else !t.cleared_party or p.target_detached) or
-            p.v.rows[id].status & ~@as(u32, 0x08000000) != 0) return error.UnboundS2RecipientIdle;
+            !p.idleEligible(id, p.v.rows[id].status)) return error.UnboundS2RecipientIdle;
         if (issuer) {
             p.issuer_detached = true;
             t.issuer_halt = p.callback + 1;

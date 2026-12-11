@@ -609,15 +609,42 @@ test "ordered FST party-KO check releases two real lists once, never pays a resu
             try std.testing.expect((try q.step(try q.ticket(), &sample.cursor)) == null and q.phase == .list_exhausted);
             try std.testing.expectEqual(acts.Actions.Exit.no_party_control, try q.disposition()); // actual second human KO
             try std.testing.expect((try q.disposition()).queuedProgram() == null);
+            try std.testing.expectEqualDeep(end, sample.cursor);
+            try std.testing.expectEqual(@as(u16, 0x40), q.party_turns[last_victim].round_flags);
         } else {
-            // Three remaining native foes, no eligible party: the general
-            // no-target/retry path is unbound. A second attempt is atomic.
-            for (0..2) |_| try std.testing.expectError(error.UnboundS2NoTargetRetry, q.step(try q.ticket(), &sample.cursor));
+            // Three pending ordinary enemy turns. Reject missing move state
+            // before treating absence of a target as a consumed turn.
+            const real_uses = q.uses;
+            const real_turns = q.enemy_turns[0..q.m];
+            var turn_before: [6]acts.order.Enemy = undefined;
+            @memcpy(turn_before[0..q.m], real_turns);
+            const prior_targets = q.targets;
+            for (q.enemy_turns[0..q.m], q.uses[0..q.m]) |enemy_turn, *uses| {
+                if (try enemy_turn.turn.pending()) uses.* = null;
+            }
+            for (0..2) |_| try std.testing.expectError(error.UnboundS2MoveUses, q.step(try q.ticket(), &sample.cursor));
+            try std.testing.expectEqualDeep(end, sample.cursor);
+            try std.testing.expectEqualDeep(turn_before[0..q.m], q.enemy_turns[0..q.m]);
             try std.testing.expect(q.phase == .checked_knockout);
             try std.testing.expectError(error.UnboundS2RoundDisposition, q.disposition());
+
+            q.uses = real_uses;
+            const last_ticket = try q.ticket();
+            try std.testing.expect((try q.step(last_ticket, &sample.cursor)) == null and q.phase == .list_exhausted);
+            try std.testing.expectError(error.S2ActionListHeld, q.ticket());
+            try std.testing.expectEqual(acts.Actions.Exit.no_party_control, try q.disposition());
+            // Reroll 3+2+1 speeds, 10 weighted attempts per issuer.
+            // Neither the empty target pool nor direct slot-zero fallback draws.
+            try std.testing.expectEqual(end.cursor + 36, sample.cursor.cursor);
+            var word = end.bios_state.?;
+            for (0..36) |_| _ = feedbackOracleDraw(&word);
+            try std.testing.expectEqual(word, sample.cursor.bios_state.?);
+            try std.testing.expectEqualDeep(real_uses, q.uses);
+            try std.testing.expectEqualDeep(prior_targets, q.targets);
+            for (q.enemy_turns[0..q.m]) |e| try std.testing.expect(!try e.turn.pending());
+            try std.testing.expectEqual(@as(u16, 0), q.party_turns[last_victim].round_flags);
         }
-        try std.testing.expect(q.count == 2 and q.people[0].hp == 0 and q.people[1].hp == 0 and q.party_turns[last_victim].round_flags == 0x40);
-        try std.testing.expectEqualDeep(end, sample.cursor);
+        try std.testing.expect(q.count == 2 and q.people[0].hp == 0 and q.people[1].hp == 0);
 
         // Reuse the storage and random address for another visit with exactly
         // the same seed and original contact. A prior emitted value cannot
@@ -825,15 +852,19 @@ test "post-Fury selection refreshes current armed rows and realigns before the n
         try std.testing.expect(d.basis.?.words[0] == 21 and d.offense.?.attack == 31 and d.defense == 20 and d.evasion == 13 and d.offense.?.speed == 17 and d.offense.?.luck == 13);
         if (next.after.hp == 0) {
             try std.testing.expect(next.after.status == 0x00800000 and (try q.observeKnockout(next, &f.cursor)).len == 0);
+            try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null);
             if (c.region == 8) {
-                try std.testing.expectError(error.UnboundS2NoTargetRetry, q.step(try q.ticket(), &f.cursor));
-            } else try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null);
+                try std.testing.expectEqual(end.cursor + 36, f.cursor.cursor);
+                var word = end.bios_state.?;
+                for (0..36) |_| _ = feedbackOracleDraw(&word);
+                try std.testing.expectEqual(word, f.cursor.bios_state.?);
+            } else try std.testing.expectEqualDeep(end, f.cursor);
         } else {
             try std.testing.expect(next.after.status == 0x08020000 and q.people[1].hp == 20);
             try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null);
+            try std.testing.expectEqualDeep(end, f.cursor);
         }
         try std.testing.expect(q.count == 3 and q.ownsObserver(event));
-        try std.testing.expectEqualDeep(end, f.cursor);
     }
 }
 
@@ -1316,7 +1347,7 @@ fn verifyMissReturn(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.Vie
     try std.testing.expect(q.released_contacts == 0);
     ai.machine.?.pc = halt_pc;
     const r = (try p.takeMissRelease()) orelse return error.ExpectedNativePairRelease;
-    std.debug.print("S2 completed miss {s}: P1/P3 first@{d}, target reads={any}, P5@{d}, neutral@{d} src{x}, issuer halt@{d}, children={any}, coordinator_write={}\n", .{ if (full) "full" else "room", prior.callback, reads, r.return_at, r.target_halted_at, r.neutral_source, r.issuer_halted_at, p.fixed[0..p.fixed_count], r.coordinator_written });
+    std.debug.print("S2 completed miss {s}: P1/P3 first@{d}, target reads={any}, P5@{d}, neutral@{d} src{x}, issuer halt@{d}, children={any}, coordinator_write={}\n", .{ if (full) "full" else "room", prior.callback, reads, r.return_at, r.target_halted_at, r.neutral_source.?, r.issuer_halted_at, p.fixed[0..p.fixed_count], r.coordinator_written });
     try std.testing.expect(seen[0] and seen[1] and seen[2] and reads[1] != null and r.return_at == handoff_at.? and r.return_at < r.target_halted_at and r.target_halted_at < r.issuer_halted_at and r.return_source == 0x46b80 and r.neutral_source == src.active.neutral_idle.?);
     try std.testing.expect(r.return_at == 101 and r.target_halted_at == 122 and r.issuer_halted_at == 139 and reads[0] == 85 and reads[1] == 102 and r.neutral_source == 0x68);
     // P1's two particles are gone and its slots may be reused. The two
@@ -1564,16 +1595,19 @@ fn feedbackOracleDraw(word: *u32) u32 {
 }
 
 test "native resident list consumes distinct original enemy hit and miss lists with the one actor and effect owner" {
-    try runResidentCases(false);
+    try runResidentCases(false, false);
 }
 test "normal SEC status sheet and fresh manual commands produce new numerical records on two distinct source formations" {
-    try runResidentCases(true);
+    try runResidentCases(true, false);
 }
-fn runResidentCases(want_menu: bool) !void {
+test "real second lists publish each current party knockout before native loss admission" {
+    try runResidentCases(true, true);
+}
+fn runResidentCases(want_menu: bool, want_loss: bool) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var pkg = try dir(a, if (want_menu) "SUIKODEN_TEST_S2_COMMAND_FORMATIONS" else "SUIKODEN_TEST_S2_RESIDENT_FORMATIONS");
+    var pkg = try dir(a, if (want_loss) "SUIKODEN_TEST_S2_DEFEAT_FORMATIONS" else if (want_menu) "SUIKODEN_TEST_S2_COMMAND_FORMATIONS" else "SUIKODEN_TEST_S2_RESIDENT_FORMATIONS");
     defer pkg.close(io);
     var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
     defer actors.close(io);
@@ -1588,6 +1622,15 @@ fn runResidentCases(want_menu: bool) !void {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(slus, &digest, .{});
     try std.testing.expectEqualStrings("7775119b84e9467a510a62f31543cc346b112a5b788943d535f28179b657f7d1", &std.fmt.bytesToHex(digest, .lower));
+    if (want_loss) {
+        const base = std.mem.readInt(u32, slus[24..28], .little) - 2048;
+        for ([_]u16{ 38, 1, 0, 1, 12, 3, 40, 0, 0, 8, 38, 0, 0, 1, 1, 0 }, 0..) |word, i| {
+            const pc = 0x800ee6b8 - base + 2 * i;
+            try std.testing.expectEqual(word, std.mem.readInt(u16, slus[pc..][0..2], .little));
+        }
+        for ([_][2]u32{ .{ 0x800bac20, 0xa05027c0 }, .{ 0x800c9dcc, 0x0c0325e9 }, .{ 0x800c9de8, 0xa043006a }, .{ 0x800bbfc4, 0x90622177 }, .{ 0x800bc00c, 0x90622172 }, .{ 0x800bc01c, 0x8c622190 }, .{ 0x800bc038, 0x0c02bdc1 }, .{ 0x800bc044, 0x0c023c1d }, .{ 0x800bc054, 0x906427c0 }, .{ 0x800bc05c, 0x0c024b09 } }) |r|
+            try std.testing.expectEqual(r[1], std.mem.readInt(u32, slus[r[0] - base ..][0..4], .little));
+    }
     const ko = battle.s2_ko_playback;
     const ph = battle.s2_contact;
     const ah = battle.actor_host;
@@ -1830,11 +1873,11 @@ fn runResidentCases(want_menu: bool) !void {
         try std.testing.expectEqualDeep(final_word, f.cursor);
         std.debug.print("successor {s}: SEC109 submit/return/init {?}/{?}/{?}, free {d} target rows/nodes at {?}, select/new commands/round 2/flag20 {?}/{?}/{?}/{?}, HP {any}, meter {d}->{d}, draw {d}:{x}; requires real menu/status sheet; zero new commands.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", ns.submitted, ns.loaded, ns.initialized, ns.freed_nodes, ns.freed, ns.selected, ns.fresh_commands, ns.prepared, ns.armed, hp, ns.before[0], ns.after[0], f.cursor.cursor, f.cursor.bios_state.? });
         // Explicitly require original resources in the separate positive lane.
-        if (want_menu) try verifySecondInput(a, pkg, runner, &bag, old_ticket, vb);
+        if (want_menu) try verifySecondInput(a, pkg, runner, &bag, old_ticket, vb, want_loss);
     }
 }
 
-fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, bag: *forms.second_pilot.Bag, old: acts.Ticket, vb: bool) !void {
+fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, bag: *forms.second_pilot.Bag, old: acts.Ticket, vb: bool, want_loss: bool) !void {
     const sheet = forms.second_pilot.sheet;
     const q = runner.source;
     const ns = &runner.continuation.?;
@@ -1954,7 +1997,7 @@ fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, ba
     // Qualified observations for the actual previous list, real held/edge
     // sequence above, current equipment and uninterrupted BIOS stream.
     // Both enemies actually dropped a party member. Neither writes field
-    // defeat/party HP or authorizes playback. VB17 still has a third chooser.
+    // defeat/party HP or authorizes playback. VB17 still spends its third chooser.
     try std.testing.expectEqual(@as(u8, 2), numbers.len);
     try std.testing.expect(numbers.frame == runner.ordinal + 1 and first.issuer == if (vb) @as(u8, 4) else 2);
     try std.testing.expect(first.affected == if (vb) @as(u8, 0) else 1);
@@ -1962,13 +2005,9 @@ fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, ba
     try std.testing.expect(first.after.hp == 0 and first.after.status == 0x00800000);
     try std.testing.expect(first.draws.from == if (vb) @as(usize, 70) else 23);
     try std.testing.expect(first.draws.to == if (vb) @as(usize, 79) else 31);
-    try std.testing.expectEqual(@as(u32, if (vb) 0x973ec471 else 0xa1b3094f), runner.draws.bios_state.?);
-    if (vb) {
-        try std.testing.expectEqual(@as(anyerror, error.UnboundS2NoTargetRetry), numbers.hold.?);
-        try std.testing.expect(q.phase == .held_second_issuer);
-    } else {
-        try std.testing.expect(numbers.hold == null and q.phase == .list_exhausted and (try q.disposition()) == .no_party_control);
-    }
+    try std.testing.expectEqual(@as(u32, if (vb) 0xe38b8b5c else 0xa1b3094f), runner.draws.bios_state.?);
+    try std.testing.expectEqual(@as(usize, if (vb) 97 else 37), runner.draws.cursor);
+    try std.testing.expect(numbers.hold == null and q.phase == .list_exhausted and (try q.disposition()) == .no_party_control);
     for (q.records(), 0..) |node, j| try std.testing.expect(node == .contact and node.contact.origin.round == 2 and node.contact.origin.index == j and node.contact.defeat == null); // party KOs, not enemy prizes
     var legal = word_before;
     for (before_numbers..runner.draws.cursor) |_| _ = feedbackOracleDraw(&legal);
@@ -1986,7 +2025,94 @@ fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, ba
     try std.testing.expectEqualDeep(final_cursor, runner.draws.*);
     try std.testing.expectEqual(hp_after, [2]u16{ q.people[0].hp, q.people[1].hp });
     std.debug.print("SEC second commands {s}: sheet {d}/{d} released {d}; Fight {d} target {d}, Yes {d} prepared {d}; first #{d} {s} {d}->{d} HP {d}->{d}, draws {d}..{d}; {d} new nodes, list stream {d}:{x}, party {any}, first withheld decision {?}. No second playback/field.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", ns.status_prepared.?, ns.status_installed.?, ns.status_released.?, fight, enemy_target, yes, ns.turn_prepared.?, first.origin.index, @tagName(first.kind), first.issuer, first.affected, first.before.hp, first.after.hp, first.draws.from, first.draws.to, numbers.len, runner.draws.cursor, legal, hp_after, numbers.hold });
+    if (!want_loss) return;
+    const rep = if (pilot.record_pages) |*m| m else return error.UnboundS2RecordPages;
+    const pages = try sheet.RecordReady.load(rep, io, battle_dir, a);
+    try verifyLossList(runner, &pages, &surface, &backing, initial_bag, old_list, vb);
 }
+fn verifyLossList(runner: *battle.s2_resident_list, pages: *const forms.second_pilot.sheet.RecordReady, surface: anytype, backing: *forms.second_pilot.sheet.Backing, bag: forms.second_pilot.Bag, old_list: anytype, vb: bool) !void {
+    const q = runner.source;
+    const ns = &runner.continuation.?;
+    const num = ns.numbers.?;
+    const records = [2]acts.Record{ q.list[0].contact, q.list[1].contact };
+    const held = runner.draws.*;
+    const cluts = backing.occupied_cluts;
+    const original_clocks = runner.ordinal;
+    const before_shots = runner.shots;
+    const prev = runner.traces[0].?.origin;
+    for (runner.view.rows[0..q.n]) |r| try std.testing.expect(!r.ko_ack and r.status & 0x00800000 == 0);
+    try std.testing.expectEqual(@as(?u8, null), (try q.disposition()).queuedProgram());
+    var foreign_manifest = pages.manifest.*;
+    var wrong = pages.*;
+    wrong.manifest = &foreign_manifest;
+    try std.testing.expectError(error.StaleS2RecordPages, runner.continueSecondList(num.frame, &wrong));
+    try std.testing.expectError(error.StaleS2ResidentFrame, runner.continueSecondList(num.frame + 1, pages));
+    try std.testing.expect(runner.ordinal == original_clocks and runner.loss == null and runner.draws.cursor == held.cursor);
+    try std.testing.expect(std.meta.eql(old_list, runner.traces));
+    try runner.continueSecondList(num.frame, pages);
+    const l = &runner.loss.?;
+    try std.testing.expect(std.meta.eql(old_list, l.prior));
+    try std.testing.expect(l.first_page == .installed and l.first_page.installed.slot == 76 and l.second_page == null and runner.stage == .second_page and runner.ordinal == num.frame and runner.shots == before_shots);
+    try std.testing.expectEqual(std.mem.readInt(u16, pages.bytes[0..2], .little), surface.getWord(896, 256));
+    try std.testing.expectError(error.StaleS2ResidentFrame, runner.continueSecondList(num.frame, pages));
+    try std.testing.expectError(error.StaleS2RecordPages, pages.install(runner, 77, &ns.sheet_session, backing, ns.resource.?, &ns.read.?, ns.lease));
+    try std.testing.expect(l.second_page == null and backing.occupied_pages.?[2] & 0x2000 == 0);
+
+    try runner.advance(num.frame + 1);
+    try std.testing.expect(l.second_page.?.installed.slot == 77 and l.second_page_at == num.frame + 1 and runner.stage == .scan and runner.next == 0);
+    try std.testing.expectEqualDeep(cluts, backing.occupied_cluts);
+    try std.testing.expectEqual(std.mem.readInt(u16, pages.bytes[8192..8194], .little), surface.getWord(928, 256));
+    try std.testing.expectError(error.StaleS2RecordPages, pages.install(runner, 77, &ns.sheet_session, backing, ns.resource.?, &ns.read.?, ns.lease));
+    try std.testing.expectError(error.StaleS2ActionFrame, q.incomingPrograms(prev));
+    try std.testing.expectError(error.UnboundS2ListDisposal, runner.continueDefeat(runner.ordinal + 1));
+    var ticks: usize = 0;
+    while (runner.stage != .before_disposal and ticks < 1500) : (ticks += 1) {
+        runner.advance(runner.ordinal + 1) catch |err| {
+            std.debug.print("LOSS {s} error {} F{d}, current {?}, next {d}, draw {d}:{x}, receipts {any}\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", err, runner.ordinal + 1, runner.current, runner.next, runner.draws.cursor, runner.draws.bios_state.?, l.corpse_at });
+            for (runner.contacts[0..runner.count]) |ct| if (ct.anchor != null) {
+                std.debug.print(" ct {s}/{s} src {d}→{d} status {x}, cb{d}, phase {s}\n", .{ @tagName(ct.phase), @tagName(ct.boundary), ct.resource.record.issuer, ct.resource.record.target, runner.view.rows[ct.resource.record.target].status, ct.callback, @tagName(q.phase) });
+            };
+            return err;
+        };
+        try std.testing.expectEqual([2]u16{ 0, 0 }, [2]u16{ q.people[0].hp, q.people[1].hp });
+        try std.testing.expect(std.meta.eql(records, [2]acts.Record{ q.list[0].contact, q.list[1].contact }));
+    }
+    try std.testing.expect(runner.stage == .before_disposal and q.count == 2 and runner.drained_at.? + 29 == runner.ordinal and l.freed == null);
+    // Negative: an unacknowledged recipient cannot release/free the formal
+    // loss list even if both actual HPs are zero and its countdown finished.
+    runner.view.rows[0].ko_ack = false;
+    const before_reject = runner.draws.*;
+    try std.testing.expectError(error.UnboundS2KillAcknowledgment, runner.continueDefeat(runner.ordinal + 1));
+    runner.view.rows[0].ko_ack = true;
+    try std.testing.expect(runner.stage == .before_disposal and l.freed == null and l.pending == null and before_reject.cursor == runner.draws.cursor);
+    var previous: u32 = num.frame;
+    for (runner.traces[0..2], records) |opt, r| {
+        const tr = opt.?;
+        try std.testing.expect(std.meta.eql(r, tr.issued));
+        try std.testing.expect(tr.popped > previous and tr.started.? > tr.popped and tr.pose.? > tr.started.? and tr.returned.? >= tr.pose.? and tr.released.? >= l.corpse_at[r.target].?);
+        previous = tr.popped;
+        const row = runner.view.rows[r.target];
+        const a = runner.runtime.actors[r.target];
+        try std.testing.expect(row.program_id == 99 and row.ko_ack and row.status == r.after.status and row.amount == r.amount and a.machine.?.halted and a.animation == 3 and a.highlights == 0 and l.corpse_at[r.target].? == tr.recipient_done.?);
+    }
+    try std.testing.expectEqualDeep(bag, ns.saved.bag.*);
+    try std.testing.expectError(error.UnboundS2RoundDisposition, runner.continueRound(runner.ordinal + 1));
+    const end = runner.ordinal + 1;
+    try runner.continueDefeat(end);
+    try std.testing.expect(runner.stage == .defeat_requested and l.freed == end and l.freed_nodes == 2 and q.count == 0 and q.phase == .disposed and ns.round == 2 and ns.freed_nodes == l.prior_count);
+    try std.testing.expectError(error.StaleS2ResidentFrame, runner.advance(runner.ordinal + 1));
+    try std.testing.expectError(error.UnboundS2ListDisposal, runner.continueDefeat(runner.ordinal + 1));
+    var word = held.bios_state.?;
+    for (held.cursor..runner.draws.cursor) |_| _ = feedbackOracleDraw(&word);
+    try std.testing.expectEqual(word, runner.draws.bios_state.?);
+    try std.testing.expect(runner.draws.cursor == if (vb) @as(usize, 160) else 95);
+    try std.testing.expect(end == if (vb) @as(u32, 521) else 500);
+    const pending = l.pending.?;
+    try std.testing.expect(pending.sound_command == 10 and pending.fade_parameter == 0 and pending.field_transition_argument == 0 and pending.fade_duration == 70 and pending.next_callback == 0x800bc118 and q.count == 0);
+    try std.testing.expectEqualDeep(bag, ns.saved.bag.*);
+    std.debug.print("SEC loss-list {s}: generation {d}, consumed original nodes {d}/{d}, first page {d}, next {d}, first poses {d}/{d}, party corpse+106 {any}, disposed {d} stream {d}:{x}. Separate terminal requests; no award or field return.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", runner.generation, q.round, l.freed_nodes, l.admitted, l.second_page_at.?, runner.traces[0].?.pose.?, runner.traces[1].?.pose.?, l.corpse_at, end, runner.draws.cursor, runner.draws.bios_state.? });
+}
+
 fn advanceToMenu(runner: *battle.s2_resident_list, comptime phase: battle.s2_resident_list.MenuPhase, held: u16) !void {
     var i: usize = 0;
     while (i < 100) : (i += 1) {

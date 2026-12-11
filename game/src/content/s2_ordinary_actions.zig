@@ -492,90 +492,104 @@ pub const Actions = struct {
             a.party_turns[observed.cause.affected].round_flags &= ~@as(u16, 0x40);
             a.phase = .acting;
         }
-        // FCE8 does not invoke 400C8 on an already spent list. With a live
-        // turn, selection refreshes EVERY actor before scoring any of them.
-        if (try a.hasPendingTurn()) {
-            if (a.context.party_defense_turns) |turns| {
-                try a.refreshCombatants(turns);
-            } else for (a.people[0..a.n]) |person| {
-                if (person.defender.actor.status & 0x20000 != 0) return error.UnboundS2PostObserverStats;
+        var consumed_without_contact = false;
+        while (true) {
+            // FCE8 does not invoke 400C8 on an already spent list. With a live
+            // turn, selection refreshes EVERY actor before scoring any of them.
+            if (try a.hasPendingTurn()) {
+                if (a.context.party_defense_turns) |turns| {
+                    try a.refreshCombatants(turns);
+                } else for (a.people[0..a.n]) |person| {
+                    if (person.defender.actor.status & 0x20000 != 0) return error.UnboundS2PostObserverStats;
+                }
             }
+            const action = try order.next(a.context, a.party_turns[0..a.n], a.enemy_turns[0..a.m], draws) orelse {
+                if (consumed_without_contact) {
+                    a.phase = .list_exhausted;
+                    a.base = try Stream.read(draws);
+                    self.* = a;
+                } else self.phase = .list_exhausted;
+                return null;
+            };
+            if (a.phase == .observer_recorded) a.phase = .acting;
+            var r: Record = .{ .origin = t, .issuer = 0, .target = 0, .affected = 0, .kind = .miss, .amount = 0, .before = undefined, .after = undefined, .draws = .{ .from = self.base.count, .to = undefined } };
+            switch (action.slot) {
+                .party => |i| {
+                    const choice = a.choices[i] orelse return error.WrongS2CommandFrame;
+                    if (choice != .attack) return error.WrongS2CommandFrame;
+                    const ref = choice.attack;
+                    const f = form.ActionFrame{ .attempt = self, .random_owner = draws, .generation = a.generation, .issue = @as(u64, a.round - 1) * a.list.len + a.count + 1, .actor = .{ .compact = i, .cid = a.people[i].cid } };
+                    var pending: ?form.AttackCommand = .{ .frame = f, .command = 0, .raw_target = a.n + ref.compact, .target = ref };
+                    try a.party_turns[i].turn.begin();
+                    const hit = try a.b.resolvePlayerAttack(&pending, f, a.people[0..a.n], a.enemies[0..a.m], draws);
+                    const enemy = &a.enemies[ref.compact];
+                    r.issuer = i;
+                    r.target = a.n + ref.compact;
+                    r.affected = r.target;
+                    enemy.times_targeted = hit.targeted_after;
+                    switch (hit.contact) {
+                        .evaded => {},
+                        .hit => |h| {
+                            r.kind = if (h.critical) .critical else .hit;
+                            r.amount = h.damage;
+                            enemy.hp = h.remaining_hp;
+                            enemy.status = h.status_after;
+                            a.enemy_turns[ref.compact].status = enemy.status;
+                            if (h.set_stagger_turns) |n| a.stagger[ref.compact] = n;
+                            if (hit.defeat) |k| {
+                                if (k.local_enemy_id != ref.local_id or k.killer != i or enemy.hp != 0) return error.StaleS2EnemyActor;
+                                a.enemy_turns[ref.compact].turn.stopped = true;
+                                r.defeat = .{ .enemy = ref, .killer = k.killer };
+                            }
+                        },
+                        .enemy_counter => |d| {
+                            r.kind = .counter;
+                            r.affected = i;
+                            r.amount = d;
+                            try a.partyDamage(i, d, hit.counter_hp.?);
+                        },
+                    }
+                },
+                .enemy => |i| {
+                    const e = &a.enemies[i];
+                    try a.enemy_turns[i].turn.begin();
+                    const hit = (try a.b.measureEnemyWithRetry(.{ .ref = e.ref, .hp = e.hp, .status = e.status, .effective_luck = a.luck[i], .slot_zero_uses = a.uses[i] }, a.people[0..a.n], &a.targets, draws)) orelse {
+                        // CE800 spent this turn before selecting its move.
+                        // SEC 3F27C/FST's corresponding main loop realign and
+                        // choose again but add no contact node for this issuer.
+                        consumed_without_contact = true;
+                        a.realign();
+                        continue;
+                    };
+                    r.issuer = a.n + i;
+                    r.target = hit.target;
+                    r.affected = r.target;
+                    switch (hit.contact) {
+                        .miss => {},
+                        .hit => |h| {
+                            r.kind = if (h.critical) .critical else .hit;
+                            r.amount = h.damage;
+                            try a.partyDamage(hit.target, h.damage, hit.hp_branch.?);
+                        },
+                        .counter_required => {
+                            // Native frame owner remains this enemy. Do not guess
+                            // counter damage/FF credit or commit a partial miss.
+                            return error.UnboundS2PartyCounter;
+                        },
+                    }
+                },
+            }
+            r.before = self.vitals(r.affected);
+            r.after = a.vitals(r.affected);
+            a.realign();
+            a.base = try Stream.read(draws);
+            r.draws.to = a.base.count;
+            if (a.count == a.list.len) return error.InvalidS2TurnBudget;
+            a.list[a.count] = .{ .contact = r };
+            a.count += 1;
+            self.* = a;
+            return r;
         }
-        const action = try order.next(a.context, a.party_turns[0..a.n], a.enemy_turns[0..a.m], draws) orelse {
-            self.phase = .list_exhausted;
-            return null;
-        };
-        if (a.phase == .observer_recorded) a.phase = .acting;
-        if (a.count == a.list.len) return error.InvalidS2TurnBudget;
-        var r: Record = .{ .origin = t, .issuer = 0, .target = 0, .affected = 0, .kind = .miss, .amount = 0, .before = undefined, .after = undefined, .draws = .{ .from = self.base.count, .to = undefined } };
-        switch (action.slot) {
-            .party => |i| {
-                const choice = a.choices[i] orelse return error.WrongS2CommandFrame;
-                if (choice != .attack) return error.WrongS2CommandFrame;
-                const ref = choice.attack;
-                const f = form.ActionFrame{ .attempt = self, .random_owner = draws, .generation = a.generation, .issue = @as(u64, a.round - 1) * a.list.len + a.count + 1, .actor = .{ .compact = i, .cid = a.people[i].cid } };
-                var pending: ?form.AttackCommand = .{ .frame = f, .command = 0, .raw_target = a.n + ref.compact, .target = ref };
-                try a.party_turns[i].turn.begin();
-                const hit = try a.b.resolvePlayerAttack(&pending, f, a.people[0..a.n], a.enemies[0..a.m], draws);
-                const enemy = &a.enemies[ref.compact];
-                r.issuer = i;
-                r.target = a.n + ref.compact;
-                r.affected = r.target;
-                enemy.times_targeted = hit.targeted_after;
-                switch (hit.contact) {
-                    .evaded => {},
-                    .hit => |h| {
-                        r.kind = if (h.critical) .critical else .hit;
-                        r.amount = h.damage;
-                        enemy.hp = h.remaining_hp;
-                        enemy.status = h.status_after;
-                        a.enemy_turns[ref.compact].status = enemy.status;
-                        if (h.set_stagger_turns) |n| a.stagger[ref.compact] = n;
-                        if (hit.defeat) |k| {
-                            if (k.local_enemy_id != ref.local_id or k.killer != i or enemy.hp != 0) return error.StaleS2EnemyActor;
-                            a.enemy_turns[ref.compact].turn.stopped = true;
-                            r.defeat = .{ .enemy = ref, .killer = k.killer };
-                        }
-                    },
-                    .enemy_counter => |d| {
-                        r.kind = .counter;
-                        r.affected = i;
-                        r.amount = d;
-                        try a.partyDamage(i, d, hit.counter_hp.?);
-                    },
-                }
-            },
-            .enemy => |i| {
-                const e = &a.enemies[i];
-                try a.enemy_turns[i].turn.begin();
-                const hit = try a.b.measureEnemyAction(.{ .ref = e.ref, .hp = e.hp, .status = e.status, .effective_luck = a.luck[i], .slot_zero_uses = a.uses[i] }, a.people[0..a.n], &a.targets, draws);
-                r.issuer = a.n + i;
-                r.target = hit.target;
-                r.affected = r.target;
-                switch (hit.contact) {
-                    .miss => {},
-                    .hit => |h| {
-                        r.kind = if (h.critical) .critical else .hit;
-                        r.amount = h.damage;
-                        try a.partyDamage(hit.target, h.damage, hit.hp_branch.?);
-                    },
-                    .counter_required => {
-                        // Native frame owner remains this enemy. Do not guess
-                        // counter damage/FF credit or commit a partial miss.
-                        return error.UnboundS2PartyCounter;
-                    },
-                }
-            },
-        }
-        r.before = self.vitals(r.affected);
-        r.after = a.vitals(r.affected);
-        a.realign();
-        a.base = try Stream.read(draws);
-        r.draws.to = a.base.count;
-        a.list[a.count] = .{ .contact = r };
-        a.count += 1;
-        self.* = a;
-        return r;
     }
 
     fn hasPendingTurn(a: *const Actions) !bool {
