@@ -113,7 +113,15 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             return .{};
         },
         .field_menu => return .{ .menu_effect = try tickCore(state, input, combat_input) },
-        .world_or_event => return .{ .menu_effect = try tickWorldOrEvent(state, frame) },
+        .world_or_event => {
+            const visit = if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null and state.s2_vm != null) state.s2_vm.?.room_visit else null;
+            const effect = try tickWorldOrEvent(state, frame);
+            // Same visit only, after the real event and shared movement owners.
+            if (visit) |v| if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
+                if (state.s2_vm) |*vm| if (vm.packet.camera_pans != null) vm.afterFieldFollow(v, state.s2FollowView());
+            };
+            return .{ .menu_effect = effect };
+        },
     }
 }
 

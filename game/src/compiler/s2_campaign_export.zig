@@ -1075,6 +1075,7 @@ pub fn exportCampaignPackage(
         .rooms = ev_rooms.items,
         .program_writes = if (opcode_audit.qualified) opcode_audit.program_writes.items else null,
         .program_calls = program_calls,
+        .camera_pans = if (native_start != null and opcode_audit.qualified) opcode_audit.camera_pans.items else null,
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
 

@@ -5,6 +5,7 @@
 const std = @import("std");
 const isa = @import("s2_field_isa");
 pub const calls = @import("s2_program_calls.zig");
+pub const pan = @import("s2_camera_pan.zig");
 pub const capacity = 14;
 pub const Bank = [capacity]?u8;
 pub const unknown: Bank = @splat(null);

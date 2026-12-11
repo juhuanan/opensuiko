@@ -515,6 +515,10 @@ pub const Bundle = struct {
                 s2_events_hash = std.fmt.bytesToHex(digest, .lower);
             }
             const parsed = s2_event_runtime.load(content_allocator, s2_file.bytes) catch |err| return diagnostic.record(s2_file.path, err);
+            // A pan table is for source-qualified retail scopes only;
+            // route evidence also binds this event packet's digest and scope.
+            if (parsed.value.camera_pans != null and (!s2_origin.retail or s2_origin.route_stamp == null))
+                return diagnostic.record(s2_file.path, error.S2CameraPanRequiresNativeSource);
             const ptr = try content_allocator.create(s2_event_runtime.Packet);
             ptr.* = parsed.value;
             break :blk ptr;

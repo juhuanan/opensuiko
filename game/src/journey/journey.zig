@@ -578,9 +578,26 @@ pub const State = struct {
         };
     }
 
+    /// The normal compiler obtains these bounds from the original room's
+    /// graphics header (+0/+2). A cropped view, a different scene owner,
+    /// or an in-flight portable movement may not invent a native scroll.
+    pub fn s2FollowView(self: *const State) ?s2_event_runtime.FieldView {
+        const vm = if (self.s2_vm) |*live| live else return null;
+        if (vm.packet.camera_pans == null or self.field_event != null or self.field_state.scene_view.camera != null or self.field_state.scene_view.hero != null or self.field_state.remaining != 0) return null;
+        const room = self.package.rooms[self.field_state.room];
+        const source = (if (vm.current_room) |bound| (if (std.mem.eql(u8, bound.room_id, room.id)) bound else vm.packet.findRoom(room.id)) else vm.packet.findRoom(room.id)) orelse return null;
+        if (source.crop_x != 0 or source.crop_w != 0 or room.width <= 0 or room.height <= 0 or room.width > 4096 or room.height > 4096) return null;
+        return .{ .room_id = room.id, .scroll = s2_event_runtime.followScroll(room.width, room.height, self.field_state.x, self.field_state.y) };
+    }
+
     pub fn fieldCamera(self: *const State) field.CameraOffset {
         const room = self.package.rooms[self.field_state.room];
         const position = self.field_state.position(self.package);
+        if (self.s2_vm) |*vm| if (vm.current_room != null and std.mem.eql(u8, vm.current_room.?.room_id, room.id)) if (vm.cameraScroll()) |s| {
+            // Keep the shared 512x384 view, clamping and letterbox. This
+            // moves the view, not the hero, and isn't a PS1 frame receipt.
+            return field.cameraOffset(room.width, room.height, @floatFromInt(@as(i32, s.x) + 160), @floatFromInt(@as(i32, s.y) + 136));
+        };
         if (self.field_event) |owner| return owner.session.fieldCamera(self.field_state, self.package);
         if (self.field_state.scene_view.camera) |camera| return .{ .x = -@as(f32, @floatFromInt(camera.x)), .y = -@as(f32, @floatFromInt(camera.y)) };
         if (room.wheel_map != null) {

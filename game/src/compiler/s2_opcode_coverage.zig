@@ -113,6 +113,7 @@ pub const Audit = struct {
     // never from the short-lived original overlay read.
     program_writes: std.ArrayList(program.Write) = .empty,
     program_calls: std.ArrayList(program.calls.Call) = .empty,
+    camera_pans: std.ArrayList(program.pan.Site) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -134,6 +135,7 @@ pub const Audit = struct {
         a.route_marks.deinit(a.allocator);
         a.program_writes.deinit(a.allocator);
         a.program_calls.deinit(a.allocator);
+        a.camera_pans.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -252,6 +254,9 @@ const Sink = struct {
         if (s.output) |o| {
             if (program.lower(o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| try s.audit.program_writes.append(s.audit.allocator, row);
             if (program.calls.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |c| try s.audit.program_calls.append(s.audit.allocator, c);
+            if (s.audit.qualified) if (program.pan.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |p| {
+                try s.audit.camera_pans.append(s.audit.allocator, p);
+            };
         }
         // Only the bounded walk may mint a physical callsite, never the
         // diagnostic-only budget/unknown fallback below. Keep no raw bytes.
@@ -442,4 +447,99 @@ test "roster request requires two consecutive genuine starts, not a 46 payload b
     s.bytes = raw[0..7];
     try s.scan(gpa);
     try std.testing.expectEqual(@as(usize, 0), a.roster_calls.items.len);
+}
+
+test "whole retained emitted field scripts execute the actual A1C compiler sink" {
+    // Read the existing whole-disc packet as input scripts. Do not consume a
+    // camera table or audit TSV from it, and do not run another normal export.
+    const t = std.testing;
+    const a = t.allocator;
+    const path = t.environ.getAlloc(a, "SUIKODEN_TEST_S2_OPCODE_WHOLE") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(path);
+    var dir = try std.Io.Dir.cwd().openDir(t.io, path, .{});
+    defer dir.close(t.io);
+    const bytes = try dir.readFileAlloc(t.io, "s2_events.zon", a, .limited(64 * 1024 * 1024));
+    defer a.free(bytes);
+    const Event = struct { trigger_mask: u8, script_hex: []const u8 };
+    const Room = struct { room_id: []const u8, area_id: []const u8, scene_index: u8, events: []const Event };
+    const Packet = struct { schema: []const u8, rooms: []const Room };
+    const p = try zon.parseFromSlice(Packet, a, bytes, .{ .ignore_unknown_fields = true });
+    defer p.deinit();
+    try t.expectEqualStrings("suikoden2-events/1", p.value.schema);
+    try t.expectEqual(@as(usize, 621), p.value.rooms.len);
+
+    var audit = try Audit.init(a, true);
+    defer audit.deinit();
+    var affected = std.StringHashMap(void).init(a);
+    defer affected.deinit();
+    const Sha = std.crypto.hash.sha2.Sha256;
+    var h = Sha.init(.{});
+    var directions: [4]usize = @splat(0);
+    var one_update: usize = 0;
+    var multiple_updates: usize = 0;
+    var zero_update: usize = 0;
+    var scripts: usize = 0;
+    var last_area: []const u8 = "";
+    for (p.value.rooms) |r| {
+        audit.loc.scene += 1;
+        if (!eq(r.area_id, last_area)) audit.loc.overlay += 1;
+        last_area = r.area_id;
+        for (r.events, 0..) |e, i| {
+            scripts += 1;
+            audit.loc.event += 1;
+            var scratch = std.heap.ArenaAllocator.init(a);
+            defer scratch.deinit();
+            const tmp = scratch.allocator();
+            const raw = try fromHex(tmp, e.script_hex);
+            const before = audit.camera_pans.items.len;
+            var sink = Sink{ .audit = &audit, .overlay = r.area_id, .scene = r.scene_index, .event = i, .emitted = true, .ns = .action, .stream_offset = 0, .bytes = raw, .output = .{ .room = r.room_id, .script = e.script_hex } };
+            try sink.scan(tmp);
+            const new = audit.camera_pans.items[before..];
+            if (new.len == 0) continue;
+            try affected.put(r.area_id, {});
+            var script_sha: [32]u8 = undefined;
+            Sha.hash(raw, &script_sha, .{});
+            for (new) |site| {
+                try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
+                directions[site.direction] += 1;
+                switch (site.updates) {
+                    0 => zero_update += 1,
+                    1 => one_update += 1,
+                    else => multiple_updates += 1,
+                }
+                // Independent golden is from native bounded script offsets and
+                // handler arithmetic, ordered by existing emitted room/event.
+                h.update(r.area_id);
+                h.update(&.{0});
+                h.update(r.room_id);
+                h.update(&.{0});
+                var owner: [8]u8 = undefined;
+                owner[0] = r.scene_index;
+                std.mem.writeInt(u16, owner[1..3], site.event, .little);
+                std.mem.writeInt(u32, owner[3..7], site.pc, .little);
+                owner[7] = e.trigger_mask;
+                h.update(&owner);
+                h.update(&script_sha);
+                h.update(raw[site.pc..][0..4]);
+                var motion: [10]u8 = undefined;
+                std.mem.writeInt(i32, motion[0..4], site.dx_q16, .little);
+                std.mem.writeInt(i32, motion[4..8], site.dy_q16, .little);
+                std.mem.writeInt(u16, motion[8..10], site.updates, .little);
+                h.update(&motion);
+            }
+        }
+    }
+    try t.expectEqual(@as(usize, 21144), scripts);
+    try t.expectEqual(@as(usize, 0), audit.totals.analysis_limited_streams);
+    try t.expectEqual(@as(usize, 559), audit.camera_pans.items.len);
+    try t.expectEqual(@as(usize, 559), audit.by_op[@backingInt(Namespace.action)][0x1c].emitted.n.bounded_pcs);
+    try t.expectEqual(@as(usize, 104), affected.count());
+    try t.expectEqual([4]usize{ 159, 154, 94, 152 }, directions);
+    try t.expectEqual(@as(usize, 54), one_update);
+    try t.expectEqual(@as(usize, 505), multiple_updates);
+    try t.expectEqual(@as(usize, 0), zero_update); // no original accepted zero-count moves
+    try t.expectEqualStrings("50ff1279ad8686b6b5ab19ece9a17a760d0af7f875c3058b3bad26193a1ff331", &std.fmt.bytesToHex(h.finalResult(), .lower));
 }

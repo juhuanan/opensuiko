@@ -166,6 +166,8 @@ pub const Snapshot = struct {
         if (state.data.isSuikoden2()) {
             const vm = state.s2_vm orelse return error.MissingS2CampaignState;
             snapshot.s2_events = try vm.checkpoint(snapshot.room);
+            const r = state.package.rooms[world.room];
+            snapshot.s2_events.?.validateFollow(r.width, r.height, world.x, world.y) catch return error.GameBusy;
             snapshot.s2_bgm_override = state.s2_bgm_override;
         }
         for (active.rune_slots[0..count]) |slots| {
@@ -306,6 +308,7 @@ pub const Snapshot = struct {
         try self.save_name.?.validate();
         const room = state.package.roomIndex(self.room) orelse return error.UnknownRoom;
         const destination = state.package.rooms[room];
+        if (self.s2_events) |*s2| try s2.validateFollow(destination.width, destination.height, self.x, self.y);
         const scenery = if (self.room_scenery) |*value| value else null;
         if (self.ground_layer) |layer| {
             const model = destination.scenery_model orelse return error.InvalidSave;

@@ -90,6 +90,7 @@ pub const Boot = struct {
             const slots = journey.s2_event_runtime.activePartySlots(&state.combat);
             if (retail_s2) state.s2_vm.?.character_status = try journey.s2_event_runtime.CharacterStatus.cold(slots);
             state.s2_vm.?.enterRoomAt(journey.roomId(state.package, state.field_state.room), .{
+                .entry_view = state.s2FollowView(),
                 .hero_x = state.field_state.x,
                 .hero_y = state.field_state.y,
                 .hero_facing = state.field_state.facing,

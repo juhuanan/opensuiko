@@ -81,6 +81,8 @@ pub const Packet = struct {
     program_writes: ?[]const program.Write = null,
     // A certified static call is still not a receipt for loading its live bank.
     program_calls: ?program.calls.Registry = null,
+    // Bounded, normalized A1C evidence. No table means no hosted pan.
+    camera_pans: ?[]const program.pan.Site = null,
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
@@ -147,6 +149,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
         const rows = parsed.value.program_writes orelse return error.S2ProgramWriteMismatch;
         try program.verifySites(allocator, parsed.value.rooms, rows, registry.sites);
     } else if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
+    if (parsed.value.camera_pans) |rows| try program.pan.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
 
@@ -271,7 +274,42 @@ pub const StagePort = struct {
     ready: *const fn (*anyopaque, *const State) bool,
     invalidate: *const fn (*anyopaque, *const State) void,
 };
+/// Pixel origin in the native 320x240 field view. The shared renderer owns
+/// its larger portable viewport; it never acknowledges a source instruction.
+pub const CameraScroll = struct { x: i16, y: i16 };
+
+/// 80092F1C..2F98 and 80096E14/99138: branch on the signed, truncated
+/// coordinate before the upper bound (a native small room can be negative).
+pub fn followScroll(width: i32, height: i32, x: i32, y: i32) CameraScroll {
+    const sx: i16 = @truncate(x -% 160);
+    const sy: i16 = @truncate(y -% 136);
+    return .{
+        .x = if (sx < 0) 0 else @intCast(@min(@as(i32, sx), width - 320)),
+        .y = if (sy < 0) 0 else @intCast(@min(@as(i32, sy), height - 240)),
+    };
+}
+pub const FieldView = struct { room_id: []const u8, scroll: CameraScroll };
+const Camera = struct {
+    mode: enum { unknown, follow, manual } = .unknown,
+    unbound_writer: bool = false,
+    // Current scene+1E/+20, not a new sample of the hero at issue time.
+    position: ?CameraScroll = null,
+    /// An A1C can write while a different fiber has cleared manual mode.
+    /// Keep that sample visible until the real follow owner overwrites it.
+    override: bool = false,
+};
+/// SLUS 8009F92C..FB10: every issuing fiber owns its 24-byte native work;
+/// only its high halves are written back to the one shared scene scroll.
+const CameraPan = struct {
+    site: *const program.pan.Site,
+    visit: u64,
+    x: i32,
+    y: i32,
+    remaining: u16,
+};
 pub const Fiber = struct {
+    camera_pan: ?CameraPan = null,
+    camera_block: ?enum { source, origin } = null,
     stage_token: ?StageToken = null,
     stage_block: ?anyerror = null,
     active: bool = false,
@@ -295,6 +333,9 @@ pub const Fiber = struct {
 };
 
 pub const TickInput = struct {
+    /// Only for the original room-entry initializer. Normal A1C issues
+    /// borrow the previous field pass, never these tick's position arguments.
+    entry_view: ?FieldView = null,
     stage: ?StagePort = null,
     hero_x: i32,
     hero_y: i32,
@@ -553,6 +594,9 @@ pub const CharacterStatus = struct {
 // program, or second party roster belong in the save.
 pub const Checkpoint = struct {
     pub const Actor = struct { char_id: u16, x: i32, y: i32, facing: field.Direction, visible: bool };
+    /// Port-only settled follow sample; absent means an older save has no
+    /// camera evidence. No live pan, manual camera or original card is saved.
+    camera_follow: ?CameraScroll = null,
     has_room_events: bool,
     actors: [max_actors]?Actor,
     story: [256]u8,
@@ -565,7 +609,14 @@ pub const Checkpoint = struct {
     aux_flags: u8,
     last_choice: u8,
 
+    pub fn validateFollow(self: *const Checkpoint, width: i32, height: i32, x: i32, y: i32) !void {
+        if (self.camera_follow) |s| {
+            if (width < 16 or width > 4096 or height < 16 or height > 4096 or !std.meta.eql(s, followScroll(width, height, x, y))) return error.InvalidSave;
+        }
+    }
+
     pub fn validate(self: *const Checkpoint, packet: *const Packet, room_id: []const u8) !void {
+        if (self.camera_follow != null and (packet.camera_pans == null or !self.has_room_events)) return error.InvalidSave;
         if (self.character_status) |status| if (!status.valid()) return error.InvalidSave;
         const room = packet.findRoom(room_id);
         if (self.has_room_events != (room != null)) return error.InvalidSave;
@@ -622,6 +673,7 @@ pub const State = struct {
     portable_stages: bool = false, // installed by a qualified package host, not a save flag
     unsaved_stage: bool = false, // typed bank state has no disk/legacy representation
     current_room: ?*const RoomEvents = null,
+    camera: Camera = .{},
     character_status: ?CharacterStatus = null,
     // Keep unbound effects pending rather than continuing with fabricated state.
     // A port observation of native shared scratch, never original card data.
@@ -668,7 +720,20 @@ pub const State = struct {
         return if (c.matches(f.script_hex)) c else null;
     }
 
+    /// Matches 80093754 (event pump) before 93798/937A8 (hero/follow).
+    /// A room change, busy menu or missing source camera may not donate
+    /// hero coordinates to the previous visit or a manually locked pan.
+    pub fn afterFieldFollow(self: *State, visit: u64, sample: ?FieldView) void {
+        if (self.room_visit != visit or self.camera.mode != .follow or self.camera.unbound_writer) return;
+        const room = self.current_room orelse return;
+        self.camera.position = if (sample) |s| (if (std.mem.eql(u8, s.room_id, room.room_id)) s.scroll else null) else null;
+        self.camera.override = false;
+    }
+    pub fn cameraScroll(self: *const State) ?CameraScroll {
+        return if (self.camera.override or self.camera.mode == .manual) self.camera.position else null;
+    }
     pub fn hasActiveModal(self: *const State) bool {
+        for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and f.camera_block != null) return true;
         for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and (f.stage_token != null or f.stage_block != null)) return true;
         return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
     }
@@ -681,12 +746,17 @@ pub const State = struct {
         if (self.program_hold != null or self.pending_battle != null) return; // a held field request owns this visit
         self.bindRoom(room_id);
         if (self.current_room == null) return;
+        if (self.packet.camera_pans != null) {
+            self.camera.mode = .follow;
+            self.afterFieldFollow(self.room_visit, input.entry_view);
+        }
         self.scanTriggers(0x02, input);
         self.pumpFibers(0x02, input);
     }
 
     fn bindRoom(self: *State, room_id: []const u8) void {
         self.room_visit +%= 1;
+        self.camera = .{};
         self.program_args = program.unknown; // change of scope, not a native zero fill
         self.program_hold = null;
         self.program_caller = null;
@@ -724,6 +794,7 @@ pub const State = struct {
     pub fn checkpoint(self: *const State, room_id: []const u8) !Checkpoint {
         // No part of +12CA is in the native card payload [80AE,9FFE).
         // Refuse a snapshot that would silently discard an observed prefix.
+        if (self.camera.mode == .manual or self.camera.override or self.camera.unbound_writer) return error.GameBusy;
         if (self.unsaved_stage or self.program_hold != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
         if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
         if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
@@ -733,7 +804,7 @@ pub const State = struct {
         for (&self.actors, &actors) |a, *out| if (a.present) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible };
         };
-        return .{ .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
+        return .{ .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
@@ -742,6 +813,7 @@ pub const State = struct {
         const previous_visit = self.room_visit;
         self.* = .{ .packet = packet, .room_visit = previous_visit, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
+        if (saved.camera_follow) |scroll| self.camera = .{ .mode = .follow, .position = scroll };
         self.local_flags = saved.local_flags;
         for (&self.actors, &saved.actors) |*actor, entry| if (entry) |a| {
             actor.x = a.x;
@@ -1260,6 +1332,59 @@ pub const State = struct {
                 self.openDialogue(room, fiber_idx, 0xFF, bank, idx, input.scene_ticks);
                 return false;
             },
+            0x1C => {
+                // Older packets predate qualified pan sites and keep the
+                // original port's unsupported stop, not an invented pan.
+                const rows = self.packet.camera_pans orelse {
+                    f.active = false;
+                    return false;
+                };
+                f.pc = opcode_pc;
+                if (f.camera_block != null) return false;
+                const site = (if (f.camera_pan) |p| (if (p.visit == self.room_visit) p.site else null) else program.pan.lookup(rows, room.room_id, f.event_index, opcode_pc)) orelse {
+                    f.camera_block = .source;
+                    return false;
+                };
+                if (f.event_index >= room.events.len or !std.mem.eql(u8, f.script_hex, room.events[f.event_index].script_hex) or
+                    !site.matches(f.script_hex, room.room_id, f.event_index, opcode_pc))
+                {
+                    f.camera_block = .source;
+                    return false;
+                }
+                if (f.camera_pan) |*pan| {
+                    pan.x +%= site.dx_q16;
+                    pan.y +%= site.dy_q16;
+                    self.camera.position = .{ .x = @intCast(pan.x >> 16), .y = @intCast(pan.y >> 16) };
+                    self.camera.override = true;
+                    pan.remaining -= 1;
+                    if (pan.remaining != 0) return false;
+                    f.camera_pan = null;
+                    f.pc = site.after();
+                } else {
+                    const origin = self.camera.position orelse {
+                        // A future, different hero position cannot retroactively
+                        // satisfy this issue. In particular don't assume (0,0).
+                        f.camera_block = .origin;
+                        return false;
+                    };
+                    self.camera.mode = .manual;
+                    f.camera_pan = .{ .site = site, .visit = self.room_visit, .x = @as(i32, origin.x) << 16, .y = @as(i32, origin.y) << 16, .remaining = site.updates };
+                    return false; // phase 0 only; even fast mode must yield
+                }
+            },
+            0x1D, 0x4C => {
+                // Other original camera writers (8009FB18, 8009FE00) have
+                // unbound multiframe state. Preserve the existing unsupported
+                // stop and never give their unknown output to a later A1C.
+                if (self.packet.camera_pans != null) {
+                    self.camera = .{ .unbound_writer = true };
+                    for (&self.fibers) |*other| if (other.camera_pan != null) {
+                        other.camera_block = .origin;
+                    };
+                }
+                f.active = false;
+                return false;
+            },
             0x24 => { // Local room flag OR
                 const mask = readByte(f) orelse return false;
                 self.local_flags |= mask;
@@ -1325,7 +1450,12 @@ pub const State = struct {
                 self.pending_battle.?.site.war_return = .{ .region = region, .area = area, .scene = scene, .hx = hx, .hy = hy };
                 return false;
             },
-            0x2C, 0x2D => {}, // Camera follow lock/unlock
+            0x2C => if (self.packet.camera_pans != null) {
+                self.camera.mode = .manual; // 8009DEAC sets 0x2000; no coordinate write
+            },
+            0x2D => if (self.packet.camera_pans != null) {
+                self.camera.mode = .follow; // 8009DEC0 clears only that bit, not fiber work
+            },
             0x2E => f.fast_mode = true,
             0x2F => f.fast_mode = false,
             0x31 => { // Fork N parallel sub-fibers (`N` sub-scripts terminated by `0xFF 0xFE`, joined by `0x32`)
@@ -1761,4 +1891,99 @@ test "real VA01 and VD16 event writes at their actual PCs stop at the following 
         try t.expectEqual(@as([128]u8, @splat(0)), vm.recruit_flags);
         try t.expectError(error.GameBusy, vm.checkpoint(c.room));
     }
+}
+
+test "A1C independent fibers use native last-writer order and retain the shared manual scroll" {
+    const ps = program.pan;
+    const e = [_]EventEntry{
+        .{ .trigger_mask = 0x80, .predicate_hex = "1d0001ff", .script_hex = "1c000107640001fffe" },
+        .{ .trigger_mask = 0x80, .predicate_hex = "1d0002ff", .script_hex = "1c030106640002fffe" },
+        .{ .trigger_mask = 0x80, .predicate_hex = "1d0101ff", .script_hex = "2d640101fffe" },
+    };
+    const rows = [_]ps.Site{
+        ps.lower("r", 0, &.{ 0x1c, 0, 1, 7 }, 0, .{ .exact = 3 }, .ordinary).?,
+        ps.lower("r", 1, &.{ 0x1c, 3, 1, 6 }, 0, .{ .exact = 3 }, .ordinary).?,
+    };
+    const packet = Packet{ .schema = schema_id, .camera_pans = &rows, .rooms = &.{.{ .room_id = "r", .area_id = "A", .region = 0, .area = 0, .scene_index = 0, .actors = &.{}, .events = &e }} };
+    const view = FieldView{ .room_id = "r", .scroll = .{ .x = 10, .y = 20 } };
+    const other = FieldView{ .room_id = "r", .scroll = .{ .x = 31, .y = 45 } };
+    const input = TickInput{ .hero_x = 191, .hero_y = 181, .hero_facing = .down, .entry_view = other };
+    var vm = State.init(&packet);
+    vm.enterRoomAt("r", .{ .hero_x = 170, .hero_y = 156, .hero_facing = .down, .entry_view = view });
+    vm.temp_flags[0] = 3;
+    vm.tick(input); // no new hero sample before the pumps, no draw on issue
+    try std.testing.expectEqual(view.scroll, vm.cameraScroll().?);
+    try std.testing.expect(vm.fibers[0].camera_pan.?.remaining == 1 and vm.fibers[1].camera_pan.?.remaining == 2);
+    vm.afterFieldFollow(vm.room_visit, other); // lock prevents same-frame follow
+    vm.tick(input);
+    try std.testing.expect(vm.fibers[0].camera_pan == null and vm.fibers[1].camera_pan.?.remaining == 1);
+    try std.testing.expectEqual(CameraScroll{ .x = 14, .y = 20 }, vm.cameraScroll().?);
+    vm.tick(input);
+    try std.testing.expectEqual(CameraScroll{ .x = 18, .y = 20 }, vm.cameraScroll().?);
+    vm.tick(input);
+    try std.testing.expectEqual(@as(u8, 0), vm.temp_flags[0]);
+    try std.testing.expectError(error.GameBusy, vm.checkpoint("r"));
+    vm.temp_flags[1] = 1;
+    vm.tick(input); // A2D alone changes only the mask
+    try std.testing.expect(vm.camera.mode == .follow);
+    vm.afterFieldFollow(vm.room_visit + 1, other);
+    try std.testing.expectEqual(CameraScroll{ .x = 18, .y = 20 }, vm.camera.position.?);
+    vm.afterFieldFollow(vm.room_visit, other);
+    try std.testing.expect(vm.cameraScroll() == null);
+    vm.tick(input);
+    const saved = try vm.checkpoint("r");
+    try std.testing.expectEqual(other.scroll, saved.camera_follow.?);
+    try saved.validateFollow(960, 960, 191, 181);
+    try std.testing.expectError(error.InvalidSave, saved.validateFollow(960, 960, 190, 181));
+    try vm.restoreCheckpoint("r", &saved);
+    try std.testing.expect(vm.camera.mode == .follow and std.meta.eql(vm.camera.position.?, other.scroll));
+    var old = saved;
+    old.camera_follow = null;
+    try vm.restoreCheckpoint("r", &old);
+    vm.afterFieldFollow(vm.room_visit, other);
+    vm.temp_flags[0] = 1;
+    vm.tick(input);
+    try std.testing.expect(vm.fibers[0].active and vm.fibers[0].pc == 0 and vm.fibers[0].camera_block == .origin and vm.cameraScroll() == null);
+    try std.testing.expectError(error.GameBusy, vm.checkpoint("r"));
+}
+
+test "A1C never borrows missing or different-room view, or an unresolved camera writer" {
+    const ev = EventEntry{ .trigger_mask = 1, .predicate_hex = "ff", .script_hex = "1c030107090001fffe" };
+    const site = program.pan.lower("r", 0, &.{ 0x1c, 3, 1, 7 }, 0, .{ .exact = 3 }, .ordinary).?;
+    const r = RoomEvents{ .room_id = "r", .area_id = "A", .region = 0, .area = 0, .scene_index = 0, .actors = &.{}, .events = &.{ev} };
+    const packet = Packet{ .schema = schema_id, .rooms = &.{r}, .camera_pans = &.{site} };
+    const foreign = FieldView{ .room_id = "another", .scroll = .{ .x = 15, .y = 34 } };
+    const input = TickInput{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .entry_view = foreign };
+    var unknown = State.init(&packet);
+    unknown.enterRoomAt("r", input);
+    unknown.tick(input);
+    try std.testing.expect(unknown.fibers[0].pc == 0 and unknown.fibers[0].camera_block == .origin and unknown.cameraScroll() == null and unknown.story[0] == 0);
+    const valid = FieldView{ .room_id = "r", .scroll = .{ .x = 15, .y = 34 } };
+    unknown.afterFieldFollow(unknown.room_visit, valid);
+    unknown.tick(input);
+    try std.testing.expect(unknown.fibers[0].pc == 0 and unknown.fibers[0].camera_pan == null and unknown.story[0] == 0);
+
+    var missing = packet;
+    missing.camera_pans = &.{};
+    var vm = State.init(&missing);
+    vm.enterRoomAt("r", .{ .hero_x = 175, .hero_y = 170, .hero_facing = .down, .entry_view = valid });
+    vm.tick(input);
+    try std.testing.expect(vm.fibers[0].camera_block == .source and vm.cameraScroll() == null);
+
+    // A genuine unhandled diagonal/recenter fiber must invalidate the
+    // prior; its still-unobserved original tail may outlive another A2D.
+    for ([_][]const u8{ "4c020d000d04fffe", "1d04fffe" }) |unhandled| {
+        const foreign_writer = EventEntry{ .trigger_mask = 2, .predicate_hex = "ff", .script_hex = unhandled };
+        var wr = r;
+        wr.events = &.{ ev, foreign_writer };
+        var w = packet;
+        w.rooms = &.{wr};
+        var active = State.init(&w);
+        active.enterRoomAt("r", .{ .hero_x = 175, .hero_y = 170, .hero_facing = .down, .entry_view = valid });
+        active.afterFieldFollow(active.room_visit, valid);
+        active.tick(input);
+        try std.testing.expect(active.camera.unbound_writer and active.fibers[0].camera_block == .origin and active.story[0] == 0);
+    }
+    try std.testing.expectEqual(CameraScroll{ .x = 0, .y = 0 }, followScroll(256, 160, 30, 60));
+    try std.testing.expectEqual(CameraScroll{ .x = -64, .y = -80 }, followScroll(256, 160, 200, 150));
 }
