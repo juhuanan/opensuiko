@@ -20,6 +20,7 @@
 //! `kit/tests/test_runtime_boundaries.py`).
 
 const std = @import("std");
+const s2_battle_sources = @import("s2_battle_sources.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const rgba_png = @import("rgba_png.zig");
@@ -381,6 +382,7 @@ pub fn exportCampaignPackage(
     };
 
     var built_rooms: std.ArrayList(BuiltRoom) = .empty;
+    var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
     var ev_rooms: std.ArrayList(S2EventsRoomZon) = .empty;
     var seen_regions: [11]bool = @splat(false);
     var areas_exported: usize = 0;
@@ -428,6 +430,11 @@ pub fn exportCampaignPackage(
         const area_banks = try clean_banks.toOwnedSlice(arena);
 
         const base = s2_area.detectLoadBase(area_bytes) catch continue;
+        if (s2_campaign_compiler.loaderMatchesFile(slus_bytes, area_entry.region, area_entry.area, disc_entry)) {
+            var bank = try s2_battle_sources.decode(arena, area_entry.region, area_entry.area, area_entry.area_id, area_bytes, base);
+            bank.source = .{ .kind = .field, .disc_path = area_entry.disc_path, .load_base = base, .loader_registered = true };
+            try battle_sources.append(arena, bank);
+        }
         const hdr_ram = std.mem.readInt(u32, area_bytes[0..4], .little);
         if (hdr_ram < base or hdr_ram - base + 12 > area_bytes.len) continue;
         const room_count = std.mem.readInt(u32, area_bytes[hdr_ram - base + 4 ..][0..4], .little);
@@ -959,6 +966,7 @@ pub fn exportCampaignPackage(
     };
 
     const battle_trial_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .s2_ordinary_formations = try s2_battle_sources.ordinaryFormations(arena, battle_sources.items),
         .schema = "suikoden-battle-trial/46",
         .atlas = "actors.png",
         .background = "floor.png",

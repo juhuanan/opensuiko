@@ -31,6 +31,7 @@ pub const Content = struct {
     medicine_timings: []const MedicineTiming = &.{},
     party_attacks: []const PartyAttackTiming = &.{},
     protection: ?Protection = null,
+    s2_ordinary_formations: ?@import("s2_ordinary_formations").Catalog = null,
     presentation_ready: bool = true,
     schema: []const u8,
     atlas: []const u8,
@@ -133,6 +134,7 @@ pub const Content = struct {
     }
 
     pub fn validate(self: Content) !void {
+        if (self.s2_ordinary_formations) |c| try c.validate();
         if (!types_mod.supportedBattleSchema(self.schema)) return error.UnsupportedBattleSchema;
         if (self.required_sound_cues.len > 256) return error.InvalidBattleSoundRequirements;
         for (self.required_sound_cues, 0..) |id, index| {

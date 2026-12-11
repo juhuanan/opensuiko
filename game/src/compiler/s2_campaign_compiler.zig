@@ -26,6 +26,33 @@ const s2_text = @import("s2_text.zig");
 const zon_fmt = @import("zon_fmt.zig");
 
 const slus_region_table_ram: u32 = 0x800EBA70;
+const loader_table_ram: u32 = 0x800EB7E0;
+
+fn exeOffset(exe: []const u8, address: u32, count: usize) ?usize {
+    if (exe.len < 2048) return null;
+    const load = std.mem.readInt(u32, exe[0x18..0x1c], .little);
+    if (address < load) return null;
+    const off: usize = 2048 + @as(usize, address - load);
+    if (off > exe.len or count > exe.len - off) return null;
+    return off;
+}
+
+/// 0x80092928 indexes the region's pointer list, then loads the referenced
+/// file record. Its length and LBA must match the ISO entry, not just a name.
+/// In particular, H's pointer list ends before VH13. Reading five more rows
+/// would silently assign VI01..VI05 to VH13..VH17.
+pub fn loaderMatchesFile(exe: []const u8, region: u8, area: u8, file: catalog.CatalogEntry) bool {
+    if (region >= 11) return false;
+    const row = exeOffset(exe, loader_table_ram + 4 * @as(u32, region), 8) orelse return false;
+    const ptr = std.mem.readInt(u32, exe[row..][0..4], .little);
+    const next_ptr = std.mem.readInt(u32, exe[row + 4 ..][0..4], .little);
+    const delta = @as(u32, area) * 4;
+    if (next_ptr <= ptr or delta + 4 > next_ptr - ptr) return false;
+    const slot = exeOffset(exe, ptr + delta, 4) orelse return false;
+    const record = exeOffset(exe, std.mem.readInt(u32, exe[slot..][0..4], .little), 8) orelse return false;
+    return file.size == std.mem.readInt(u32, exe[record..][0..4], .little) and
+        file.lba == std.mem.readInt(u32, exe[record + 4 ..][0..4], .little);
+}
 
 pub const AreaRegistryEntry = struct {
     region: u8,
@@ -516,4 +543,23 @@ test "tryDecodeWarpZone recognizes VA01 tent doorway 0x0C warps and ignores stor
     try std.testing.expectEqual(@as(u8, 0), xwz.target_scene);
     try std.testing.expectEqual(@as(u8, 0x18), xwz.spawn_hx);
     try std.testing.expectEqual(@as(u8, 0x22), xwz.spawn_hy);
+}
+
+test "SLUS loader slot requires the correct region bounds, LBA and length" {
+    var exe: [8192]u8 = @splat(0);
+    const load: u32 = 0x800EB000;
+    const list = load + 0x100;
+    const file = load + 0x200;
+    std.mem.writeInt(u32, exe[0x18..0x1c], load, .little);
+    const writes = [_][2]u32{ .{ loader_table_ram, list }, .{ loader_table_ram + 4, list + 4 }, .{ list, file }, .{ list + 4, file }, .{ file, 123 }, .{ file + 4, 999 } };
+    for (writes) |pair| {
+        const off = exeOffset(&exe, pair[0], 4) orelse return error.TestUnexpectedResult;
+        std.mem.writeInt(u32, exe[off..][0..4], pair[1], .little);
+    }
+    const entry = catalog.CatalogEntry{ .path = "a", .lba = 999, .size = 123 };
+    try std.testing.expect(loaderMatchesFile(&exe, 0, 0, entry));
+    // Even though the next region's file pointer happens to match!
+    try std.testing.expect(!loaderMatchesFile(&exe, 0, 1, entry));
+    try std.testing.expect(!loaderMatchesFile(&exe, 0, 0, .{ .path = "a", .lba = 998, .size = 123 }));
+    try std.testing.expect(!loaderMatchesFile(&exe, 0, 0, .{ .path = "a", .lba = 999, .size = 124 }));
 }

@@ -246,6 +246,7 @@ pub fn build(b: *std.Build) !void {
         .{ "validation", "src/validation.zig", &.{} },
         .{ "content_identity", "src/content_identity.zig", &.{} },
         .{ "s2_war_plan", "src/war/s2_deployment.zig", &.{"content_identity"} },
+        .{ "s2_ordinary_formations", "src/content/s2_ordinary_formations.zig", &.{} },
         .{ "zon_load", "src/zon_load.zig", &.{"content_identity"} },
         .{ "battle_camera_content", "src/content/battle_camera.zig", &.{"zon_load"} },
         .{ "battle_rules", "src/battle/battle_rules.zig", &.{ "validation", "zon_load" } },
@@ -283,7 +284,7 @@ pub fn build(b: *std.Build) !void {
         .{ "world", "src/world.zig", &.{ "battle_rules", "validation", "world_data", "field", "zon_load" } },
         .{ "save_file", "src/save_file.zig", &.{ "field", "zon_load" } },
         .{ "battle_turn", "src/battle/battle_turn.zig", &.{ "battle_rules", "field" } },
-        .{ "battle", "src/battle/battle.zig", &.{ "content_identity", "character", "field", "game", "validation", "battle_rules", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
+        .{ "battle", "src/battle/battle.zig", &.{ "s2_ordinary_formations", "content_identity", "character", "field", "game", "validation", "battle_rules", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
         .{ "combat_session", "tests/support/combat_session/session.zig", &.{ "content_identity", "battle", "battle_rules", "battle_systems" } },
         .{ "combat_world_gate", "tests/support/combat_session/world_gate.zig", &.{ "combat_session", "battle", "world" } },
         .{ "pause_menu", "src/pause_menu.zig", &.{ "field", "battle", "audio_route", "settings", "zon_load" } },
@@ -764,10 +765,12 @@ pub fn build(b: *std.Build) !void {
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
 
-    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{"s2_war_plan"});
+    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_ordinary_formations", "s2_war_plan" });
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{
         "src/compiler/s2_release.zig",
+        "src/compiler/s2_battle_encounters.zig",
+        "src/compiler/s2_battle_sources.zig",
         "src/compiler/s2_lzss.zig",
         "src/compiler/s2_text.zig",
         "src/compiler/s2_tables.zig",
@@ -783,7 +786,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_retail_start.zig",
         "src/compiler/s2_field_package.zig",
         "src/compiler/s2_campaign_export.zig",
-    }, &.{"s2_war_plan"}, false);
+    }, &.{ "s2_ordinary_formations", "s2_war_plan" }, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_war_scenarios.zig", &.{ "s2_war_plan", "war" }, false);
     compiler_tests.dependOn(s2_tests);
