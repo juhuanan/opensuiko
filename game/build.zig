@@ -810,6 +810,7 @@ pub fn build(b: *std.Build) !void {
     if (r.target.result.os.tag == .macos) draw_frame_test.root_module.linkFramework("OpenGL", .{});
 
     _ = r.addTest(s2_slice_tests, "tests/s2_scene_source_package.zig", &.{ "journey_content", "journey_boot", "s2_event_runtime", "zon_load" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);

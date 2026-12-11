@@ -163,6 +163,8 @@ pub const CampaignExportSummary = struct {
     withheld_event_ordinals: usize = 0,
     scene_sources_sha256: []const u8 = "",
     opcode_coverage_sha256: []const u8 = "",
+    // Semantic digest of the verified S2 deployment plans, not S1 war art or live state.
+    war_deployment_sha256: ?[]const u8 = null,
     bgm_tracks: usize,
     room_zon_sha256: []const u8,
     new_game_zon_sha256: []const u8,
@@ -1094,7 +1096,7 @@ pub fn exportCampaignPackage(
     defer war_dir.close(io);
     try war_dir.writeFile(io, .{ .sub_path = "resources.bin", .data = "" });
     try war_dir.writeFile(io, .{ .sub_path = "resources.zon", .data = ".{}\n" });
-    try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = ".{}\n" });
+    const war_stamp = try @import("s2_war_scenarios.zig").writeCampaign(io, gpa, image, slus_bytes, entries, war_dir, native_start != null);
     try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
 
     const summary = CampaignExportSummary{
@@ -1112,6 +1114,7 @@ pub fn exportCampaignPackage(
         .withheld_event_ordinals = scene_counts.withheld_events,
         .scene_sources_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(scene_sources)),
         .opcode_coverage_sha256 = try out_arena.dupe(u8, &opcode_coverage_sha),
+        .war_deployment_sha256 = if (war_stamp) |v| try out_arena.dupe(u8, &v) else null,
         .bgm_tracks = bgm_tracks.items.len,
         .room_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(room_zon)),
         .new_game_zon_sha256 = try out_arena.dupe(u8, new_game_sha256),

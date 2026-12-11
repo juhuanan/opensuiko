@@ -83,6 +83,8 @@ pub const Bundle = struct {
     // Advisory statement from a consistent Journey/seed export, not an
     // authentication signature or authority to synthesize title/gameplay.
     s2_retail_start_origin: bool = false,
+    // Authenticated package data only. Neither an S1 war session nor permission to start one.
+    s2_war_plans: ?*const journey.war.s2.Packet = null,
     dice_host: ?*optional_games.Host = null,
     teleport_catalogue: ?*const journey.travel.teleport.catalogue.Loaded = null,
     dice_model: ?*const dice_presentation.Packet = null,
@@ -487,11 +489,17 @@ pub const Bundle = struct {
             ptr.* = parsed.value;
             break :blk ptr;
         } else null;
-        const retail_origin = data.value.isSuikoden2() and
-            try readRetailStartOrigin(content_allocator, io, directory, journey_file.bytes, data.value.new_game_sha256);
+        const s2_origin: S2OriginEvidence = if (data.value.isSuikoden2())
+            try readS2Origin(backing, io, directory, journey_file.bytes, data.value.new_game_sha256, diagnostic)
+        else
+            .{};
+        const s2_war_plans = if (s2_origin.war_stamp) |stamp|
+            try loadS2WarPlans(backing, content_allocator, io, directory, diagnostic, format, stamp)
+        else
+            null;
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = retail_origin, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
@@ -548,13 +556,67 @@ pub fn matchesRetailTitleOrigin(allocator: std.mem.Allocator, provenance: []cons
     return std.mem.eql(u8, value.journey_zon_sha256, &hex);
 }
 
-fn readRetailStartOrigin(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, journey_bytes: []const u8, seed_sha: ?[]const u8) !bool {
-    const raw = readRaw(a, io, dir, "s2_provenance.zon", 32 * 1024) catch |err| switch (err) {
+const S2OriginEvidence = struct { retail: bool = false, war_stamp: ?journey.war.s2.Hash = null };
+
+fn readS2Origin(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    directory: std.Io.Dir,
+    journey_bytes: []const u8,
+    seed_sha: ?[]const u8,
+    diagnostic: *Diagnostic,
+) !S2OriginEvidence {
+    const path = "s2_provenance.zon";
+    const bytes = readRaw(allocator, io, directory, path, 32 * 1024) catch |err| switch (err) {
         error.OutOfMemory => return err,
-        else => return false,
+        else => return .{},
     };
-    defer a.free(raw);
-    return matchesRetailTitleOrigin(a, raw, journey_bytes, seed_sha);
+    defer allocator.free(bytes);
+    if (!try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) return .{};
+    // Only a matching retail package can opt in. A well-formed legacy
+    // receipt has no field, not a claim that its placeholder is a scenario.
+    const Claim = struct { war_deployment_sha256: ?[]const u8 = null };
+    const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
+    defer claim.deinit();
+    const stamp = claim.value.war_deployment_sha256 orelse return .{ .retail = true };
+    const original = journey.war.s2.north_america_v1_deployment;
+    if (!std.mem.eql(u8, stamp, &original)) return diagnostic.record(path, error.S2WarProvenanceMismatch);
+    return .{ .retail = true, .war_stamp = original };
+}
+
+fn loadS2WarPlans(
+    backing: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    io: std.Io,
+    directory: std.Io.Dir,
+    diagnostic: *Diagnostic,
+    comptime format: ArtifactFormat,
+    stamp: journey.war.s2.Hash,
+) !*const journey.war.s2.Packet {
+    // An explicit release binding must still match the independent physical
+    // disc claim, not merely a list of WAR IDs in journey.zon.
+    const disc = try readArtifact(backing, io, directory, "disc-source", 4096, diagnostic, format);
+    defer backing.free(disc.bytes);
+    const Source = struct { schema: []const u8, release: []const u8, boot_path: []const u8, boot_sha256: []const u8 };
+    const source = zon_load.parseWire(Source, backing, disc.bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(disc.path, err);
+    defer source.deinit();
+    if (!std.mem.eql(u8, source.value.schema, "suikoden2-disc-source/1") or
+        !std.mem.eql(u8, source.value.release, "north_america_1_0") or
+        !std.mem.eql(u8, source.value.boot_path, "SLUS_009.58"))
+        return diagnostic.record(disc.path, error.S2WarDiscSourceMismatch);
+    const resource = try readArtifact(backing, io, directory, "war/scenarios", 256 * 1024, diagnostic, format);
+    defer backing.free(resource.bytes);
+    // arena owns every nested allocation of the retained packet.
+    const parsed = journey.war.loadScenarios(arena, resource.bytes, stamp) catch |err| return diagnostic.record(resource.path, err);
+    const verified = switch (parsed) {
+        .s2 => |p| p.value,
+        .s1 => return diagnostic.record(resource.path, error.UnexpectedWarScenarioSchema),
+    };
+    if (!std.mem.eql(u8, source.value.boot_sha256, &verified.executable_sha256))
+        return diagnostic.record(disc.path, error.S2WarDiscSourceMismatch);
+    const retain = try arena.create(journey.war.s2.Packet);
+    retain.* = verified;
+    return retain;
 }
 
 fn readRaw(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, path: []const u8, limit: usize) ![]u8 {
