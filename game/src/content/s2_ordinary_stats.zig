@@ -1,0 +1,32 @@
+//! Effective physical stats at ordinary S2 battle entry, without a new
+//! character or inventory owner. Only neutral humans, before temporary
+//! battle statuses. Missing source rules or socketed effects are not zeros.
+const std = @import("std");
+
+/// BOGU's signed armor defense followed by its seven signed stat modifiers.
+pub const Armor = [8]i8;
+/// Collect signed equipment effects before clamping. The native defense
+/// operand is base index 2, not 3. No S1 item/equipment lookup occurs.
+pub const Adjusted = struct {
+    base: [7]i32,
+    armor: i32 = 0,
+
+    pub fn init(stats: [7]u8) Adjusted {
+        var out: Adjusted = .{ .base = undefined };
+        for (&out.base, stats) |*v, b| v.* = b;
+        return out;
+    }
+
+    pub fn wear(self: *Adjusted, effect: Armor) void {
+        self.armor += effect[0];
+        for (&self.base, effect[1..]) |*v, bonus| v.* += bonus;
+    }
+
+    /// SLUS 80088508/800889B8; FST 80040920..80040A28.
+    /// For this boundary no weapon power/party attack is needed.
+    pub fn defenseEvasion(self: Adjusted) !struct { defense: u16, evasion: u16 } {
+        const defense = std.math.clamp(self.base[2], 0, 999) + self.armor;
+        if (defense < 0) return error.UnboundS2StartingArmor;
+        return .{ .defense = @intCast(@min(999, defense)), .evasion = @intCast(std.math.clamp(self.base[4], 0, 999)) };
+    }
+};

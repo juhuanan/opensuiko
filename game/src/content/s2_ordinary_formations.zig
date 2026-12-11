@@ -2,7 +2,8 @@
 //! This type does not simulate, schedule, start, retry or settle a fight.
 const std = @import("std");
 
-pub const Targeting = struct { selector: u8, rate: u8 };
+pub const strike = @import("s2_battle_strike.zig");
+pub const Targeting = strike.target.Policy;
 pub const Kind = enum(u3) { item, armor, rune, farm, trade, key, dish };
 pub const Guard = enum { ordinary, inventory_unique, farm_state, key_state };
 
@@ -66,23 +67,7 @@ pub const Formation = struct {
     }
 };
 
-pub const Basic = struct {
-    power: u16,
-    accuracy: u16,
-
-    /// Only the ordinary unhooked, neutral, counterable move in slot 0.
-    /// An omitted status byte or different flags must never promote a move.
-    pub fn fromProfile(profile: anytype) !Basic {
-        if (profile.ai_override != null or profile.targeting.selector != 0 or profile.targeting.rate != 100)
-            return error.UnboundS2PhysicalProfile;
-        const m = profile.moves[0] orelse return error.UnboundS2PhysicalProfile;
-        for (profile.moves[1..]) |other| if (other != null) return error.UnboundS2PhysicalProfile;
-        if (m.operation != 1 or m.weight != 100 or m.use_limit != 0 or m.effect_flags != 0x10 or
-            m.target_flags != 0x0121 or m.status_effect != 0 or m.status_chance != 0 or
-            m.selection_hook != null or m.action_script != null) return error.UnboundS2PhysicalProfile;
-        return .{ .power = m.power, .accuracy = m.accuracy };
-    }
-};
+pub const Basic = strike.Basic;
 
 pub const Enemy = struct {
     source_offset: u32,
@@ -242,4 +227,96 @@ pub const Catalog = struct {
     }
 };
 
-pub const Bound = struct { area: *const Area, encounter: *const Encounter };
+/// Compact ordering skips unoccupied physical slots; equal monsters do not
+/// share an identity. This is the actor supplied by the real action queue,
+/// not an invitation to generate/advance that queue.
+pub const EnemyRef = struct {
+    region: u8,
+    area: u8,
+    selector: u8,
+    descriptor: u32,
+    ordinal: u8,
+    formation: u32,
+    physical: u8,
+    compact: u8,
+    local_id: u8,
+    profile: u32,
+};
+pub const ActiveEnemy = struct {
+    ref: EnemyRef,
+    hp: u16,
+    status: u32,
+    effective_luck: ?u16,
+    slot_zero_uses: ?u8,
+};
+pub const PartyTarget = struct { cid: u8, hp: u16, max_hp: u16, defender: strike.Defender };
+pub const Measured = struct {
+    issuer: EnemyRef,
+    target: u8, // compact party index
+    target_cid: u8,
+    contact: strike.Contact,
+    hp_branch: ?strike.PartyHpBranch,
+};
+
+pub const Bound = struct {
+    area: *const Area,
+    encounter: *const Encounter,
+
+    pub fn actorAt(b: Bound, ordinal: u8, physical: u8) !EnemyRef {
+        const v = try b.encounter.at(ordinal);
+        if (physical >= v.slots.len) return error.UnknownS2PhysicalEnemy;
+        const s = v.slots[physical] orelse return error.UnknownS2PhysicalEnemy;
+        var compact: u8 = 0;
+        for (v.slots[0..physical]) |slot| if (slot != null) {
+            compact += 1;
+        };
+        return .{ .region = b.area.region, .area = b.area.area, .selector = b.encounter.selector, .descriptor = b.encounter.source_offset, .ordinal = ordinal, .formation = v.source_offset, .physical = physical, .compact = compact, .local_id = s.local_id, .profile = b.area.enemies[s.profile].source_offset };
+    }
+
+    /// Accepts the existing field PendingBattle.Pick (or an equivalent
+    /// independently admitted encounter). A held ordinal or different
+    /// descriptor/physical formation can never be rebound by slot number.
+    pub fn actorForPick(b: Bound, pick: anytype, physical: u8) !EnemyRef {
+        if (pick.descriptor != b.encounter.source_offset or pick.formation == null) return error.StaleS2Formation;
+        const r = try b.actorAt(pick.ordinal, physical);
+        if (pick.formation.? != r.formation) return error.StaleS2Formation;
+        return r;
+    }
+
+    /// Numerical subtransaction for *one scheduled, unmodified* enemy.
+    /// The real frame owner supplies its live move-use byte, current humans and
+    /// one borrowed BIOS stream. All operands must refer to the same original
+    /// variant. A hold spends nothing. Successful measurement advances only
+    /// the borrowed numerical cursor/target counters, never HP, KO, or rewards;
+    /// a round owner can enclose these in its own atomic action transaction.
+    pub fn measureEnemyAction(b: Bound, active: ActiveEnemy, party: []const PartyTarget, targets: *strike.target.Round, draws: anytype) !Measured {
+        const ref = active.ref;
+        if (!std.meta.eql(try b.actorAt(ref.ordinal, ref.physical), ref)) return error.StaleS2EnemyActor;
+        const v = try b.encounter.at(ref.ordinal);
+        const p = b.area.enemies[v.slots[ref.physical].?.profile];
+        if (v.setup.turn_override != 0 or active.hp == 0 or active.hp > p.max_hp or active.status != 0 or active.effective_luck != p.stats[6]) return error.UnboundS2OrdinaryEnemyState;
+        if (!draws.valid() or draws.bios_state == null) return error.UnboundS2NativeRandom;
+        if (party.len == 0 or party.len > 6) return error.InvalidS2TargetParty;
+        var ids: std.StaticBitSet(85) = .empty;
+        var positions: std.StaticBitSet(7) = .empty;
+        var actors: [6]strike.target.Actor = undefined;
+        for (party, actors[0..party.len]) |member, *out| {
+            const a = member.defender.actor;
+            if (member.cid == 0 or member.cid >= 85 or ids.isSet(member.cid) or a.formation_slot == 0 or a.formation_slot > 6 or positions.isSet(a.formation_slot) or member.max_hp == 0 or member.max_hp > std.math.maxInt(i16) or member.hp > member.max_hp or (member.hp == 0) != (a.status & 0x00800000 != 0)) return error.InvalidS2TargetParty;
+            ids.set(member.cid);
+            positions.set(a.formation_slot);
+            out.* = a;
+        }
+        var proposed = draws.*;
+        var counts = targets.*;
+        const move = try p.basic.select(active.slot_zero_uses, &proposed);
+        // Basic.fromProfile admits only the original policy 0/100, flags 0x0121.
+        const i = (try counts.choose(.{ .selector = 0, .rate = 100 }, 0x0121, actors[0..party.len], &proposed)) orelse return error.UnboundS2NoTargetRetry;
+        const m = party[i];
+        const hit = try strike.resolve(move, active.effective_luck, m.defender, &proposed);
+        const hp = if (hit == .hit) try strike.partyHpBranch(hit, m.hp, m.max_hp, m.defender.actor) else null;
+        draws.* = proposed;
+        targets.* = counts;
+        return .{ .issuer = ref, .target = i, .target_cid = m.cid, .contact = hit, .hp_branch = hp };
+    }
+};
