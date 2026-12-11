@@ -364,12 +364,15 @@ pub const Bundle = struct {
         value.validate(rules.value) catch |err| return diagnostic.record(file.path, err);
         if (ui) |font| if (!font.isUtf8()) for (rules.value.duels) |match| {
             for (match.cues) |row| for (row) |cue| {
-                for (cue) |byte| if (byte != '\n' and font.glyph(byte) == null)
+                var chars = (std.unicode.Utf8View.init(cue) catch return diagnostic.record(ui_path, error.MissingDuelGlyph)).iterator();
+                while (chars.nextCodepointSlice()) |ch| if (!(ch.len == 1 and ch[0] == '\n') and font.fieldGlyph(ch) == null)
                     return diagnostic.record(ui_path, error.MissingDuelGlyph);
             };
-            for (match.fighters) |fighter| for (fighter.name) |byte| {
-                if (font.glyph(byte) == null) return diagnostic.record(ui_path, error.MissingDuelGlyph);
-            };
+            for (match.fighters) |fighter| {
+                var chars = (std.unicode.Utf8View.init(fighter.name) catch return diagnostic.record(ui_path, error.MissingDuelGlyph)).iterator();
+                while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null)
+                    return diagnostic.record(ui_path, error.MissingDuelGlyph);
+            }
         };
         const png = try read(backing, io, directory, duel_presentation.atlas_path, 16 * 1024 * 1024, diagnostic);
         defer backing.free(png);

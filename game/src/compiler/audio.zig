@@ -377,7 +377,12 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries
     const layout = try ps1.MainLayout.forRelease(exe.profile.id);
     const body = exe.main.body;
     for (battle_word_pins) |pin| {
-        const shift: u32 = if (pin.addr < 0x800C6800) layout.sound_code_shift else if (pin.addr < 0x800D0000) layout.sound_loader_shift else layout.mid_battle_code_shift;
+        const shift: u32 = if (layout.id == .japan_1_1) switch (pin.addr) {
+            0x800C52BC...0x800C52D0 => 0x332C,
+            0x800C6F40...0x800C6F50 => 0x33A0,
+            0x800DE084...0x800DE098 => 0x5840,
+            else => 0x5844,
+        } else if (pin.addr < 0x800C6800) layout.sound_code_shift else if (pin.addr < 0x800D0000) layout.sound_loader_shift else layout.mid_battle_code_shift;
         const got = try iso.vword(body, items.main_base, pin.addr + shift);
         if (layout.id == .north_america_1_1) {
             if (got != pin.word) return error.BattleAudioSourceChanged;

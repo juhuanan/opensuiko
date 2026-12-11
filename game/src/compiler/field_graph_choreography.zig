@@ -88,7 +88,7 @@ pub fn hydraTrack(row: region.EventRow) bool {
 pub fn flaggedMovement(family: FlaggedScene, row: region.EventRow) bool {
     const args = row.operands;
     if ((family == .scripted_battle or family == .chest_with_battle) and row.op == 0x11 and args[0] == 0x80 and args[1] <= 3) return true;
-    if (family == .vault_reward and row.op == 0 and std.mem.eql(u8, args, &.{ 0, 5, 10, 19, 2 })) return true;
+    if (family == .vault_reward and row.op == 0 and (std.mem.eql(u8, args, &.{ 0, 5, 10, 19, 2 }) or std.mem.eql(u8, args, &.{ 0, 12, 10, 10, 1 }))) return true;
     if (family == .moravia_recruit and (reviewedMotion(row, .{}) or
         (row.op == 0 and std.mem.eql(u8, args, &.{ 0, 6, 11, 15, 2 })) or
         (row.op == 0x32 and args.len >= 4 and args[0] == 0x80 and args[args.len - 1] == 5 and

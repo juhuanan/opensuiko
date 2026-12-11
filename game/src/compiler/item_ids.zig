@@ -180,3 +180,47 @@ pub const Id = enum {
     copper_axe,
     mathiu_s_letter__source_179,
 };
+
+const canonical_keys = [179][]const u8{
+    "bandanna",            "headband",          "pointed_hat",          "half_helmet",          "head_gear",
+    "full_helmet",         "silver_hat",        "horned_helmet",        "robe",                 "tunic",
+    "leather_coat",        "brass_armor",       "guard_robe",           "karate_uniform",       "leather_armor",
+    "half_armor",          "magic_robe",        "ninja_suit",           "dragon_armor",         "master_robe",
+    "full_armor",          "taikioku_wear",     "master_garb",          "windspun_armor",       "medicine",
+    "antitoxin",           "wooden_shoes",      "boots",                "toe_shoes",            "wing_boots",
+    "earth_boots",         "gloves",            "gauntlet",             "silverlet",            "goldlet",
+    "mangosh",             "power_gloves",      "cape",                 "fur_cape",             "cape_of_darkness",
+    "crimson_cape",        "circlet",           "blue_ribbon",          "feather",              "silver_ring",
+    "leggings",            "shoulder_pads",     "emblem",               "star_earrings",        "rose_brooch",
+    "guard_ring",          "speed_ring",        "power_ring",           "necklace",             "silver_necklace",
+    "gold_necklace",       "fire_rune_piece",   "water_rune_piece",     "wind_rune_piece",      "thunder_rune_piece",
+    "earth_rune_piece",    "fire_crystal",      "water_crystal",        "wind_crystal",         "lightning_crystal",
+    "earth_crystal",       "wooden_shield",     "steel_shield",         "chaos_shield",         "earth_shield",
+    "needle",              "mega_medicine",     "escape_talisman",      "power_rune_piece",     "skill_rune_piece",
+    "defense_rune_piece",  "magic_rune_piece",  "speed_rune_piece",     "fortune_rune_piece",   "dragon_seal_incense",
+    "blinking_mirror",     "suiko_map",         "sacrificial_buddha",   "astral_conclusions",   "earrings",
+    "running_water_root",  "fake_orders",       "fire_spear",           "moonlight_grass",      "mathiu_s_letter",
+    "sound_setting_0",     "sound_setting_1",   "sound_setting_2",      "sound_setting_3",      "window_setting_0",
+    "window_setting_1",    "window_setting_2",  "window_setting_3",     "red_paint",            "blue_paint",
+    "yellow_paint",        "green_paint",       "white_paint",          "black_paint",          "pink_paint",
+    "old_book_vol_1",      "old_book_vol_2",    "old_book_vol_3",       "old_book_vol_4",       "old_book_vol_5",
+    "old_book_vol_6",      "old_book_vol_7",    "old_book_vol_8",       "failure_urn",          "octopus_urn",
+    "vase",                "wide_urn",          "persian_lamp",         "blue_dragon_urn",      "celadon_urn",
+    "black_urn",           "fine_bone_china",   "hex_doll",             "japanese_dish",        "chinese_dish",
+    "peeing_boy",          "bonsai",            "knight_statue",        "goddess_statue",       "graffiti",
+    "flower_painting",     "lover_s_garden",    "landscape_painting",   "beauties_of_nature",   "boar_crystal",
+    "shrike_crystal",      "falcon_crystal",    "flame_crystal",        "trick_crystal",        "clone_crystal",
+    "double_beat_crystal", "killer_crystal",    "counter_crystal",      "spark_crystal",        "hazy_crystal",
+    "gale_crystal",        "sunbeam_crystal",   "holy_crystal",         "fortune_crystal",      "prosperity_crystal",
+    "champion_s_crystal",  "turtle_crystal",    "phero_crystal",        "nameless_urn",         "opal",
+    "soap",                "soy_sauce",         "salt",                 "yardstick",            "sugar",
+    "red_flower_seeds",    "blue_flower_seeds", "yellow_flower_seeds",  "resurrection_crystal", "rage_crystal",
+    "flowing_crystal",     "cyclone_crystal",   "mother_earth_crystal", "thunder_crystal",      "junk",
+    "sound_crystal",       "window_crystal",    "war_scroll",           "binoculars",           "kirinji",
+    "prodigy",             "blueprint",         "copper_axe",           "mathiu_s_letter",
+};
+
+pub fn canonicalKey(item_id: u16) ?[]const u8 {
+    if (item_id == 0 or item_id > canonical_keys.len) return null;
+    return canonical_keys[item_id - 1];
+}

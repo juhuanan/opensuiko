@@ -28,6 +28,11 @@ const playlist_pins = [2]struct { offset: u32, word: u32 }{
     .{ .offset = 0x0864, .word = 0x94230000 },
     .{ .offset = 0x0878, .word = 0x0020F809 },
 };
+const jp_playlist_table_offset = 0x4544;
+const jp_playlist_pins = [2]struct { offset: u32, word: u32 }{
+    .{ .offset = 0x05C4, .word = 0x94240000 },
+    .{ .offset = 0x05D0, .word = 0x0200F809 },
+};
 
 pub const Error = error{
     UnknownAuthoredTrack,
@@ -287,18 +292,24 @@ pub fn playlistIndices(
     const row = try catalog_reader.findFileBySuffix(catalog, playlist_path_suffix);
     const overlay = try image.extract(io, allocator, row.lba, row.size);
     defer allocator.free(overlay);
-    for (playlist_pins) |pin| {
-        if (pin.offset + 4 > overlay.len) return error.PlaylistSourceChanged;
-        if (std.mem.readInt(u32, overlay[pin.offset..][0..4], .little) != pin.word) {
-            return error.PlaylistSourceChanged;
+    const jp_match = for (jp_playlist_pins) |pin| {
+        if (pin.offset + 4 > overlay.len or std.mem.readInt(u32, overlay[pin.offset..][0..4], .little) != pin.word) break false;
+    } else true;
+    const table_offset: usize = if (jp_match) jp_playlist_table_offset else blk: {
+        for (playlist_pins) |pin| {
+            if (pin.offset + 4 > overlay.len) return error.PlaylistSourceChanged;
+            if (std.mem.readInt(u32, overlay[pin.offset..][0..4], .little) != pin.word) {
+                return error.PlaylistSourceChanged;
+            }
         }
-    }
+        break :blk playlist_table_offset;
+    };
     var indices = try allocator.alloc(u64, playlist_rows);
     errdefer allocator.free(indices);
     var seen = std.AutoHashMap(u16, void).init(allocator);
     defer seen.deinit();
     for (0..playlist_rows) |i| {
-        const offset = playlist_table_offset + playlist_row_stride * i;
+        const offset = table_offset + playlist_row_stride * i;
         if (offset + 2 > overlay.len) return error.PlaylistSourceChanged;
         const request = std.mem.readInt(u16, overlay[offset..][0..2], .little);
         if (!(request >= 0x401 and request <= 0x445)) return error.PlaylistSourceChanged;

@@ -119,19 +119,19 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     var rot_visible = false;
     var pc = analysis.start;
     while (pc < analysis.end) : (pc += 4) {
-        const w = try image.word(pc);
+        const w = try image.codeWord(pc);
         if ((w >> 26) != 41 or (w & 0xFFFF) != 68) continue;
         const rt = (w >> 16) & 31;
         const base_r = (w >> 21) & 31;
         var prior_pc = pc - 4;
         const limit_pc = if (pc > analysis.start + 28) pc - 28 else analysis.start;
         while (prior_pc >= limit_pc) : (prior_pc -= 4) {
-            const pr = try image.word(prior_pc);
+            const pr = try image.codeWord(prior_pc);
             if ((pr >> 26) == 9 and ((pr >> 16) & 31) == rt and ((pr >> 21) & 31) == rt) {
                 var at = if (pc > analysis.start + 128) pc - 128 else analysis.start;
                 while (at < pc - 8) : (at += 4) {
-                    const ld = try image.word(at);
-                    const br = try image.word(at + 8);
+                    const ld = try image.codeWord(at);
+                    const br = try image.codeWord(at + 8);
                     if ((ld >> 26) == 35 and ((ld >> 21) & 31) == base_r and (ld & 0xFFFF) == 28 and (br >> 26) == 4 and ((br >> 21) & 31) == ((ld >> 16) & 31) and ((br >> 16) & 31) == 0) {
                         if (@as(i64, at) + 12 + @as(i64, source.sx16(br) << 2) > @as(i64, pc)) rot_visible = true;
                     }

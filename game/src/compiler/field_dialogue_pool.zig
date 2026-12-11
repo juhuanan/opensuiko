@@ -210,6 +210,12 @@ pub const DialoguePool = struct {
     images: *DialogueImages,
     image_indices: [256]?usize = @splat(null),
     speaker_indices: [256]?usize = @splat(null),
+    japanese_speakers: ?*const [256]?[]const u8 = null,
+
+    fn resolveSpeakerName(self: DialoguePool, code: u8) ?[]const u8 {
+        if (self.japanese_speakers) |names| return names[code];
+        return speakerName(code);
+    }
 
     pub fn registerImage(self: *DialoguePool, allocator: std.mem.Allocator, speaker: u8) !void {
         if (self.image_indices[speaker] == null) {
@@ -223,10 +229,10 @@ pub const DialoguePool = struct {
     pub fn emit(self: *DialoguePool, allocator: std.mem.Allocator, room: []const u8, id: []const u8, point: ?collision.Point, text_id: []const u8, speaker: u8, choices: ?usize, cmds: *CommandList, anchors: *DialogueAnchors) !void {
         if (speaker == 0 or speaker == 8) return appendBoxDialogue(allocator, cmds, anchors, id, text_id, point, choices);
         try self.registerImage(allocator, speaker);
-        if (speakerName(speaker)) |name| {
+        if (self.resolveSpeakerName(speaker)) |name| {
             if (self.speaker_indices[speaker] == null) {
                 for (self.speaker_indices, 0..) |other, code| {
-                    if (other != null and std.mem.eql(u8, name, speakerName(@intCast(code)).?)) {
+                    if (other != null and std.mem.eql(u8, name, self.resolveSpeakerName(@intCast(code)).?)) {
                         self.speaker_indices[speaker] = other;
                         break;
                     }

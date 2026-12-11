@@ -40,6 +40,101 @@ pub const PlacedFont = struct {
     window: [9]WindowRow,
 };
 
+pub const JapaneseGlyph = struct {
+    id: u16,
+    character: []const u8,
+    advance: u8,
+    pixels: ?[12 * 12]Pixel = null,
+};
+
+pub const JapaneseContribution = struct {
+    glyphs: []const JapaneseGlyph,
+    window: [9]WindowPiece,
+};
+
+pub const PlacedJapaneseFont = struct {
+    schema: []const u8,
+    glyphs: []const GlyphRow,
+    window: [9]WindowRow,
+};
+
+pub fn placedJapaneseFont(
+    allocator: std.mem.Allocator,
+    art: *const JapaneseContribution,
+    glyph_rects: []const ?AtlasRect,
+    window_rects: [9]AtlasRect,
+    atlas_width: u16,
+    atlas_height: u16,
+) !PlacedJapaneseFont {
+    if (glyph_rects.len != art.glyphs.len) return error.InvalidUiAtlasPlacement;
+    const rows = try allocator.alloc(GlyphRow, art.glyphs.len);
+    for (art.glyphs, glyph_rects, rows) |glyph, rect, *row| {
+        if ((glyph.pixels == null) != (rect == null)) return error.InvalidUiAtlasPlacement;
+        if (rect) |r| try validatePlacement(r, 12, 12, atlas_width, atlas_height);
+        row.* = .{ .character = glyph.character, .rect = rect, .advance = glyph.advance };
+    }
+    var window: [9]WindowRow = undefined;
+    for (&art.window, window_rects, &window) |*piece, rect, *row| {
+        try validatePlacement(rect, 12, 12, atlas_width, atlas_height);
+        row.* = .{ .role = piece.role, .rect = rect };
+    }
+    return .{ .schema = "suikoden-ui-font/1", .glyphs = rows, .window = window };
+}
+
+pub fn compileJapanese(allocator: std.mem.Allocator, exe: ps1.Executables, layout: ps1.RoomLayout) !JapaneseContribution {
+    const jp = @import("japanese_text.zig");
+    const slus = exe.boot;
+    const main = exe.main.body;
+    if (try catalog.readU32(slus.file, 0x18) != catalog.slus_base or try catalog.readU32(slus.file, 0x1c) != slus.body.len)
+        return error.InvalidUiExeMapping;
+    const page0_va = try mips.address(slus.body, try catalog.toOffset(catalog.slus_base, layout.ui_upload_pair, slus.body.len));
+    const page0_off = try catalog.toOffset(catalog.slus_base, page0_va, slus.body.len);
+    const pal_va = try mips.address(slus.body, try catalog.toOffset(catalog.slus_base, layout.ui_palettes_pair, slus.body.len));
+    const pal_off = try catalog.toOffset(catalog.slus_base, pal_va, slus.body.len);
+    if (8192 > slus.body.len - page0_off or 256 > slus.body.len - pal_off) return error.TruncatedUiUpload;
+    var clut: [16]u16 = undefined;
+    for (&clut, 0..) |*word, i| word.* = try catalog.readU16(slus.body, pal_off + i * 2);
+
+    var window: [9]WindowPiece = undefined;
+    for (&window, std.enums.values(Role), 0..) |*piece, role, i| {
+        const va = layout.window_uv + 2 * @as(u32, @intCast(i));
+        const uv: Uv = .{
+            .u = try catalog.vbyte(main, catalog.main_base, va),
+            .v = try catalog.vbyte(main, catalog.main_base, va + 1),
+        };
+        if (@as(usize, uv.u) + 12 > 128 or @as(usize, uv.v) + 12 > 128) return error.InvalidUiTextureRect;
+        var out_px: [12 * 12]Pixel = undefined;
+        for (0..12) |y| for (0..12) |x| {
+            const pu = @as(usize, uv.u) + x;
+            const pv = @as(usize, uv.v) + y;
+            const packed_byte = slus.body[page0_off + pv * 64 + pu / 2];
+            const index = if (pu % 2 == 0) packed_byte & 15 else packed_byte >> 4;
+            out_px[y * 12 + x] = pixels.rgba(clut[index], .psx_window);
+        };
+        piece.* = .{ .role = role, .uv = uv, .pixels = out_px };
+    }
+
+    var out_glyphs: std.ArrayList(JapaneseGlyph) = .empty;
+    for (jp.glyphs, 0..) |value, id| {
+        const ch = value orelse if (id == 0xec) "\u{e0ec}" else continue;
+        if (id == 0x10) {
+            try out_glyphs.append(allocator, .{ .id = @intCast(id), .character = ch, .advance = 12, .pixels = null });
+            continue;
+        }
+        const page = page0_off + (id / 100) * 8192;
+        if (slus.body.len < page + 8192) return error.TruncatedUiUpload;
+        var out_px: [12 * 12]Pixel = undefined;
+        for (0..12) |y| for (0..12) |x| {
+            const u = id % 10 * 12 + x;
+            const v = id / 10 % 10 * 12 + y;
+            const index = (slus.body[page + v * 64 + u / 2] >> @intCast(4 * (u % 2))) & 15;
+            out_px[y * 12 + x] = pixels.rgba(clut[index], .binary);
+        };
+        try out_glyphs.append(allocator, .{ .id = @intCast(id), .character = ch, .advance = 12, .pixels = out_px });
+    }
+    return .{ .glyphs = try out_glyphs.toOwnedSlice(allocator), .window = window };
+}
+
 fn validatePlacement(rect: AtlasRect, w: u16, h: u16, width: u16, height: u16) !void {
     if (rect.w != w or rect.h != h or @as(u32, rect.x) + rect.w > width or
         @as(u32, rect.y) + rect.h > height) return error.InvalidUiAtlasPlacement;
@@ -125,7 +220,64 @@ fn glyphUv(code: u8) Uv {
     return .{ .u = 128 + 8 * (i & 15), .v = (12 * (i >> 4)) -% 128 };
 }
 
+pub const ExtraGlyph = struct {
+    character: []const u8,
+    advance: u8,
+    pixels: [8 * 12]Pixel,
+};
+
+pub fn compileExtraCharmapGlyphs(
+    allocator: std.mem.Allocator,
+    exe: ps1.Executables,
+    layout: ps1.RoomLayout,
+    spec: text.Charmap.Spec,
+) ![]const ExtraGlyph {
+    const source = try readSource(exe.boot.body, layout.ui_upload_pair);
+    var out: std.ArrayList(ExtraGlyph) = .empty;
+    for (spec.glyphs) |entry| {
+        const uv = entry.uv orelse continue;
+        try out.append(allocator, .{
+            .character = entry.text,
+            .advance = 8,
+            .pixels = try source.crop(8, 12, .{ .u = uv[0], .v = uv[1] }, .binary),
+        });
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+pub fn placedExtendedFont(
+    allocator: std.mem.Allocator,
+    art: *const Contribution,
+    glyph_rects: [73]?AtlasRect,
+    extras: []const ExtraGlyph,
+    extra_rects: []const AtlasRect,
+    window_rects: [9]AtlasRect,
+    atlas_width: u16,
+    atlas_height: u16,
+) !PlacedJapaneseFont {
+    if (extras.len != extra_rects.len) return error.InvalidUiAtlasPlacement;
+    const rows = try allocator.alloc(GlyphRow, art.glyphs.len + extras.len);
+    for (&art.glyphs, glyph_rects, rows[0..art.glyphs.len]) |*glyph, rect, *row| {
+        if ((glyph.pixels == null) != (rect == null)) return error.InvalidUiAtlasPlacement;
+        if (rect) |r| try validatePlacement(r, 8, 12, atlas_width, atlas_height);
+        row.* = .{ .character = try allocator.dupe(u8, &.{glyph.character}), .rect = rect, .advance = glyph.advance };
+    }
+    for (extras, extra_rects, rows[art.glyphs.len..]) |extra, rect, *row| {
+        try validatePlacement(rect, 8, 12, atlas_width, atlas_height);
+        row.* = .{ .character = extra.character, .rect = rect, .advance = extra.advance };
+    }
+    var window: [9]WindowRow = undefined;
+    for (&art.window, window_rects, &window) |*piece, rect, *row| {
+        try validatePlacement(rect, 12, 12, atlas_width, atlas_height);
+        row.* = .{ .role = piece.role, .rect = rect };
+    }
+    return .{ .schema = "suikoden-ui-font/1", .glyphs = rows, .window = window };
+}
+
 pub fn compile(allocator: std.mem.Allocator, exe: ps1.Executables, layout: ps1.RoomLayout) !Contribution {
+    const prev_map = text.active_charmap;
+    text.active_charmap = null;
+    defer text.active_charmap = prev_map;
     const slus = exe.boot;
     const main = exe.main.body;
     if (try catalog.readU32(slus.file, 0x18) != catalog.slus_base or try catalog.readU32(slus.file, 0x1c) != slus.body.len)

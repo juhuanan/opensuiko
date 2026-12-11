@@ -34,12 +34,25 @@ const pins: [selector_count]Pin = .{
     pin("gregminster", "WAR_LAST.BIN", 0x68D0, 0x1BB9C, 6),
 };
 
+const japan_pins: [selector_count]Pin = .{
+    pin("pannu_yakuta", "WAR_KUWA.BIN", 0x8B62, 0x1AFFC, 5),
+    pin("garan", "WAR_GARA.BIN", 0x7F1E, 0x1AFEC, 5),
+    pin("scarleticia_pollen", "WAR_SCA1.BIN", 0x3F46, 0x1A4F0, 5),
+    pin("scarleticia_antidote", "WAR_SCA2.BIN", 0x77A2, 0x1AFFC, 5),
+    pin("teo_before_fire_spear", "WAR_TEO1.BIN", 0x4078, 0x1A5AC, 3),
+    pin("teo_fire_spear", "WAR_TEO2.BIN", 0x4078, 0x1A78C, 3),
+    pin("northern_checkpoint", "WAR_KITA.BIN", 0x567A, 0x1B000, 5),
+    pin("shasarazade", "WAR_SHAS.BIN", 0x716E, 0x1B00C, 5),
+    pin("gregminster", "WAR_LAST.BIN", 0x68D0, 0x1AFF8, 6),
+};
+
 pub const Provenance = struct { file: []const u8, lba: u32, size: u32, sha256: []const u8 };
 pub const Overlay = struct {
     raw: []const u8,
     selector: usize,
     source: Provenance,
     contract: Pin,
+    release: ps1.Id = .north_america_1_1,
 };
 
 pub fn bytes(raw: []const u8, at: usize, count: usize) ![]const u8 {
@@ -110,7 +123,8 @@ pub fn load(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![selector
     const main = main_info.body;
     const table_va = main_info.layout.data(selector_table);
     var overlays: [selector_count]Overlay = undefined;
-    for (pins, &overlays, 0..) |contract, *overlay, selector| {
+    const active_pins = if (main_info.layout.id == .japan_1_1) japan_pins else pins;
+    for (active_pins, &overlays, 0..) |contract, *overlay, selector| {
         const row = try read(u32, main, table_va - items.main_base + selector * 4);
         const descriptor = try offsetOf(main, row, items.main_base);
         const size = try read(u32, main, descriptor);
@@ -121,6 +135,7 @@ pub fn load(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![selector
             .selector = selector,
             .source = .{ .file = contract.file, .lba = lba, .size = size, .sha256 = try allocator.dupe(u8, &catalog.sha256Hex(raw)) },
             .contract = contract,
+            .release = main_info.layout.id,
         };
     }
     return overlays;

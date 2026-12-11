@@ -1419,8 +1419,13 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                         const staging = crossAreaSource(directories, spec.file, 26) orelse return false;
                         const staged = try image.extract(io, allocator, staging.lba, staging.size);
                         defer allocator.free(staged);
-                        if (staged.len <= 0x38A1D or !std.mem.eql(u8, staged[0x38870..0x3893F], staged[0x38948..0x38A17])) return false;
-                        for ([_]usize{ 0x38A17, 0x3893F }, [_]u8{ 27, 20 }) |pc, point| {
+                        const jp = common_mod.main_layout.id == .japan_1_1;
+                        const s0: usize = if (jp) 0x387B8 else 0x38870;
+                        const s1: usize = if (jp) 0x38890 else 0x38948;
+                        const p20: usize = s0 + 0xCF;
+                        const p27: usize = s1 + 0xCF;
+                        if (staged.len <= p27 + 6 or !std.mem.eql(u8, staged[s0..p20], staged[s1..p27])) return false;
+                        for ([_]usize{ p27, p20 }, [_]u8{ 27, 20 }) |pc, point| {
                             if (!std.mem.startsWith(u8, staged[pc..], &.{ 3, 0xFC, point, 0, 20, 20, 0xFD })) return false;
                             const target = (try resolveMenuTarget(io, allocator, image, directories, rooms, staging.path, .{
                                 .point = point,
@@ -1624,7 +1629,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const ceremony_dock = ceremony: {
         if (!std.mem.eql(u8, spec.id, "vb5c4_room_8") or entities.len != 28 or !has_scene_init or
             !has_point_handoff or data.len < 0x3E3B8 or !gateInitializer(entities[1]) or scene_inits[1].len == 0) break :ceremony false;
-        const arrivals = [_]usize{ 0x3E344, 0x3E3B1 };
+        const arrivals = if (common_mod.main_layout.id == .japan_1_1)
+            [_]usize{ 0x3DB14, 0x3DB81 }
+        else
+            [_]usize{ 0x3E344, 0x3E3B1 };
         for ([_]usize{ 7, 8 }, arrivals) |index, pc| {
             const entity = entities[index];
             const guard = sourceTail(data, entity.stream_offsets[1]);

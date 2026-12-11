@@ -274,7 +274,7 @@ fn shiftOff(off: usize, delta: isize) usize {
 }
 
 fn areaCodeOff(layout: ps1.MainLayout, area: u8, ref_off: usize) usize {
-    if (layout.id != .north_america_1_0) return ref_off;
+    if (layout.id != .north_america_1_0 and layout.id != .japan_1_1) return ref_off;
     const delta: isize = switch (area) {
         'b' => switch (ref_off) {
             0x7C8 => -148,
@@ -340,7 +340,7 @@ fn areaCodeOff(layout: ps1.MainLayout, area: u8, ref_off: usize) usize {
 }
 
 fn areaUimm(raw: []const u8, layout: ps1.MainLayout, area: u8, ref_off: usize) u32 {
-    if (layout.id == .north_america_1_0 and area == 'h' and ref_off == 0x3404) return 0x60;
+    if ((layout.id == .north_america_1_0 or layout.id == .japan_1_1) and area == 'h' and ref_off == 0x3404) return 0x60;
     return uimm(raw, areaCodeOff(layout, area, ref_off));
 }
 
@@ -1384,7 +1384,7 @@ fn buildRegional(
     // 78 party character clip 3 animations (already compiled return scripts in Phase 2B-1).
     for (roster) |rec| {
         if (rec.name == null or rec.sprite_file == null) continue;
-        const cid = try items.stableId(arena, rec.name.?);
+        const cid = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);
         const ppath = try std.fmt.allocPrint(arena, "DATA/04_PLAY/{s}", .{rec.sprite_file.?});
         const raw = try files.get(ppath);
         const res = try ir.animationResource(arena, cid, raw, &.{3}, null, 0, null, null);

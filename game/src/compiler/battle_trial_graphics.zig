@@ -557,7 +557,7 @@ pub fn buildPartyUniteScenesForLayout(
 ) !std.StringHashMap([]UniteScene) {
     var play_by_id = std.StringHashMap([]const u8).init(arena);
     for (templates) |tpl| {
-        const sid = try items.stableId(arena, tpl.name.?);
+        const sid = try @import("characters.zig").stableKey(arena, tpl.id, tpl.name.?);
         const path = try std.fmt.allocPrint(arena, "DATA/04_PLAY/{s}", .{tpl.sprite_file.?});
         try play_by_id.put(sid, path);
     }
@@ -1080,7 +1080,7 @@ pub fn buildUniteGraphicsForLayout(
     for (early_ids) |id| try early_set.put(id, {});
     for (late_ids) |id| try opening_set.put(id, {});
     for (templates) |tpl| {
-        const sid = try items.stableId(arena, tpl.name.?);
+        const sid = try @import("characters.zig").stableKey(arena, tpl.id, tpl.name.?);
         const path = try std.fmt.allocPrint(arena, "DATA/04_PLAY/{s}", .{tpl.sprite_file.?});
         try party_play.put(sid, path);
     }

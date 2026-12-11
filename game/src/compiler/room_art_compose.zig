@@ -15,6 +15,7 @@ const items = @import("items.zig");
 const png = @import("rgba_png.zig");
 const portrait_art = @import("portrait_art.zig");
 const region = @import("region.zig");
+const text = @import("text.zig");
 const ui_art = @import("ui_art.zig");
 const world_crossing = @import("world_crossing.zig");
 const world_maps = @import("world_maps.zig");
@@ -553,31 +554,83 @@ pub fn compileToDir(
         }
     }
 
-    // UI glyphs (73) and window pieces (9)
-    const ui_contrib = try ui_art.compile(arena, exe, layout);
-    var glyph_rects: [73]?ui_art.AtlasRect = undefined;
-    for (ui_contrib.glyphs, &glyph_rects) |g, *gr| {
-        if (g.pixels) |px| {
-            var gimg = try area_art.RgbaImage.init(arena, 8, 12, .{ 0, 0, 0, 0 });
-            defer gimg.deinit(arena);
-            @memcpy(gimg.pixels, &px);
-            const r = try opening_atlas.add(gimg);
-            gr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
-        } else {
-            gr.* = null;
+    // UI glyphs and window pieces (9)
+    const ui_bytes = if (exe.profile.id == .japan_1_1) jp_ui: {
+        const ui_contrib = try ui_art.compileJapanese(arena, exe, layout);
+        const glyph_rects = try arena.alloc(?ui_art.AtlasRect, ui_contrib.glyphs.len);
+        for (ui_contrib.glyphs, glyph_rects) |g, *gr| {
+            if (g.pixels) |px| {
+                var gimg = try area_art.RgbaImage.init(arena, 12, 12, .{ 0, 0, 0, 0 });
+                defer gimg.deinit(arena);
+                @memcpy(gimg.pixels, &px);
+                const r = try opening_atlas.add(gimg);
+                gr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
+            } else {
+                gr.* = null;
+            }
         }
-    }
-    var window_rects: [9]ui_art.AtlasRect = undefined;
-    for (ui_contrib.window, &window_rects) |wpiece, *wr| {
-        var wimg = try area_art.RgbaImage.init(arena, 12, 12, .{ 0, 0, 0, 0 });
-        defer wimg.deinit(arena);
-        @memcpy(wimg.pixels, &wpiece.pixels);
-        const r = try opening_atlas.add(wimg);
-        wr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
-    }
+        var window_rects: [9]ui_art.AtlasRect = undefined;
+        for (ui_contrib.window, &window_rects) |wpiece, *wr| {
+            var wimg = try area_art.RgbaImage.init(arena, 12, 12, .{ 0, 0, 0, 0 });
+            defer wimg.deinit(arena);
+            @memcpy(wimg.pixels, &wpiece.pixels);
+            const r = try opening_atlas.add(wimg);
+            wr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
+        }
+        const cropped = opening_atlas.croppedPixels();
+        const placed_ui = try ui_art.placedJapaneseFont(arena, &ui_contrib, glyph_rects, window_rects, @intCast(cropped.width), @intCast(cropped.height));
+        break :jp_ui try zon_fmt.stringifyCompactAlloc(arena, placed_ui);
+    } else western_ui: {
+        const ui_contrib = try ui_art.compile(arena, exe, layout);
+        var glyph_rects: [73]?ui_art.AtlasRect = undefined;
+        for (ui_contrib.glyphs, &glyph_rects) |g, *gr| {
+            if (g.pixels) |px| {
+                var gimg = try area_art.RgbaImage.init(arena, 8, 12, .{ 0, 0, 0, 0 });
+                defer gimg.deinit(arena);
+                @memcpy(gimg.pixels, &px);
+                const r = try opening_atlas.add(gimg);
+                gr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
+            } else {
+                gr.* = null;
+            }
+        }
+        const cropped_w_only = if (text.active_charmap_spec) |spec| ext_ui: {
+            const extras = try ui_art.compileExtraCharmapGlyphs(arena, exe, layout, spec);
+            const extra_rects = try arena.alloc(ui_art.AtlasRect, extras.len);
+            for (extras, extra_rects) |eg, *er| {
+                var eimg = try area_art.RgbaImage.init(arena, 8, 12, .{ 0, 0, 0, 0 });
+                defer eimg.deinit(arena);
+                @memcpy(eimg.pixels, &eg.pixels);
+                const r = try opening_atlas.add(eimg);
+                er.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
+            }
+            var window_rects: [9]ui_art.AtlasRect = undefined;
+            for (ui_contrib.window, &window_rects) |wpiece, *wr| {
+                var wimg = try area_art.RgbaImage.init(arena, 12, 12, .{ 0, 0, 0, 0 });
+                defer wimg.deinit(arena);
+                @memcpy(wimg.pixels, &wpiece.pixels);
+                const r = try opening_atlas.add(wimg);
+                wr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
+            }
+            const cropped = opening_atlas.croppedPixels();
+            const placed_ui = try ui_art.placedExtendedFont(arena, &ui_contrib, glyph_rects, extras, extra_rects, window_rects, @intCast(cropped.width), @intCast(cropped.height));
+            break :ext_ui try zon_fmt.stringifyCompactAlloc(arena, placed_ui);
+        } else std_ui: {
+            var window_rects: [9]ui_art.AtlasRect = undefined;
+            for (ui_contrib.window, &window_rects) |wpiece, *wr| {
+                var wimg = try area_art.RgbaImage.init(arena, 12, 12, .{ 0, 0, 0, 0 });
+                defer wimg.deinit(arena);
+                @memcpy(wimg.pixels, &wpiece.pixels);
+                const r = try opening_atlas.add(wimg);
+                wr.* = .{ .x = @intCast(r.x), .y = @intCast(r.y), .w = @intCast(r.w), .h = @intCast(r.h) };
+            }
+            const cropped = opening_atlas.croppedPixels();
+            const placed_ui = try ui_art.placedFont(arena, &ui_contrib, glyph_rects, window_rects, @intCast(cropped.width), @intCast(cropped.height));
+            break :std_ui try zon_fmt.stringifyCompactAlloc(arena, placed_ui);
+        };
+        break :western_ui cropped_w_only;
+    };
     const cropped_open = opening_atlas.croppedPixels();
-    const placed_ui = try ui_art.placedFont(arena, &ui_contrib, glyph_rects, window_rects, @intCast(cropped_open.width), @intCast(cropped_open.height));
-    const ui_bytes = try zon_fmt.stringifyCompactAlloc(arena, placed_ui);
     try out_dir.writeFile(io, .{ .sub_path = "ui.zon", .data = ui_bytes });
 
     // Retain the original shared rectangles. Walking frames occupy the bottom band.
@@ -767,7 +820,7 @@ pub fn compileToDir(
     var packed_portraits: [256]bool = @splat(false);
     packed_portraits[8] = true;
     var play_sources: [256]?catalog.PlayResource = @splat(null);
-    for (try catalog.loadPlayResources(io, arena, image, entries)) |resource| play_sources[resource.character_id] = resource;
+    for (try catalog.loadPlayResourcesForRelease(io, arena, image, entries, exe.profile.id)) |resource| play_sources[resource.character_id] = resource;
     var play_art: [256]?CharacterClips = @splat(null);
 
     for (discovered) |ref| {

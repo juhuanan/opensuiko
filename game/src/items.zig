@@ -663,6 +663,12 @@ pub const Consumable = struct {
         return member.hp - before;
     }
 };
+fn validDisplayName(value: []const u8) bool {
+    if (value.len == 0 or value.len > 128 or !std.unicode.utf8ValidateSlice(value)) return false;
+    for (value) |c| if (c < 32 or c == 127) return false;
+    return true;
+}
+
 pub const AutomaticRevival = struct {
     id: Id,
     name: []const u8,
@@ -682,7 +688,7 @@ pub const AutomaticRevival = struct {
     particle_plane_z: i16,
     particles: []const [4][2]f32,
     pub fn validate(self: AutomaticRevival) !void {
-        if (self.id != .sacrificial_buddha or !std.mem.eql(u8, self.name, self.id.name()) or self.price != 5000 or self.hp_divisor != 2 or
+        if (self.id != .sacrificial_buddha or !validDisplayName(self.name) or self.price != 5000 or self.hp_divisor != 2 or
             self.clone_birth != 16 or self.clone_motion_start != 18 or self.clone_motion_stop != 77 or self.clone_release != 110 or
             self.white_start != 78 or self.white_end != 109 or self.pending_delay != 112 or self.impact_delay != 113 or self.recovery_start != 113 or
             self.release_delay != 123 or self.particle_plane_z != 0 or !std.mem.eql(u8, &self.particle_tint, &.{ 128, 0, 0 }) or self.particles.len != 59) return error.InvalidItems;
@@ -742,18 +748,18 @@ pub const Rules = struct {
         }
         if (self.appraisals.len > 22) return error.InvalidItems;
         for (self.appraisals, 0..) |item, i| {
-            if (!item.id.decoration() or item.fee == 0 or item.fee > 999999 or item.price == 0 or !std.mem.eql(u8, item.name, item.id.name())) return error.InvalidItems;
+            if (!item.id.decoration() or item.fee == 0 or item.fee > 999999 or item.price == 0 or !validDisplayName(item.name)) return error.InvalidItems;
             for (self.appraisals[0..i]) |other| if (other.id == item.id) return error.InvalidItems;
         }
         const legacy = std.mem.eql(u8, self.schema, "suikoden-items/1");
         if (!legacy and !std.mem.eql(u8, self.schema, "suikoden-items/2") and !std.mem.eql(u8, self.schema, "suikoden-items/3") and !std.mem.eql(u8, self.schema, "suikoden-items/4") and !battle_items) return error.UnsupportedItemSchema;
         if (self.goods.len > 64 or self.equipment_goods.len > 64) return error.InvalidItems;
         for (self.goods, 0..) |item, i| {
-            if (item.uses != 0 or item.id.maxUses() != 0 or !std.mem.eql(u8, item.name, item.id.name())) return error.InvalidItems;
+            if (item.uses != 0 or item.id.maxUses() != 0 or !validDisplayName(item.name)) return error.InvalidItems;
             for (self.goods[0..i]) |other| if (other.id == item.id) return error.InvalidItems;
         }
         for (self.equipment_goods, 0..) |item, i| {
-            if (item.uses != 0 or item.id.maxUses() != 0 or !std.mem.eql(u8, item.name, item.id.name())) return error.InvalidItems;
+            if (item.uses != 0 or item.id.maxUses() != 0 or !validDisplayName(item.name)) return error.InvalidItems;
             for (self.equipment_goods[0..i]) |other| if (other.id == item.id) return error.InvalidItems;
         }
         if (self.medicine.price == 0 or self.medicine.uses != 6 or self.medicine.heal_hp == 0) return error.InvalidItems;
@@ -769,12 +775,12 @@ pub const Rules = struct {
                     for (row) |position| for (position) |v| if (!std.math.isFinite(v) or @abs(v) > 1024) return error.InvalidItems;
                 }
             }
-            if (item.uses == 0 or item.uses != item.id.maxUses() or item.price == 0 or !std.mem.eql(u8, item.name, item.id.name()) or (item.heal_hp > 0) == (item.cure != null)) return error.InvalidItems;
+            if (item.uses == 0 or item.uses != item.id.maxUses() or item.price == 0 or !validDisplayName(item.name) or (item.heal_hp > 0) == (item.cure != null)) return error.InvalidItems;
             for (self.consumables[0..i]) |previous| if (previous.id == item.id) return error.InvalidItems;
         }
         if (self.battle_reusables.len != @as(usize, if (reusables) 1 else 0)) return error.InvalidItems;
         for (self.battle_reusables) |item| {
-            if (item.id != .dragon_seal_incense or item.price != 0 or item.uses != 0 or item.heal_hp != 50 or item.cure != null or item.field_usable or !std.mem.eql(u8, item.name, item.id.name())) return error.InvalidItems;
+            if (item.id != .dragon_seal_incense or item.price != 0 or item.uses != 0 or item.heal_hp != 50 or item.cure != null or item.field_usable or !validDisplayName(item.name)) return error.InvalidItems;
             const effect = item.battle orelse return error.InvalidItems;
             if (effect.targeting != .party or effect.reset_pose or effect.pending_delay != 31 or effect.impact_delay != 32 or effect.release_delay != 65 or effect.particles.len != 29) return error.InvalidItems;
             for (effect.particles) |row| {

@@ -438,8 +438,10 @@ pub fn compileForLayout(arena: std.mem.Allocator, body: []const u8, layout: ps1.
         var temp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer temp.deinit();
         const scratch = temp.allocator();
-        const descriptor = try image.word(layout.data(descriptor_table) + @as(u32, @intCast(id * 4)));
-        const wrapper = try image.word(try std.math.add(u32, descriptor, 0x1C));
+        const jp = layout.id == .japan_1_1;
+        const table_va: u32 = if (jp) 0x8016F218 else layout.data(descriptor_table);
+        const descriptor = try image.word(table_va + @as(u32, @intCast(id * 4)));
+        const wrapper = try image.word(try std.math.add(u32, descriptor, if (jp) @as(u32, 0x14) else 0x1C));
         const wrapper_flow = try Flow.analyze(scratch, image, wrapper);
         var initializer: ?u32 = null;
         for (wrapper_flow.nodes) |node| {

@@ -369,7 +369,7 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                         break;
                     };
                     const right_e = if (br.op == 1) blk: {
-                        const rt: i32 = @intCast((try scoped.image.word(br_item.pc) >> 16) & 31);
+                        const rt: i32 = @intCast((try scoped.image.codeWord(br_item.pc) >> 16) & 31);
                         if (rt != 0 and rt != 1) {
                             guard_err = true;
                             break;
@@ -758,7 +758,7 @@ pub fn countedLoop(arena: std.mem.Allocator, first: Analysis, taken: u32, not_ta
     const head = taken;
     if (not_taken < 8 or (op != 5 and op != 6) or head > not_taken - 8) return error.UnsupportedConstructorLoopGuard;
     const tail = not_taken - 8;
-    const w = try first.image.word(tail);
+    const w = try first.image.codeWord(tail);
     const left: u5 = @truncate(w >> 21);
     const right: u5 = @truncate(w >> 16);
     const tslot = first.slotOf(tail) orelse return error.MissingTail;
@@ -778,7 +778,7 @@ pub fn countedLoop(arena: std.mem.Allocator, first: Analysis, taken: u32, not_ta
         var pc = tail;
         while (pc > head) {
             pc -= 4;
-            const cw = try first.image.word(pc);
+            const cw = try first.image.codeWord(pc);
             if (destinationReg(cw) != left) continue;
             const cop = cw >> 26;
             if (cop == 10 or cop == 11) {

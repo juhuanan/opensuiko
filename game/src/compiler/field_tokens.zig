@@ -7,6 +7,30 @@ pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: 
     return decodeMappedTokens(allocator, data, offset, null);
 }
 
+pub fn decodeJapaneseTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]field_ast.Token {
+    if (offset >= data.len) return error.InvalidText;
+    const jp = @import("japanese_text.zig");
+    const source = jp.decodeEventDialogue(allocator, data[offset..]) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return error.InvalidText,
+    };
+    var tokens: std.ArrayList(field_ast.Token) = .empty;
+    errdefer tokens.deinit(allocator);
+    for (source) |unit| switch (unit) {
+        .text => |bytes| {
+            var it = (try std.unicode.Utf8View.init(try allocator.dupe(u8, bytes))).iterator();
+            while (it.nextCodepointSlice()) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = ch });
+        },
+        .font_cell => |cell| if (cell == 0xec) try tokens.append(allocator, .{ .kind = .glyph, .text = "\u{e0ec}" }) else return error.InvalidText,
+        .timing => |value| try tokens.append(allocator, .{ .kind = .timing, .value = value }),
+        inline else => |_, tag| try tokens.append(allocator, .{ .kind = @field(@FieldType(field_ast.Token, "kind"), @tagName(tag)) }),
+    };
+    var result = tokens.items;
+    while (result.len > 0 and result[0].kind == .newline) result = result[1..];
+    while (result.len > 0 and result[result.len - 1].kind == .newline) result = result[0 .. result.len - 1];
+    return allocator.dupe(field_ast.Token, result);
+}
+
 pub fn decodeMappedTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize, map: ?*const text.Charmap) ![]field_ast.Token {
     var tokens: std.ArrayList(field_ast.Token) = .empty;
     errdefer tokens.deinit(allocator);
@@ -36,6 +60,8 @@ pub fn decodeMappedTokens(allocator: std.mem.Allocator, data: []const u8, offset
                 try tokens.append(allocator, .{ .kind = .player_name });
             } else if (arg == 1 and map == null) {
                 for ("Toran") |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &.{ch}) });
+            } else if (arg == 6 and map == null and text.active_pal_translation == .spanish) {
+                // foldo Spanish 0.8 VB5BG (6, 2) has a duplicated 0x06 prefix (`06 06 00 00`).
             } else return error.InvalidText;
         } else if (code == 7) {
             if (map != null) return error.InvalidText;
@@ -53,7 +79,8 @@ pub fn decodeMappedTokens(allocator: std.mem.Allocator, data: []const u8, offset
             while (chars.nextCodepointSlice()) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = ch });
         } else if (text.isTextByte(code)) {
             const decoded = try text.decodeText(allocator, data[cursor - 1 ..][0..1], 0);
-            for (decoded) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &[_]u8{ch}) });
+            var chars = (try std.unicode.Utf8View.init(decoded)).iterator();
+            while (chars.nextCodepointSlice()) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = ch });
         } else {
             return error.InvalidText;
         }
@@ -117,7 +144,14 @@ pub fn normalizeMenuText(allocator: std.mem.Allocator, tokens: []const field_ast
     var used: usize = 0;
     for (lines.items, 0..) |line, i| {
         const wrap = if (merged.items.len > 0) merged.items[merged.items.len - 1].text else null;
-        if (!(used + lines.items.len - i > source_count and wrap != null and std.mem.eql(u8, wrap.?, " "))) {
+        const space_wrap = used + lines.items.len - i > source_count and wrap != null and std.mem.eql(u8, wrap.?, " ");
+        const pal_wrap = text.active_pal_translation != null and used > 0 and used + lines.items.len - i > source_count and
+            (if (lines.items.len == source_count * 2) (i % 2) == 1 else (wrap == null or !(std.mem.eql(u8, wrap.?, ".") or std.mem.eql(u8, wrap.?, "!") or std.mem.eql(u8, wrap.?, "?"))));
+        if (pal_wrap) {
+            if (wrap == null or !std.mem.eql(u8, wrap.?, " ")) {
+                try merged.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, " ") });
+            }
+        } else if (!space_wrap) {
             if (used != 0) try merged.append(allocator, .{ .kind = .newline });
             used += 1;
         }
@@ -206,9 +240,11 @@ pub fn speakerName(code: u8) ?[]const u8 {
 pub fn speakerTokens(allocator: std.mem.Allocator, name: []const u8) ![]field_ast.Token {
     const bytes = try allocator.dupe(u8, name);
     errdefer allocator.free(bytes);
-    const tokens = try allocator.alloc(field_ast.Token, bytes.len);
-    for (tokens, 0..) |*token, i| token.* = .{ .kind = .glyph, .text = bytes[i..][0..1] };
-    return tokens;
+    var tokens: std.ArrayList(field_ast.Token) = .empty;
+    errdefer tokens.deinit(allocator);
+    var it = (std.unicode.Utf8View.init(bytes) catch return error.InvalidText).iterator();
+    while (it.nextCodepointSlice()) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = ch });
+    return tokens.toOwnedSlice(allocator);
 }
 
 pub fn equalTokens(a: []const field_ast.Token, b: []const field_ast.Token) bool {

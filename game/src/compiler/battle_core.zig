@@ -370,13 +370,19 @@ const DropTableEntry = struct {
 
 fn buildDropTable(allocator: std.mem.Allocator, tables: item_tables.Output) ![256]?DropTableEntry {
     var out: [256]?DropTableEntry = @splat(null);
+    var jp_keys: [180]?[]const u8 = @splat(null);
+    for (std.enums.values(@import("field").items.Id)) |id| jp_keys[id.sourceId()] = @tagName(id);
     for (tables.tables.items) |it| {
         if (it.id == 90 or it.id == 179) continue;
         const eq = it.flags & 0xE0;
         const tier = it.flags & 0x7000;
         const usable = (it.flags & 8) != 0;
+        const non_ascii = for (it.name) |c| {
+            if (c >= 0x80) break true;
+        } else false;
+        const key = if (non_ascii or text.active_pal_translation != null) (jp_keys[it.id] orelse return error.UnsupportedEnemyDropItem) else try items.stableId(allocator, it.name);
         out[it.id] = .{
-            .id = std.meta.stringToEnum(item_ids.Id, try items.stableId(allocator, it.name)) orelse return error.UnsupportedEnemyDropItem,
+            .id = std.meta.stringToEnum(item_ids.Id, key) orelse return error.UnsupportedEnemyDropItem,
             .uses = if (eq == 0 and tier == 0 and usable) @as(u32, it.kind & 255) else 0,
             .identified = tier == 0,
         };
@@ -413,7 +419,15 @@ fn buildDrops(
     return out;
 }
 
+var decode_japanese: bool = false;
+
 fn decodeTextRaw(allocator: std.mem.Allocator, raw: []const u8, len: usize) ![]const u8 {
+    if (decode_japanese) {
+        var buf: [33]u8 = @splat(0);
+        const n = @min(len, @min(raw.len, 32));
+        @memcpy(buf[0..n], raw[0..n]);
+        return @import("japanese_text.zig").decode(allocator, buf[0 .. n + 1], .compact);
+    }
     return text.decodeText(allocator, raw[0..@min(len, raw.len)], 0);
 }
 
@@ -790,6 +804,9 @@ fn compileBattleToDir(
     const main = exe.main;
     const layout = try ps1.MainLayout.forRelease(exe.profile.id);
     const party_layout = try ps1.PartyLayout.forRelease(exe.profile.id);
+    const prev_jp = decode_japanese;
+    decode_japanese = exe.profile.id == .japan_1_1;
+    defer decode_japanese = prev_jp;
 
     const tables = try item_tables.compileForLayout(arena, main.body, party_layout);
     const play_resources = try catalog.loadPlayResourcesForRelease(io, arena, image, entries, exe.profile.id);
@@ -841,7 +858,10 @@ fn compileBattleToDir(
     var cat_seeds: std.ArrayList(CatSeed) = .empty;
     var cat_by_id = std.StringHashMap(CatSeed).init(arena);
     {
-        const facts = try party_catalogue.build(arena, main.body, char_out.templates, tables, play_resources, party_layout);
+        const facts = if (exe.profile.id == .japan_1_1)
+            try party_catalogue.japanese(arena, main.body, char_out.templates, play_resources)
+        else
+            try party_catalogue.build(arena, main.body, char_out.templates, tables, play_resources, party_layout);
         for (facts) |ch| {
             var eq_ids: std.ArrayList([]const u8) = .empty;
             for (ch.seed.inventory) |entry| {
@@ -868,7 +888,7 @@ fn compileBattleToDir(
     // Lookup maps for source character templates & weapons
     var tpl_by_id = std.StringHashMap(char_content.SourceTemplate).init(arena);
     for (char_out.templates.templates) |tpl| {
-        const sid = try items.stableId(arena, tpl.name.?);
+        const sid = try characters.stableKey(arena, tpl.id, tpl.name.?);
         try tpl_by_id.put(sid, tpl);
     }
     var wpn_by_id = std.StringHashMap(prep_content.CharacterWeapon).init(arena);
@@ -2070,7 +2090,9 @@ fn compileBattleToDir(
     // 5k. toran_intruder (133, last encounter 422)
     {
         const donor = enemy_by_id.get("vh1_ninja_63074") orelse blk: {
-            for (enemies_list.items) |e| if (std.mem.startsWith(u8, e.id, "vh1_ninja_")) break :blk e;
+            for (enemies_list.items) |e| if (std.mem.startsWith(u8, e.id, "vh1_ninja_") or
+                (decode_japanese and std.mem.startsWith(u8, e.id, "vh1_") and std.mem.eql(u8, e.name, "ニンジャ")) or
+                (text.active_pal_translation != null and std.mem.startsWith(u8, e.id, "vh1_") and std.mem.endsWith(u8, e.id, "_63074"))) break :blk e;
             return error.MissingDonorEnemy;
         };
         const formations = try battle_ground.directoryEncounters(arena, vb5a2, intruder_directory, room_base);

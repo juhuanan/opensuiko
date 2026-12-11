@@ -644,8 +644,8 @@ const CallbackBody = struct {
         // Test the six party slots after reading one character index.
         if (self.word(0) != 0x3c02801c or !self.returns(0x184) or self.word(0x110) != 0x2a220006) return null;
         return switch (self.scratchAddress(0x28) orelse return null) {
-            0x800526f4 => .cursor_only,
-            0x80080558, 0x800847f0 => .developed_dock,
+            0x800526f4, 0x800513f4 => .cursor_only,
+            0x80080558, 0x800847f0, 0x8007da84, 0x80081c4c => .developed_dock,
             else => .party_member,
         };
     }
@@ -704,7 +704,16 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
             const full_check = switch (context) {
                 // VB5A2's full-party test uses 0x80083fe8 on NA 1.0 and
                 // 0x80083ff4 on later discs. Only its four scratch references move.
-                0x80083fe8, 0x80083ff4, 0x80082c64, 0x800992b8, 0x80052054 => true,
+                0x80083fe8,
+                0x80083ff4,
+                0x80082c64,
+                0x800992b8,
+                0x80052054,
+                0x80081e38,
+                0x8007f050,
+                0x80095368,
+                0x80051018,
+                => true,
                 else => false,
             };
             kind = if (full_check and payload.len != 0 and payload[0] == 5) .party_full else .party_count;
@@ -791,8 +800,8 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         0x12 => blk: {
             if (first != 0x3c02801c or !body.returns(0x18c) or body.word(0x178) != 0x0046102b) return null;
             kind = switch (body.scratchAddress(0x18) orelse return null) {
-                0x80064538 => .dice_setup,
-                0x800814d4 => .alternate_dice_setup,
+                0x80064538, 0x8006370C => .dice_setup,
+                0x800814d4, 0x8007FECC => .alternate_dice_setup,
                 else => .cursor_only,
             };
             const header = body.cursorUpdates(0xd8, 0x130, 1);
@@ -807,8 +816,8 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         0x14 => blk: {
             if (!body.returns(0x54) or body.word(8) != 0x90820002) return null;
             kind = switch (body.scratchAddress(4) orelse return null) {
-                0x80064538 => .dice_wait,
-                0x800814d4 => .alternate_dice_wait,
+                0x80064538, 0x8006370C => .dice_wait,
+                0x800814d4, 0x8007FECC => .alternate_dice_wait,
                 else => .cursor_only,
             };
             break :blk body.rewindPayload(0x18, 0x54) orelse return null;

@@ -41,7 +41,7 @@ pub const Direction = motion.Direction;
 pub const TrackCommand = motion.TrackCommand;
 pub const Track = motion.Track;
 pub const Token = struct {
-    kind: enum { glyph, newline, page, pace, countdown, player_name },
+    kind: enum { glyph, newline, page, pace, countdown, player_name, castle_name, recruits_needed, levels_needed, timing },
     text: ?[]const u8 = null,
     value: ?u8 = null,
 };

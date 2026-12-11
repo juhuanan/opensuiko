@@ -10,6 +10,8 @@ const catalog = @import("catalog.zig");
 const content = @import("magic_content");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
+const japanese_text = @import("japanese_text.zig");
+const text = @import("text.zig");
 const prep_content = @import("preparation_content");
 const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
@@ -161,6 +163,14 @@ const target_meta = [4]TargetMeta{
 };
 
 fn decodeSpellName(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    if (text.active_charmap != null) {
+        const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
+        const raw_decoded = try text.decodeText(allocator, raw[0..end], 0);
+        defer allocator.free(raw_decoded);
+        const decoded = try allocator.dupe(u8, std.mem.trimEnd(u8, raw_decoded, " \t\r\n"));
+        if (decoded.len == 0 or std.mem.indexOf(u8, decoded, "\\x") != null) return error.InvalidSpellNameByte;
+        return decoded;
+    }
     var out: std.ArrayList(u8) = .empty;
     for (raw) |v| {
         if (v == 0) break;
@@ -190,7 +200,15 @@ fn ori(ins: u32) ?struct { rt: u8, imm: u16 } {
 }
 
 fn assertWordForLayout(body: []const u8, va: u32, expected: u32, layout: ps1.MainLayout) !void {
-    const shifted = if (va < 0x800E8000) layout.midBattleCode(va) else layout.battleCode(va);
+    const shifted = if (layout.id == .japan_1_1) switch (va) {
+        0x800E5A00...0x800E5AFF => va + 0x5844,
+        0x80103300...0x801034FF => va + 0x5F5C,
+        0x80104100...0x801042FF => va + 0x5F84,
+        0x80105700...0x801057FF => va + 0x600C,
+        0x8010B800...0x8010B9FF => va + 0x6340,
+        0x80112600...0x801126FF => va + 0x6610,
+        else => if (va < 0x800E8000) layout.midBattleCode(va) else layout.battleCode(va),
+    } else if (va < 0x800E8000) layout.midBattleCode(va) else layout.battleCode(va);
     const got = try catalog.vword(body, main_base, shifted);
     if (layout.id == .north_america_1_1) {
         if (got != expected) return error.InstructionAssertionFailed;
@@ -199,6 +217,13 @@ fn assertWordForLayout(body: []const u8, va: u32, expected: u32, layout: ps1.Mai
     } else if (expected == 0x8C42BE3C or expected == 0x3C068017 or expected == 0x24C6F234) {
         if ((got >> 16) != (expected >> 16)) return error.InstructionAssertionFailed;
     } else if (got != expected) {
+        if (text.active_pal_translation == .spanish and switch (va) {
+            0x80112694 => got == 0x94820028,
+            0x8011269C => got == 0x00021843,
+            0x801126A0 => got == 0x00230821,
+            0x801126AC, 0x801126B0 => got == 0x00000000,
+            else => false,
+        }) return;
         return error.InstructionAssertionFailed;
     }
 }
@@ -601,19 +626,24 @@ pub fn compileForLayout(
     }
 
     const body = main_exe.body;
+    const jp = layout.id == .japan_1_1;
+    const spell_table_va: u32 = if (jp) 0x8016F218 else layout.data(spell_ptr_va);
+    const desc_size: usize = if (jp) 0x18 else descriptor_size;
+    const desc_flags_off: usize = if (jp) 0x10 else flags_off;
+    const desc_cb_off: usize = if (jp) 0x14 else callback_off;
 
     // Extract descriptor headers for spells 1..33 and sort by init VA to bound scan regions.
     var descs: [content.spell_count]DescriptorFacts = undefined;
     for (1..content.spell_count + 1) |sid| {
-        const ptr = try catalog.vword(body, main_base, layout.data(spell_ptr_va) + 4 * @as(u32, @intCast(sid)));
+        const ptr = try catalog.vword(body, main_base, spell_table_va + 4 * @as(u32, @intCast(sid)));
         const off = try catalog.toOffset(main_base, ptr, body.len);
-        if (off + descriptor_size > body.len) return error.CatalogueDisagreesWithSource;
-        const raw = body[off .. off + descriptor_size];
-        const cb = try catalog.readU32(raw, callback_off);
+        if (off + desc_size > body.len) return error.CatalogueDisagreesWithSource;
+        const raw = body[off .. off + desc_size];
+        const cb = try catalog.readU32(raw, desc_cb_off);
         descs[sid - 1] = .{
             .descriptor = ptr,
-            .name = try decodeSpellName(allocator, raw[0..name_limit]),
-            .flags = try catalog.readU16(raw, flags_off),
+            .name = if (jp) try japanese_text.itemName(allocator, raw[0..16]) else try decodeSpellName(allocator, raw[0..name_limit]),
+            .flags = try catalog.readU16(raw, desc_flags_off),
             .callback = cb,
             .init = cb + callback_to_init,
             .region_end = 0,
@@ -647,7 +677,7 @@ pub fn compileForLayout(
             catalogue.spells[10].name
         else
             cat.name;
-        if (!std.mem.eql(u8, desc.name, expected_name)) return error.SpellNameMismatch;
+        if (!jp and text.active_pal_translation == null and !std.mem.eql(u8, desc.name, expected_name)) return error.SpellNameMismatch;
 
         const klass_idx: u2 = @intCast(desc.flags & 3);
         const tm = target_meta[klass_idx];
@@ -741,7 +771,7 @@ pub fn compileForLayout(
 
     // Charge refill thresholds (4 rows x 9 u8) and spend/dispatch assertions.
     var thresholds: [4][9]u8 = undefined;
-    const thresh_off = try catalog.toOffset(main_base, layout.data(thresholds_va), body.len);
+    const thresh_off = try catalog.toOffset(main_base, if (jp) 0x8016C5E0 else layout.data(thresholds_va), body.len);
     if (thresh_off + 36 > body.len) return error.CatalogueDisagreesWithSource;
     for (0..4) |tier| {
         @memcpy(&thresholds[tier], body[thresh_off + 9 * tier .. thresh_off + 9 * (tier + 1)]);
@@ -753,7 +783,7 @@ pub fn compileForLayout(
 
     // Shared Guardian visual response check (`AUX_DISPATCH_RECORD`).
     const aux_expected = [_]u16{ 4, 0, 3, 2, 38, 41, 255, 255, 64, 3, 48, 41, 128, 128, 128, 39, 0, 0 };
-    const aux_off = try catalog.toOffset(main_base, layout.data(aux_dispatch_record_va), body.len);
+    const aux_off = try catalog.toOffset(main_base, if (jp) 0x80170FDC else layout.data(aux_dispatch_record_va), body.len);
     for (aux_expected, 0..) |exp, idx| {
         const got = try catalog.readU16(body, aux_off + 2 * idx);
         if (got != exp) return error.GuardianRecordChanged;
@@ -777,19 +807,26 @@ pub fn compileForLayout(
     }
     var cat_by_name = std.StringHashMap(MagicCatalogue.Rune).init(allocator);
     defer cat_by_name.deinit();
+    var cat_by_crystal = std.AutoHashMap(u16, MagicCatalogue.Rune).init(allocator);
+    defer cat_by_crystal.deinit();
     for (catalogue.runes) |r| {
         const res = try cat_by_name.getOrPut(r.name);
         if (res.found_existing) return error.AmbiguousRuneName;
         res.value_ptr.* = r;
+        if (r.crystal_id) |cid| try cat_by_crystal.put(cid, r);
     }
 
     var crystal_bindings: [content.rune_binding_count]content.RuneCrystalBinding = undefined;
     var seen_keys = std.StringHashMap(void).init(allocator);
     defer seen_keys.deinit();
+    const rune_ptrs_va: u32 = if (jp) 0x8016C1BC else layout.data(item_tables.rune_name_count_word_va);
     for (rune_bindings, 0..) |rb, i| {
-        const rune_ptr = try catalog.vword(body, main_base, layout.data(item_tables.rune_name_count_word_va) + 4 * @as(u32, rb.rune));
+        const rune_ptr = try catalog.vword(body, main_base, rune_ptrs_va + 4 * @as(u32, rb.rune));
         const rune_name = rune_addr_to_name.get(rune_ptr) orelse return error.MissingRuneMapping;
-        const cat_rune = cat_by_name.get(rune_name) orelse return error.MissingRuneMapping;
+        const cat_rune = if (jp or text.active_pal_translation != null)
+            cat_by_crystal.get(rb.crystal) orelse return error.MissingRuneMapping
+        else
+            cat_by_name.get(rune_name) orelse return error.MissingRuneMapping;
         const cat_crystal = cat_rune.crystal_id orelse return error.CrystalIdentityMismatch;
         if (cat_crystal != rb.crystal) return error.CrystalIdentityMismatch;
         const seen = try seen_keys.getOrPut(cat_rune.key);

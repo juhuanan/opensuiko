@@ -386,8 +386,9 @@ fn buildStatusArt(
 ) !StatusArt {
     const image = Image{ .body = main_body, .layout = layout };
     var status_selected: [8]usize = undefined;
+    const status_table_va: u32 = if (layout.id == .japan_1_1) 0x800C130C else 0x800C11B4;
     for (&status_selected, 0..) |*animation, index| {
-        const target = image.normalizeAddr(try image.word(0x800C11B4 + @as(u32, @intCast(4 * index))));
+        const target = image.normalizeAddr(try image.word(status_table_va + @as(u32, @intCast(4 * index))));
         animation.* = statusAnimation(image, target) catch |err| {
             std.log.err("status icon {d}, callback 0x{X}: {s}", .{ index, target, @errorName(err) });
             return err;
@@ -419,7 +420,7 @@ fn buildStatusArt(
     var status_anchors = try arena.alloc(packet.StatusAnchor, templates.len);
     var magic_anchors = try arena.alloc(packet.MagicAnchor, templates.len);
     for (templates, 0..) |tpl, ti| {
-        const sid = try items.stableId(arena, tpl.name.?);
+        const sid = try @import("characters.zig").stableKey(arena, tpl.id, tpl.name.?);
         const path = try std.fmt.allocPrint(arena, "DATA/04_PLAY/{s}", .{tpl.sprite_file.?});
         const actor = try files.get(path);
         const sec = readU32(actor, 36);
@@ -655,6 +656,7 @@ pub fn buildSpellsPackageForLayout(
     }
     const ninja_donor_idx: ?usize = blk: {
         if (hurt_by_id.get("vh1_ninja_63074")) |idx| break :blk idx;
+        if (hurt_by_id.get("vh1_enemy_6282c")) |idx| break :blk idx;
         var it = hurt_by_id.iterator();
         while (it.next()) |entry| {
             if (std.mem.startsWith(u8, entry.key_ptr.*, "vh1_ninja_")) break :blk entry.value_ptr.*;

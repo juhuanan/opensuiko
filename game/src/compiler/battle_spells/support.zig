@@ -51,7 +51,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     for (analysis.before, 0..) |mstate, slot_i| {
         const st = mstate orelse continue;
         const pc = analysis.start + @as(u32, @intCast(slot_i * 4));
-        const w = try image.word(pc);
+        const w = try image.codeWord(pc);
         if ((w >> 26) == 0 and (w & 63) == 26) {
             const rt = st[(w >> 16) & 31];
             if (rt == .int_lit and rt.int_lit == @as(i32, @intCast(count))) {
@@ -66,8 +66,8 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     }
     var scale_off: ?i32 = null;
     for (try analysis.collectEvents(arena, .store)) |st| {
-        var w = try image.word(st.pc);
-        if ((w >> 26) != 43) w = try image.word(st.pc + 4);
+        var w = try image.codeWord(st.pc);
+        if ((w >> 26) != 43) w = try image.codeWord(st.pc + 4);
         const sx = source.sx16(w);
         if ((w >> 26) != 43 or (sx != 60 and sx != 64 and sx != 68)) continue;
         var near_draw = false;
@@ -237,7 +237,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         for (scoped.before, 0..) |ms, si| {
             const st = ms orelse continue;
             const pc = scoped.start + @as(u32, @intCast(si * 4));
-            const w = try image.word(pc);
+            const w = try image.codeWord(pc);
             if ((w >> 26) == 0 and (w & 63) == 26 and source.Value.eql(st[(w >> 21) & 31], clk_v)) {
                 const div_v = st[(w >> 16) & 31];
                 if (div_v == .int_lit and div_v.int_lit > 1) period = div_v.int_lit;
@@ -393,8 +393,8 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         var rotation: i32 = 0;
         const loop_a = try source.Analysis.init(arena, image, .{ .start = analysis.start, .end = analysis.end, .indirect = try analysis.indirectEdges(arena), .cut_backedges = true });
         for (try loop_a.collectEvents(arena, .store)) |st| {
-            var w = try image.word(st.pc);
-            if ((w >> 26) != 41) w = try image.word(st.pc + 4);
+            var w = try image.codeWord(st.pc);
+            if ((w >> 26) != 41) w = try image.codeWord(st.pc + 4);
             if ((w >> 26) == 41 and source.sx16(w) == 68) {
                 if (st.event.store.value == .op and st.event.store.value.op.kind == .add and st.event.store.value.op.b == .int_lit) {
                     rotation = st.event.store.value.op.b.int_lit;

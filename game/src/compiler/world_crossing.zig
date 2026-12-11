@@ -215,7 +215,8 @@ pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries
 fn lakeAddress(layout: ps1.RoomLayout, comptime address: u32) u32 {
     return switch (address) {
         0x800c3dac, 0x800c4244, 0x800c4268 => address + layout.graphics_code_shift,
-        0x801267f4...0x80128138 => address + layout.river_code_shift,
+        0x801267f4...0x80126c00 => address + layout.lake_early_code_shift,
+        0x80126c01...0x80128138 => address + layout.river_code_shift,
         0x8016f33c...0x8016f348 => layout.mode1_table - (0x8016f3b4 - address),
         else => @compileError("unmapped lake source address"),
     };

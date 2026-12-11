@@ -1,6 +1,7 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const japanese = @import("japanese_text.zig");
+const compiler_text = @import("text.zig");
 const disc = @import("disc.zig");
 const ps1 = @import("ps1_release.zig");
 const ps1_reader = @import("ps1_reader.zig");
@@ -114,12 +115,16 @@ pub fn rulesForText(arena: std.mem.Allocator, data: []const u8, layout: Layout, 
     const stay = labels.next() orelse return error.UnsupportedInnChoices;
     const decline = labels.next() orelse return error.UnsupportedInnChoices;
     const save = labels.next() orelse return error.UnsupportedInnChoices;
-    const expected: [3][]const u8 = switch (text) {
-        .english => .{ "Stay", "Don't stay", "Save" },
-        .japanese => .{ "「泊まる」", "「泊まらない」", "「セーブする」" },
-    };
-    for ([3][]const u8{ stay, decline, save }, expected) |actual, want| {
-        if (!std.mem.eql(u8, actual, want)) return error.UnsupportedInnChoices;
+    if (text == .english and compiler_text.active_pal_translation != null) {
+        if (stay.len == 0 or decline.len == 0 or save.len == 0) return error.UnsupportedInnChoices;
+    } else {
+        const expected: [3][]const u8 = switch (text) {
+            .english => .{ "Stay", "Don't stay", "Save" },
+            .japanese => .{ "「泊まる」", "「泊まらない」", "「セーブする」" },
+        };
+        for ([3][]const u8{ stay, decline, save }, expected) |actual, want| {
+            if (!std.mem.eql(u8, actual, want)) return error.UnsupportedInnChoices;
+        }
     }
     if (labels.next() != null) return error.UnsupportedInnChoices;
 
@@ -154,6 +159,11 @@ fn pointer(data: []const u8, offset: usize) !usize {
 fn decodeText(arena: std.mem.Allocator, data: []const u8) ![]const u8 {
     const input = data[0..@min(data.len, Rules.max_text_bytes + 1)];
     const end = std.mem.indexOfScalar(u8, input, 0) orelse return error.UnterminatedInnText;
+    if (compiler_text.active_charmap != null) {
+        const decoded = try compiler_text.decodeText(arena, input[0..end], 0);
+        if (std.mem.indexOf(u8, decoded, "\\x") != null or std.mem.indexOf(u8, decoded, "[---]") != null) return error.UnsupportedInnText;
+        return decoded;
+    }
     const text = try arena.alloc(u8, end);
     for (input[0..end], text) |glyph, *out| {
         out.* = switch (glyph) {

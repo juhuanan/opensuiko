@@ -59,13 +59,13 @@ const Leader = struct {
     member_ids: []const u16,
 };
 
-fn combatantTable(raw: []const u8) !usize {
-    const first_troop_field = try source.address(raw, 0x5C0);
+fn combatantTable(raw: []const u8, jp: bool) !usize {
+    const first_troop_field = try source.address(raw, if (jp) 0x5B0 else 0x5C0);
     return source.offset(raw, first_troop_field - 4);
 }
 
-fn leaders(allocator: Allocator, raw: []const u8) ![]const Leader {
-    const table = try combatantTable(raw);
+fn leaders(allocator: Allocator, raw: []const u8, jp: bool) ![]const Leader {
+    const table = try combatantTable(raw, jp);
     const members = try source.bytes(raw, table + leader_count * combatant_stride, team_count * 3);
     const rows = try allocator.alloc(Leader, leader_count);
     for (rows, 0..) |*row, id| {
@@ -129,6 +129,11 @@ const movement_witness = .{
     .{ 0x771C, 0x0C005D28 }, .{ 0x7614, 0x24420032 }, .{ 0x7658, 0x0C006026 },
     .{ 0x765C, 0x2446000C }, .{ 0x7674, 0x34030002 }, .{ 0x767C, 0xA0430018 },
 };
+const japan_movement_witness = .{
+    .{ 0x8B2C, 0x244200B4 }, .{ 0x8BA4, 0x2403FF4C }, .{ 0x8C28, 0x24420046 },
+    .{ 0x7584, 0x0C005CC2 }, .{ 0x747C, 0x24420032 }, .{ 0x74C0, 0x0C005FC0 },
+    .{ 0x74C4, 0x2446000C }, .{ 0x74DC, 0x34030002 }, .{ 0x74E4, 0xA0430018 },
+};
 
 fn witnessCoordinate(word: i32) i32 {
     // Only the low halfword survives the original signed shift sequence.
@@ -136,13 +141,14 @@ fn witnessCoordinate(word: i32) i32 {
     return @as(i32, low) * 4096;
 }
 
-fn startingSide(allocator: Allocator, raw: []const u8, side: usize, troops: u16, divisor: u16, target_table: usize) !Side {
+fn startingSide(allocator: Allocator, raw: []const u8, side: usize, troops: u16, divisor: u16, target_table: usize, jp: bool) !Side {
     const count = 1 + @as(u32, troops / divisor);
-    const x = @as(i32, source.signedImmediate(try read(u32, raw, if (side == 0) 0x8CC4 else 0x8D3C))) * 16;
-    const y = @as(i32, source.signedImmediate(try read(u32, raw, 0x8DC0))) * 16;
+    const shift: usize = if (jp) 0x198 else 0;
+    const x = @as(i32, source.signedImmediate(try read(u32, raw, (if (side == 0) @as(usize, 0x8CC4) else 0x8D3C) - shift))) * 16;
+    const y = @as(i32, source.signedImmediate(try read(u32, raw, 0x8DC0 - shift))) * 16;
     const destination_x: i32 = try read(i16, raw, target_table + side * 4);
-    const destination_y = source.signedImmediate(try read(u32, raw, 0x7614));
-    const speed = source.signedImmediate(try read(u32, raw, 0x765C));
+    const destination_y = source.signedImmediate(try read(u32, raw, 0x7614 - shift));
+    const speed = source.signedImmediate(try read(u32, raw, 0x765C - shift));
     if (speed <= 0) return error.UnrecognizedWarMovement;
     const dx = destination_x * 16 - x;
     const dy = @as(i32, destination_y) * 16 - y;
@@ -171,27 +177,39 @@ fn startingSide(allocator: Allocator, raw: []const u8, side: usize, troops: u16,
 
 fn initialized(allocator: Allocator, overlay: Overlay, roster: []const Leader, divisor: u16) !Initial {
     const raw = overlay.raw;
-    const parameter_load = try read(u32, raw, 0x5E8);
+    const jp = overlay.release == .japan_1_1;
+    const late_shift: usize = if (jp) 0x198 else 0;
+    const parameter_load = try read(u32, raw, if (jp) 0x5D8 else 0x5E8);
     if (parameter_load >> 16 != 0x3402) return error.UnrecognizedWarInitializer;
     const parameter: u16 = @truncate(parameter_load);
     var total: u16 = 0;
     var sides: [2]Side = @splat(.{});
-    const ordinary = switch (try source.callTarget(raw, 0x5AC)) {
+    const ordinary = if (jp) switch (try source.callTarget(raw, 0x59C)) {
+        0x8001AD64 => true,
+        0x8001AD78, 0x8001AE60 => false,
+        else => return error.UnrecognizedWarRecruitQuery,
+    } else switch (try source.callTarget(raw, 0x5AC)) {
         0x8001AEFC => true,
         0x8001AF10, 0x8001AFF8 => false,
         else => return error.UnrecognizedWarRecruitQuery,
     };
     if (ordinary) {
         for (roster) |leader| total +%= leader.troops;
-        if (try read(u32, raw, 0x8AD0) != 0x34030000 | @as(u32, divisor) or
-            try read(u32, raw, 0x8B08) != 0xA6020000) return error.UnrecognizedWarCountWriter;
-        inline for (movement_witness) |instruction| {
-            if (try read(u32, raw, instruction[0]) != instruction[1]) return error.UnrecognizedWarMovement;
+        if (try read(u32, raw, 0x8AD0 - late_shift) != 0x34030000 | @as(u32, divisor) or
+            try read(u32, raw, 0x8B08 - late_shift) != 0xA6020000) return error.UnrecognizedWarCountWriter;
+        if (jp) {
+            inline for (japan_movement_witness) |instruction| {
+                if (try read(u32, raw, instruction[0]) != instruction[1]) return error.UnrecognizedWarMovement;
+            }
+        } else {
+            inline for (movement_witness) |instruction| {
+                if (try read(u32, raw, instruction[0]) != instruction[1]) return error.UnrecognizedWarMovement;
+            }
         }
-        const destinations = try source.offset(raw, try source.address(raw, 0x76F8));
+        const destinations = try source.offset(raw, try source.address(raw, 0x76F8 - late_shift));
         sides = .{
-            try startingSide(allocator, raw, 0, total, divisor, destinations),
-            try startingSide(allocator, raw, 1, parameter, divisor, destinations),
+            try startingSide(allocator, raw, 0, total, divisor, destinations, jp),
+            try startingSide(allocator, raw, 1, parameter, divisor, destinations, jp),
         };
     }
     return .{
@@ -199,12 +217,12 @@ fn initialized(allocator: Allocator, overlay: Overlay, roster: []const Leader, d
         .scenario_parameter = parameter,
         .sides = sides,
         .proof = .{
-            .total_address = try source.address(raw, 0x59C),
-            .parameter_address = try source.address(raw, 0x5EC),
+            .total_address = try source.address(raw, if (jp) 0x58C else 0x59C),
+            .parameter_address = try source.address(raw, if (jp) 0x5DC else 0x5EC),
             // Scripted overlays have unrelated instructions here. The v4
             // Python witness still prints the halves; never dereference these.
-            .unit_table_address = if (ordinary) try source.address(raw, 0x857C) else try source.addressFromHalves(raw, 0x857C),
-            .unit_count_address = if (ordinary) try source.address(raw, 0x8554) else try source.addressFromHalves(raw, 0x8554),
+            .unit_table_address = if (ordinary) try source.address(raw, 0x857C - late_shift) else try source.addressFromHalves(raw, 0x857C - late_shift),
+            .unit_count_address = if (ordinary) try source.address(raw, 0x8554 - late_shift) else try source.addressFromHalves(raw, 0x8554 - late_shift),
             .setup_instruction_calls = overlay.contract.setup_calls,
         },
     };
@@ -246,8 +264,8 @@ const Lifecycle = struct {
     proof: []const u8 = "Direct 0x800104A8 call target and 17-entry phase table; zero-force scenes reach two phase-9 confirmations at call 1161, ordinary battles reach four at call 1576 before phase-14 cleanup.",
 };
 
-fn lifecycle(raw: []const u8, initial: Initial) !Lifecycle {
-    const entry = try source.callTarget(raw, 0x4A8);
+fn lifecycle(raw: []const u8, initial: Initial, jp: bool) !Lifecycle {
+    const entry = try source.callTarget(raw, if (jp) 0x498 else 0x4A8);
     const offset = try source.offset(raw, entry);
     const table_address = try source.address(raw, offset + 0x30);
     const table_offset = try source.offset(raw, table_address);
@@ -261,7 +279,7 @@ fn lifecycle(raw: []const u8, initial: Initial) !Lifecycle {
         .kind = if (scripted) .scripted else .unit_battle,
         .phase_entry = entry,
         .phase_state_address = try source.address(raw, offset),
-        .main_state_address = try source.address(raw, 0x368),
+        .main_state_address = try source.address(raw, if (jp) 0x378 else 0x368),
         .phase_table_address = table_address,
         .phase_table = table,
         .confirmation_count = if (scripted) 2 else 4,
@@ -390,12 +408,13 @@ pub fn compileOverlays(allocator: Allocator, overlays: [source.selector_count]Ov
     var costs: [source.selector_count]u16 = undefined;
     for (overlays, &scenarios, &variants, &costs) |overlay, *sc_out, *variant, *cost| {
         const raw = overlay.raw;
-        const roster = try leaders(allocator, raw);
+        const jp = overlay.release == .japan_1_1;
+        const roster = try leaders(allocator, raw, jp);
         if (overlay.selector == garan_selector) garan_roster = roster;
         const loss = try recordLoss(raw);
         cost.* = loss.troops_per_record;
         const initial = try initialized(allocator, overlay, roster, cost.*);
-        const flow = try lifecycle(raw, initial);
+        const flow = try lifecycle(raw, initial, jp);
         const attacks = try text.attackRows(allocator, overlay);
         sc_out.* = try identifiedScenario(allocator, Scenario{
             .selector = overlay.selector,

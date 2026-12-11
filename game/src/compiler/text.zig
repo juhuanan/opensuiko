@@ -6,9 +6,153 @@
 
 const std = @import("std");
 
+pub const PalTranslation = enum { german, spanish, french };
+pub const BuiltinPalCharmap = struct { id: PalTranslation, spec: Charmap.Spec };
+
+pub threadlocal var active_charmap: ?*const Charmap = null;
+pub threadlocal var active_charmap_spec: ?Charmap.Spec = null;
+pub threadlocal var active_pal_translation: ?PalTranslation = null;
+
+var cached_pal_storage: [3]?Charmap = @splat(null);
+var cached_pal_arena: ?std.heap.ArenaAllocator = null;
+
+const german_glyphs = [_]Charmap.Glyph{
+    .{ .byte = 0x50, .text = ";", .uv = .{ 200, 188 } },
+    .{ .byte = 0x5B, .text = "+", .uv = .{ 160, 200 } },
+    .{ .byte = 0x5E, .text = "♪", .uv = .{ 184, 200 } },
+    .{ .byte = 0x5F, .text = "ä", .uv = .{ 192, 200 } },
+    .{ .byte = 0x60, .text = "ö", .uv = .{ 200, 200 } },
+    .{ .byte = 0x61, .text = "ü", .uv = .{ 208, 200 } },
+    .{ .byte = 0x62, .text = "Ä", .uv = .{ 216, 200 } },
+    .{ .byte = 0x63, .text = "Ö", .uv = .{ 224, 200 } },
+    .{ .byte = 0x64, .text = "Ü", .uv = .{ 232, 200 } },
+    .{ .byte = 0x65, .text = "ß", .uv = .{ 240, 200 } },
+    .{ .byte = 0x66, .text = "é", .uv = .{ 248, 200 } },
+};
+
+const spanish_glyphs = [_]Charmap.Glyph{
+    .{ .byte = 0x50, .text = "á", .uv = .{ 200, 188 } },
+    .{ .byte = 0x54, .text = "é", .uv = .{ 232, 188 } },
+    .{ .byte = 0x5D, .text = "ó", .uv = .{ 176, 200 } },
+    .{ .byte = 0x5E, .text = "ú", .uv = .{ 184, 200 } },
+    .{ .byte = 0x5F, .text = "·", .uv = .{ 192, 200 } },
+    .{ .byte = 0x60, .text = "É", .uv = .{ 200, 200 } },
+    .{ .byte = 0x61, .text = "Ó", .uv = .{ 208, 200 } },
+    .{ .byte = 0x62, .text = "¡", .uv = .{ 216, 200 } },
+    .{ .byte = 0x63, .text = "¿", .uv = .{ 224, 200 } },
+    .{ .byte = 0x64, .text = "í", .uv = .{ 232, 200 } },
+    .{ .byte = 0x65, .text = "ñ", .uv = .{ 240, 200 } },
+    .{ .byte = 0x67, .text = "ü", .uv = .{ 128, 212 } },
+    .{ .byte = 0x80, .text = " " },
+    .{ .byte = 0x83, .text = "a" },
+    .{ .byte = 0x84, .text = "b" },
+    .{ .byte = 0x85, .text = "c" },
+    .{ .byte = 0x86, .text = "d" },
+    .{ .byte = 0x87, .text = "e" },
+    .{ .byte = 0x88, .text = "f" },
+    .{ .byte = 0x89, .text = "g" },
+    .{ .byte = 0x8A, .text = "h" },
+    .{ .byte = 0x8B, .text = "i" },
+    .{ .byte = 0x8C, .text = "j" },
+    .{ .byte = 0x8D, .text = "k" },
+    .{ .byte = 0x8E, .text = "l" },
+    .{ .byte = 0x8F, .text = "m" },
+    .{ .byte = 0x90, .text = "n" },
+    .{ .byte = 0x91, .text = "o" },
+    .{ .byte = 0x92, .text = "p" },
+    .{ .byte = 0x93, .text = "q" },
+    .{ .byte = 0x94, .text = "r" },
+    .{ .byte = 0x95, .text = "s" },
+    .{ .byte = 0x96, .text = "t" },
+};
+
+const french_glyphs = [_]Charmap.Glyph{
+    .{ .byte = 0x50, .text = ";", .uv = .{ 200, 188 } },
+    .{ .byte = 0x5D, .text = "à", .uv = .{ 176, 200 } },
+    .{ .byte = 0x5E, .text = "â", .uv = .{ 184, 200 } },
+    .{ .byte = 0x5F, .text = "·", .uv = .{ 192, 200 } },
+    .{ .byte = 0x60, .text = "î", .uv = .{ 200, 200 } },
+    .{ .byte = 0x61, .text = "ë", .uv = .{ 208, 200 } },
+    .{ .byte = 0x62, .text = "é", .uv = .{ 216, 200 } },
+    .{ .byte = 0x63, .text = "è", .uv = .{ 224, 200 } },
+    .{ .byte = 0x64, .text = "ê", .uv = .{ 232, 200 } },
+    .{ .byte = 0x65, .text = "ù", .uv = .{ 240, 200 } },
+    .{ .byte = 0x66, .text = "û", .uv = .{ 248, 200 } },
+    .{ .byte = 0x67, .text = "ï", .uv = .{ 128, 212 } },
+    .{ .byte = 0x85, .text = "ç", .uv = .{ 240, 224 } },
+    .{ .byte = 0x86, .text = "ô", .uv = .{ 248, 224 } },
+};
+
+pub fn builtinPalCharmap(boot_sha256: []const u8, main_sha256: []const u8) ?BuiltinPalCharmap {
+    if (std.mem.eql(u8, boot_sha256, "016c5a0c0cfa59b6747c021d2093ea435ad488830582704898a0bdf87dc4fa1b") and
+        std.mem.eql(u8, main_sha256, "33157d0057c25366a4ae5b22b2502e68bca82232dfc5e7edd4631b117948124a"))
+    {
+        return .{
+            .id = .german,
+            .spec = .{
+                .schema = "suikoden-ps1-charmap/1",
+                .boot_sha256 = "016c5a0c0cfa59b6747c021d2093ea435ad488830582704898a0bdf87dc4fa1b",
+                .main_sha256 = "33157d0057c25366a4ae5b22b2502e68bca82232dfc5e7edd4631b117948124a",
+                .glyphs = &german_glyphs,
+                .dictionary = .{ .address = 0x80167E08, .first = 0x90, .last = 0xFE, .bytes = 0x30B },
+            },
+        };
+    }
+    if (std.mem.eql(u8, boot_sha256, "9e61d91589c90dac7c2959265103378c55a8bf9afab2bc0130f98bd265d71fad") and
+        std.mem.eql(u8, main_sha256, "01181b2c64a55c5f3a3950b610a0fe06b9e9a175766c149d5bf9c9edf9bf2694"))
+    {
+        return .{
+            .id = .spanish,
+            .spec = .{
+                .schema = "suikoden-ps1-charmap/1",
+                .boot_sha256 = "9e61d91589c90dac7c2959265103378c55a8bf9afab2bc0130f98bd265d71fad",
+                .main_sha256 = "01181b2c64a55c5f3a3950b610a0fe06b9e9a175766c149d5bf9c9edf9bf2694",
+                .glyphs = &spanish_glyphs,
+            },
+        };
+    }
+    if (std.mem.eql(u8, boot_sha256, "3de00f6c191af74fd346d23f4c27c3c465bdc4de163667eca3068f8b34471851") and
+        std.mem.eql(u8, main_sha256, "4773cc96ab22e3422618df4ff8529c0b94c79800bf118ccb18498b34bad1dfdf"))
+    {
+        return .{
+            .id = .french,
+            .spec = .{
+                .schema = "suikoden-ps1-charmap/1",
+                .boot_sha256 = "3de00f6c191af74fd346d23f4c27c3c465bdc4de163667eca3068f8b34471851",
+                .main_sha256 = "4773cc96ab22e3422618df4ff8529c0b94c79800bf118ccb18498b34bad1dfdf",
+                .glyphs = &french_glyphs,
+            },
+        };
+    }
+    return null;
+}
+
+pub fn activateForExecutables(boot_sha256: []const u8, main_sha256: []const u8, main_body: []const u8, main_base: u32) !void {
+    const builtin = builtinPalCharmap(boot_sha256, main_sha256) orelse {
+        active_charmap = null;
+        active_charmap_spec = null;
+        active_pal_translation = null;
+        return;
+    };
+    const slot = @backingInt(builtin.id);
+    if (cached_pal_storage[slot] == null) {
+        if (cached_pal_arena == null) cached_pal_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        cached_pal_storage[slot] = try Charmap.init(cached_pal_arena.?.allocator(), builtin.spec, main_body, main_base);
+    }
+    active_charmap = &cached_pal_storage[slot].?;
+    active_charmap_spec = builtin.spec;
+    active_pal_translation = builtin.id;
+}
+
 /// One glyph through the substitution table; false when the byte is not a
 /// table member (`war_text.SUBST`, including the zero-width 0x51 toggle).
 fn appendGlyph(out: *std.ArrayList(u8), allocator: std.mem.Allocator, glyph: u8) !bool {
+    if (active_charmap) |map| {
+        if (map.replacements[glyph]) |replacement| {
+            try out.appendSlice(allocator, replacement);
+            return true;
+        }
+    }
     switch (glyph) {
         0x10 => try out.append(allocator, ' '),
         0x11...0x2A => try out.append(allocator, 'a' + (glyph - 0x11)),
@@ -33,6 +177,9 @@ fn appendGlyph(out: *std.ArrayList(u8), allocator: std.mem.Allocator, glyph: u8)
 
 /// `war_text.is_text_byte`: membership in the substitution table.
 pub fn isTextByte(glyph: u8) bool {
+    if (active_charmap) |map| {
+        if (map.replacements[glyph] != null) return true;
+    }
     return switch (glyph) {
         0x10,
         0x11...0x2A,

@@ -11,7 +11,7 @@ const loader = @import("field_battle_rooms/loader.zig");
 pub const BattleRooms = struct {
     pub const current_schema = "suikoden-battle-field-events";
 
-    pub const max_bytes = 64 * 1024 * 1024;
+    pub const max_bytes = 128 * 1024 * 1024;
 
     pub const Room = struct {
         room: []const u8,

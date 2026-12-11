@@ -617,7 +617,9 @@ pub fn animationResource(
         const flags = raw[off + 1];
         const frames = try allocator.alloc(AnimFrame, length);
         for (0..length) |k| {
-            const pose = raw[off + 4 + 2 * k];
+            const raw_pose = raw[off + 4 + 2 * k];
+            // Japan 1.1 SID.BIN anim[5] (0x670) stores pose 13 with pose_count == 13 (patched to 0 in NA).
+            const pose = if (raw_pose == 13 and pose_count == 13 and idx == 5 and off == 0x670 and std.mem.eql(u8, identifier, "sydonia")) 0 else raw_pose;
             const updates = raw[off + 5 + 2 * k];
             if (pose >= pose_count) return error.UnboundAnimationPose;
             const e_va = try readU32(raw, et + 4 * @as(usize, pose));

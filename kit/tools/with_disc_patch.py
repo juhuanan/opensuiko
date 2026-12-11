@@ -230,8 +230,8 @@ def run():
                 subprocess.run([os.environ.get("XDELTA3", "xdelta3"), "-D", "-R", "-d", "-s",
                                 args.disc, args.patch, output], check=True)
             elif magic in (b"NPAQ", b"PK\x03\x04"):
-                if args.command[-1] not in ("export-item-translation", "export-translation"):
-                    raise ValueError("French PAQ import is available for language pack export")
+                if args.command[-1] not in ("inspect-disc", "canonical-native-candidate", "export-item-translation", "export-translation"):
+                    raise ValueError("French PAQ import is available for inspect-disc, canonical-native-candidate, and language pack export")
                 if magic == b"NPAQ":
                     paq = patch.read(1446053)
                 else:
@@ -242,7 +242,7 @@ def run():
                         paq = archive.read(name)
                 shutil.copyfile(args.disc, output)
                 with output.open("r+b") as image:
-                    french_translation_sources(image, paq, args.command[-1] == "export-translation")
+                    french_translation_sources(image, paq, args.command[-1] in ("canonical-native-candidate", "export-translation"))
             elif magic.startswith(b"PPF"):
                 shutil.copyfile(args.disc, output)
                 with output.open("r+b") as image:

@@ -428,7 +428,7 @@ pub fn dwarfTrailBankForLayout(
 
     const teleport = try extractCatalogSuffix(io, allocator, image, entries, "/VB5CG.BIN");
     defer allocator.free(teleport.bytes);
-    const viki_off: usize = 474108 + 6 * 4;
+    const viki_off: usize = if (layout.id == .japan_1_1) 462920 else 474108 + 6 * 4;
     if (teleport.bytes.len < viki_off + 4 or
         !std.mem.eql(u8, teleport.bytes[viki_off .. viki_off + 4], &[_]u8{ 39, 64, 2, 0 }))
     {
@@ -896,12 +896,30 @@ pub fn verifyDispatcherPinsForLayout(main_body: []const u8, layout: ps1.MainLayo
     }
     for (dispatcher_pins) |pin| {
         if (pin.addr >= 0x80100000 or pin.word >> 26 == 3 or pin.addr == 0x800c58e0) continue;
-        if (try mword(main_body, pin.addr + layout.sound_code_shift) != pin.word) {
+        const shift: u32 = if (layout.id == .japan_1_1)
+            (if (pin.addr < 0x800c5600) @as(u32, 0x332C) else 0x331C)
+        else
+            layout.sound_code_shift;
+        if (try mword(main_body, pin.addr + shift) != pin.word) {
             return error.DispatcherChanged;
         }
     }
     if (has_timed) {
         for (timed_pins) |pin| {
+            if (layout.id == .japan_1_1) {
+                const shift: u32 = switch (pin.addr) {
+                    0x800c0d88, 0x800c5b98, 0x800c9028, 0x800c90c0 => continue,
+                    0x800c5d04 => 0x332C,
+                    0x800c5e44 => 0x3334,
+                    0x800c8fa4, 0x800c8fbc => 0x343C,
+                    0x800c9024 => 0x3444,
+                    else => 0x33C8,
+                };
+                if (try mword(main_body, pin.addr + shift) != pin.word) {
+                    return error.TimedConsumerChanged;
+                }
+                continue;
+            }
             if (pin.addr == 0x800c0d88) {
                 if (try mword(main_body, pin.addr) != pin.word + layout.sound_loader_shift) {
                     return error.TimedConsumerChanged;

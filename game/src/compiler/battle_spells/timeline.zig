@@ -1,6 +1,7 @@
 //! Spell updater dispatch, phase scopes, clocks, timeline, and initial-state extraction.
 const std = @import("std");
 const mips = @import("mips.zig");
+const text = @import("../text.zig");
 
 const Image = mips.Image;
 const Value = mips.Value;
@@ -145,10 +146,17 @@ fn dispatch(arena: std.mem.Allocator, image: Image, updater: u32) !DispatchResul
         if (bounds.items.len == 0) return error.UnresolvedPhaseTableBound;
         var min_b = bounds.items[0];
         for (bounds.items[1..]) |bv| min_b = @min(min_b, bv);
+        // Spanish 0.8 bumped the defense-up spell phase bound from 4 to 5,
+        // exposing the NUL sentinel slot after the 5-entry jump table.
+        while (text.active_pal_translation == .spanish and min_b > 1 and
+            (image.codeWord(tv + @as(u32, @intCast(4 * (min_b - 1)))) catch 0) == 0)
+        {
+            min_b -= 1;
+        }
         if (min_b < 1 or min_b > 16) return error.UnresolvedPhaseTableBound;
         const targets = try arena.alloc(u32, @intCast(min_b));
         for (0..@intCast(min_b)) |i| {
-            const addr = image.normalizeAddr(try image.word(tv + @as(u32, @intCast(4 * i))));
+            const addr = image.normalizeAddr(try image.codeWord(tv + @as(u32, @intCast(4 * i))));
             targets[i] = addr;
             try cases.append(arena, .{ .index = i, .entry = addr });
         }
@@ -489,7 +497,7 @@ pub fn timeline(arena: std.mem.Allocator, facts: SourceFacts, image: Image, scop
             for (scoped.before, 0..) |mb, si| {
                 if (mb != null) {
                     const pc = scoped.start + @as(u32, @intCast(si * 4));
-                    if (try image.word(pc) == 0x03E00008) try exits.append(arena, pc);
+                    if (try image.codeWord(pc) == 0x03E00008) try exits.append(arena, pc);
                 }
             }
             var anchors2: std.ArrayList(u32) = .empty;

@@ -3,6 +3,7 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
+const text = @import("text.zig");
 
 pub const Id = enum { north_america_1_1, north_america_1_0, europe, japan_1_1, japan_original, asia };
 
@@ -24,20 +25,41 @@ pub const Profile = struct {
 /// The English MAIN data tables used by the party and equipment compilers move
 /// together. Embedded pointers are already linked and are followed as read.
 pub const PartyLayout = struct {
-    main_table_shift: u32,
+    id: Id = .north_america_1_1,
+    main_table_shift: u32 = 0,
 
-    pub const reference: PartyLayout = .{ .main_table_shift = 0 };
+    pub const reference: PartyLayout = .{};
 
     pub fn table(self: PartyLayout, comptime reference_address: u32) u32 {
+        if (self.id == .japan_1_1) {
+            return comptime switch (reference_address) {
+                0x80165890 => 0x8016823C, // weapon_blacksmith_ptr_va
+                0x801659D0 => 0x8016837C, // sharpen_bonus_va
+                0x80165B30 => 0x801684DC, // weapon_char_region_va
+                0x80166000 => 0x80168904, // weapon_table_va
+                0x80167658 => 0x80169C50, // item_ptr_table
+                0x80167928 => 0x80169F20, // class_handlers_va
+                0x801686CC => 0x8016AD40, // item_region_lo
+                0x8016A0E0 => 0x8016C1BC, // item_region_hi / rune_name_count_word_va
+                0x8016A0E4 => 0x8016C1C0, // rune_name_ptr_va
+                0x8016A1B0 => 0x8016C27C, // rune_table_va
+                0x8016AB68 => 0x8016CA9C, // rune_effect_kinds_va
+                0x8016AF2C => 0x8016CE68, // sharpen_level_table_va
+                0x8016CD0C => 0x8016ECE8, // unite_table_va
+                0x8016D18C => 0x8016F068, // unite_ptr_va
+                0x8016D340 => 0x8016F21C, // spell_name_ptr_va
+                else => reference_address,
+            };
+        }
         return reference_address + self.main_table_shift;
     }
 
     pub fn forRelease(id: Id) !PartyLayout {
         return switch (id) {
             .north_america_1_1 => reference,
-            .europe => .{ .main_table_shift = 0x34 },
-            .north_america_1_0 => .{ .main_table_shift = 0x45A4 },
-            .japan_1_1 => error.UnsupportedJapanesePartyTables,
+            .europe => .{ .id = .europe, .main_table_shift = 0x34 },
+            .north_america_1_0 => .{ .id = .north_america_1_0, .main_table_shift = 0x45A4 },
+            .japan_1_1 => .{ .id = .japan_1_1 },
             .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
@@ -46,12 +68,16 @@ pub const PartyLayout = struct {
 /// Boot UI uploads and MAIN world-directory consumers.
 /// Each field is measured in its own executable; their link shifts differ.
 pub const RoomLayout = struct {
+    id: Id = .north_america_1_1,
     ui_upload_pair: u32 = 0x800114F8,
+    ui_palettes_pair: u32 = 0x800114F8 + 0x74,
     window_uv: u32 = 0x80171F20,
     river_code_shift: u32 = 0,
+    lake_early_code_shift: u32 = 0,
     graphics_code_shift: u32 = 0,
     loader_pair: u32 = 0x80130F54,
     master_table: u32 = 0x80163D64,
+    master_count: u32 = 344,
     mode1_table: u32 = 0x8016F3B4,
     point_table: u32 = 0x80170064,
 
@@ -59,9 +85,12 @@ pub const RoomLayout = struct {
         return switch (id) {
             .north_america_1_1 => .{},
             .europe => .{
+                .id = .europe,
                 .ui_upload_pair = 0x8001150C,
+                .ui_palettes_pair = 0x8001150C + 0x74,
                 .window_uv = 0x80171F54,
                 .river_code_shift = 0x68,
+                .lake_early_code_shift = 0x68,
                 .graphics_code_shift = 0x30,
                 .loader_pair = 0x80130F88,
                 .master_table = 0x80163D98,
@@ -69,16 +98,32 @@ pub const RoomLayout = struct {
                 .point_table = 0x80170098,
             },
             .north_america_1_0 => .{
+                .id = .north_america_1_0,
                 .ui_upload_pair = 0x8001155C,
+                .ui_palettes_pair = 0x8001155C + 0x74,
                 .window_uv = 0x80176494,
                 .river_code_shift = 0x1B0,
+                .lake_early_code_shift = 0x1B0,
                 .graphics_code_shift = 0x1EC,
                 .loader_pair = 0x801309F4,
                 .master_table = 0x80168308,
                 .mode1_table = 0x80173958,
                 .point_table = 0x80174608,
             },
-            .japan_1_1 => error.UnsupportedJapaneseRoomLayout,
+            .japan_1_1 => .{
+                .id = .japan_1_1,
+                .ui_upload_pair = 0x8001140C,
+                .ui_palettes_pair = 0x80011528,
+                .window_uv = 0x80166704,
+                .river_code_shift = 0x668C,
+                .lake_early_code_shift = 0x6688,
+                .graphics_code_shift = 0x34,
+                .loader_pair = 0x80136DD0,
+                .master_table = 0x8016675C,
+                .master_count = 341,
+                .mode1_table = 0x80171164,
+                .point_table = 0x80171E14,
+            },
             .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
@@ -114,6 +159,13 @@ pub const MainLayout = struct {
     pub const reference: MainLayout = .{};
 
     pub fn earlyTable(self: MainLayout, reference_address: u32) u32 {
+        if (self.id == .japan_1_1) {
+            return switch (reference_address) {
+                0x800c0b70...0x800c0bff => reference_address + 0x4C,
+                0x800c1414 => 0x800c1570,
+                else => @intCast(@as(i64, reference_address) + self.early_table_shift),
+            };
+        }
         return @intCast(@as(i64, reference_address) + self.early_table_shift);
     }
 
@@ -122,10 +174,36 @@ pub const MainLayout = struct {
     }
 
     pub fn data(self: MainLayout, reference_address: u32) u32 {
+        if (self.id == .japan_1_1) {
+            return switch (reference_address) {
+                0x80164400...0x80164600 => reference_address + 0x29F0,
+                0x80164800...0x80165800 => reference_address + 0x29E0,
+                0x80165890...0x80165B00 => reference_address + 0x29AC,
+                0x8016B358 => 0x8016D2D0,
+                0x8016B800...0x8016BC00 => reference_address + 0x1F74,
+                0x8016C100...0x8016C830 => reference_address + 0x1F14,
+                0x8016C834...0x8016CC00 => reference_address + 0x200C,
+                0x8016CC1C => 0x8016EBF8,
+                0x8016D200...0x8016D330 => reference_address + 0x1EDC,
+                0x8016D700...0x8016D900 => reference_address + 0x13EC,
+                0x8016F000...0x8016F100 => reference_address + 0x1DAC,
+                0x8016F101...0x8016F300 => reference_address + 0x1DA8,
+                0x8016F301...0x80171100 => reference_address + 0x1DB0,
+                else => reference_address + self.data_shift,
+            };
+        }
         return reference_address + self.data_shift;
     }
 
     pub fn lateData(self: MainLayout, reference_address: u32) u32 {
+        if (self.id == .japan_1_1) {
+            return switch (reference_address) {
+                0x80171400...0x80171A00 => reference_address + 0x18A0,
+                0x80171B80...0x80171C00 => reference_address + 0x1878,
+                0x80171C01...0x80171FFF => reference_address + 0x1870,
+                else => reference_address + self.late_data_shift,
+            };
+        }
         return reference_address + self.late_data_shift;
     }
 
@@ -150,6 +228,9 @@ pub const MainLayout = struct {
     }
 
     pub fn battleCode(self: MainLayout, reference_address: u32) u32 {
+        if (self.id == .japan_1_1 and reference_address >= 0x80110000) {
+            return reference_address + 0x6688;
+        }
         return reference_address + self.battle_code_shift;
     }
 
@@ -158,10 +239,20 @@ pub const MainLayout = struct {
     }
 
     pub fn fieldCode(self: MainLayout, reference_address: u32) u32 {
+        if (self.id == .japan_1_1) {
+            return switch (reference_address) {
+                0x80134000...0x8013B000 => reference_address + 0x5E9C,
+                0x8013B001...0x8013E000 => reference_address + 0x5CC0,
+                else => reference_address + 0x5C8C,
+            };
+        }
         return @intCast(@as(i64, reference_address) + self.field_code_shift);
     }
 
     pub fn lateCode(self: MainLayout, reference_address: u32) u32 {
+        if (self.id == .japan_1_1 and reference_address < 0x80148000) {
+            return reference_address + 0x6024;
+        }
         return @intCast(@as(i64, reference_address) + self.late_code_shift);
     }
 
@@ -216,7 +307,30 @@ pub const MainLayout = struct {
                 .battle_context_pointer = 0x8018157C,
                 .war_return_state_slot = 0x80181B18,
             },
-            .japan_1_1 => error.UnsupportedJapaneseMainLayout,
+            .japan_1_1 => .{
+                .id = .japan_1_1,
+                .early_table_shift = 0,
+                .field_table_shift = 0x12C,
+                .data_shift = 0x25F8,
+                .late_data_shift = 0x18A0,
+                .sine_table_shift = 0x17C8,
+                .sound_code_shift = 0x34,
+                .sound_loader_shift = 0x33D0,
+                .refill_code_shift = 0x361C,
+                .shop_code_shift = 0x5130,
+                .mid_battle_code_shift = 0x5850,
+                .battle_code_shift = 0x5ED0,
+                .field_early_code_shift = 0x5E7C,
+                .field_code_shift = 0x5E9C,
+                .late_code_shift = 0x294C,
+                .gameover_request_offset = 0x1458,
+                .gameover_dispatch_lo = 0x830C,
+                .spu_pitch_table = 0x80179BEC,
+                .sin_cos_table = 0x80173D84,
+                .bss_shift = 0x1760,
+                .battle_context_pointer = 0x8017D61C,
+                .war_return_state_slot = 0x8017F284,
+            },
             .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
@@ -226,6 +340,13 @@ pub const vb6_path = "DATA/02_AREA.B/VB6.BIN";
 pub const FilePin = struct { size: usize, sha256: *const [64]u8 };
 
 pub fn vb6Pin(id: Id) FilePin {
+    if (id == .europe) {
+        if (text.active_pal_translation) |tr| return switch (tr) {
+            .german => .{ .size = 458655, .sha256 = "aabaca935dd3f713a9c643a7a36b39775e4e61ad27e49f884d5158d8f3403130" },
+            .spanish => .{ .size = 458655, .sha256 = "831b2c9a8b385c3f553fad1aa84684f2155fe7c57d09688917d4e7ebe3976afa" },
+            .french => .{ .size = 458655, .sha256 = "ce34c1398e861c28822db3d38fe20719a6d4bc1ad9c13dc7a5b38de9b8e8e9c7" },
+        };
+    }
     return switch (id) {
         .north_america_1_1, .europe, .asia => .{ .size = 458655, .sha256 = "3f67b5fe69b6fd591a1e7ebab5934cf7ceab6b7f5bdb1f090146b51ce3fc1f6a" },
         .north_america_1_0 => .{ .size = 458503, .sha256 = "c08bcd6a016f83c77d46b86fe05d28056bd72ed077031cda5ce9bd2b6b59137e" },
@@ -364,6 +485,7 @@ pub fn identifyRetail(io: std.Io, allocator: std.mem.Allocator, image: *disc.Ima
         const pair = try probe(io, allocator, image, entries);
         defer allocator.free(pair.boot.file);
         defer allocator.free(pair.main.file);
+        try text.activateForExecutables(&pair.boot.file_sha256, &pair.main.file_sha256, pair.main.body, catalog.main_base);
         return pair.layout(image);
     }
     const entry = try bootEntry(io, allocator, image, entries);
@@ -441,6 +563,7 @@ pub fn executables(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image,
     errdefer allocator.free(pair.boot.file);
     errdefer allocator.free(pair.main.file);
     const profile = try pair.layout(image);
+    try text.activateForExecutables(&pair.boot.file_sha256, &pair.main.file_sha256, pair.main.body, catalog.main_base);
     return .{ .profile = try profile.requireAdapter(), .boot = pair.boot, .main = pair.main };
 }
 

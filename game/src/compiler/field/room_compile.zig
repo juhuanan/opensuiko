@@ -33,7 +33,7 @@ const dialogueIdentityField = room_dialogue.dialogueIdentityField;
 const internBodyText = room_dialogue.internBodyText;
 const DialoguePool = room_dialogue.DialoguePool;
 const tokens_mod = @import("../field_tokens.zig");
-const decodeTextTokens = tokens_mod.decodeTextTokens;
+const decodeTextTokens = common_mod.decodeTextTokens;
 const mergeGraphMenu = tokens_mod.mergeGraphMenu;
 const pred_mod = @import("../field_predicates.zig");
 const Term = pred_mod.Term;
@@ -296,7 +296,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
     var prefix_texts: std.ArrayList(EventText) = .empty;
     var prefixes: DialogueSpeakers = .empty;
     var images: DialogueImages = .empty;
-    var recruit_dialogue: DialoguePool = .{ .portraits = portraits, .texts = &content_texts, .prefix_texts = &prefix_texts, .prefixes = &prefixes, .images = &images };
+    var recruit_dialogue: DialoguePool = .{ .portraits = portraits, .texts = &content_texts, .prefix_texts = &prefix_texts, .prefixes = &prefixes, .images = &images, .japanese_speakers = common_mod.jp_speaker_names };
     var content_programs: EventPrograms = .empty;
     var content_tracks: EventTracks = .empty;
     var anchors: DialogueAnchors = .empty;
@@ -694,7 +694,10 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                             if (instruction.binary_query == .currency) break true;
                         } else false,
                         .story_choice = spec.graph.relocation != null and !interaction and
-                            std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0, 0, 3, 19, 20, 3 }),
+                            (std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0, 0, 3, 19, 20, 3 }) or
+                                (@import("../text.zig").active_pal_translation == .german and
+                                    (std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0, 0, 5, 19, 19, 3 }) or
+                                        std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0, 0, 3, 19, 23, 3 })))),
                         .reset_exit = spec.graph.relocation != null and action.reset_exit_masks != null,
                         .town_recruit_scene = spec.graph.has(.town_recruit_scene) and (interaction or initializers.townRehearsal(data, entity)),
                         .audience = spec.graph.has(.audience) and (!interaction or initializers.fieldAudience(data, entity)),
@@ -1192,7 +1195,15 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         .allow_pages = true,
         .allow_substitution = true,
         .default_speed = .normal,
-        .configuration = @splat(.{ .normal_pace = 3, .pressed_pace = 1 }),
+        .configuration = if (common_mod.main_layout.id == .japan_1_1) jp_cfg: {
+            const at = try catalog_reader.toOffset(items.main_base, 0x80173124, main_body.len);
+            var cfg: [3]@TypeOf((@as(DialogueData, undefined)).configuration[0]) = undefined;
+            for (&cfg, 0..) |*slot, i| slot.* = .{
+                .pressed_pace = main_body[at + 4 * i],
+                .normal_pace = main_body[at + 4 * i + 1],
+            };
+            break :jp_cfg cfg;
+        } else @splat(.{ .normal_pace = 3, .pressed_pace = 1 }),
         .anchors = try anchors.toOwnedSlice(allocator),
         .texts = try dialogueTexts(allocator, all_texts),
         .prefixes = if (prefixes.items.len == 0) try allocator.alloc(DialogueSpeaker, 0) else try prefixes.toOwnedSlice(allocator),
@@ -1219,10 +1230,11 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
 }
 
 pub fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const catalog_reader.CatalogEntry) !FacilitySet {
+    const japanese = common_mod.main_layout.id == .japan_1_1;
     var available: FacilitySet = .{};
     for ([_]struct { facility: Facility, path: []const u8, offset: usize, first: u16, style: u8 }{
-        .{ .facility = .window_styles, .path = "DATA/03_SHIRO/WIN_SEL.BIN", .offset = 0x3DC8, .first = 95, .style = 0 },
-        .{ .facility = .sound_themes, .path = "DATA/03_SHIRO/MEL_SEL.BIN", .offset = 0x3D1C, .first = 91, .style = 4 },
+        .{ .facility = .window_styles, .path = "DATA/03_SHIRO/WIN_SEL.BIN", .offset = if (japanese) 0x3E24 else 0x3DC8, .first = 95, .style = 0 },
+        .{ .facility = .sound_themes, .path = "DATA/03_SHIRO/MEL_SEL.BIN", .offset = if (japanese) 0x3C9C else 0x3D1C, .first = 91, .style = 4 },
     }) |entry| validate: {
         const source = try catalogSource(catalog, entry.path);
         const data = try image.extract(io, allocator, source.lba, source.size);
@@ -1233,8 +1245,9 @@ pub fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anyt
                 data[offset + 2] != 36 or data[offset + 3] != entry.style + i) break :validate;
         }
         if (entry.facility == .sound_themes) {
+            const bank_offset: usize = if (japanese) 0x3CD4 else 0x3D54;
             for ([_]u16{ 0x21, 0x22, 0x23, 0x24, 0x4D }, 0..) |word, i| {
-                if (try readU16(data, 0x3D54 + i * 2) != word) break :validate;
+                if (try readU16(data, bank_offset + i * 2) != word) break :validate;
             }
         }
         available.insert(entry.facility);
@@ -1277,6 +1290,21 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
     const prev_layout = common_mod.main_layout;
     common_mod.main_layout = try ps1.MainLayout.forRelease(exe.profile.id);
     defer common_mod.main_layout = prev_layout;
+    const prev_jp_speakers = common_mod.jp_speaker_names;
+    const prev_jp_money = common_mod.jp_money_suffix;
+    defer {
+        common_mod.jp_speaker_names = prev_jp_speakers;
+        common_mod.jp_money_suffix = prev_jp_money;
+    }
+    var jp_speakers: [256]?[]const u8 = @splat(null);
+    if (exe.profile.id == .japan_1_1) {
+        const raw_speakers = try @import("../japanese_field_binding.zig").speakerNames(allocator, main_body);
+        for (raw_speakers, &jp_speakers) |entry, *dst| dst.* = if (entry) |n| n.bytes else null;
+        common_mod.jp_speaker_names = &jp_speakers;
+        const ptr = try common_mod.mainWord(main_body, 0x80171C24);
+        const off = try catalog_reader.toOffset(items.main_base, ptr, main_body.len);
+        common_mod.jp_money_suffix = try tokens_mod.decodeJapaneseTokens(allocator, main_body, off);
+    }
     const room_layout = try ps1.RoomLayout.forRelease(exe.profile.id);
     const facilities = try loadGraphFacilities(io, allocator, image, catalog);
     const service_extents: ServiceExtents = .{
@@ -1288,8 +1316,10 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
         const extent = service_extents.library.?;
         const books = try image.extract(io, allocator, extent.lba, extent.size);
         defer allocator.free(books);
-        if (books.len < 0x3DF8 or !callbackWords(books, 0x3DCC, &.{ 106, 107, 108, 109, 110, 111, 112, 113, 0 }) or
-            !std.mem.startsWith(u8, books[0x3DF0..], &.{ 1, 2, 4, 8, 16, 32, 64, 128 })) return error.UnsupportedScript;
+        const ids_off: usize = if (exe.profile.id == .japan_1_1) 0x35A0 else 0x3DCC;
+        const masks_off: usize = ids_off + 0x24;
+        if (books.len < masks_off + 8 or !callbackWords(books, ids_off, &.{ 106, 107, 108, 109, 110, 111, 112, 113, 0 }) or
+            !std.mem.startsWith(u8, books[masks_off..], &.{ 1, 2, 4, 8, 16, 32, 64, 128 })) return error.UnsupportedScript;
     }
     var rooms: CompiledRooms = .{};
     var explicit = std.StringHashMap(void).init(allocator);
@@ -1304,7 +1334,10 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
         defer scratch.deinit();
         for (try catalog_reader.loadPlayResourcesForRelease(io, scratch.allocator(), image, catalog, exe.profile.id)) |member| {
             if (member.character_id >= party_ids.len or party_ids[member.character_id] != null) continue;
-            party_ids[member.character_id] = try items.stableId(allocator, member.name);
+            party_ids[member.character_id] = if (exe.profile.id == .japan_1_1)
+                @import("character_ids").partyKey(member.character_id) orelse return error.InvalidText
+            else
+                try items.stableId(allocator, member.name);
         }
     }
     for (room_specs) |base_spec| {

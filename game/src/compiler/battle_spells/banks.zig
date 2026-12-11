@@ -50,7 +50,7 @@ pub fn prepareForLayout(arena: std.mem.Allocator, main_body: []const u8, archive
         }
         var input = fx.SpellInput{
             .native = @intCast(idx + 1),
-            .initializer = compiled_spells[idx].initializer - layout.battle_code_shift,
+            .initializer = if (layout.id == .japan_1_1) compiled_spells[idx].initializer else compiled_spells[idx].initializer - layout.battle_code_shift,
             .section_id = sid,
             .section = sec,
             .mapping = mapping,

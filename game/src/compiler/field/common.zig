@@ -31,9 +31,13 @@ const internBodyText = room_dialogue.internBodyText;
 const appendBoxDialogue = room_dialogue.appendBoxDialogue;
 const DialoguePool = room_dialogue.DialoguePool;
 const tokens_mod = @import("../field_tokens.zig");
-const decodeTextTokens = tokens_mod.decodeTextTokens;
 const normalizeMenuText = tokens_mod.normalizeMenuText;
 const speakerTokens = tokens_mod.speakerTokens;
+
+pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]field_ast.Token {
+    if (main_layout.id == .japan_1_1) return tokens_mod.decodeJapaneseTokens(allocator, data, offset);
+    return tokens_mod.decodeTextTokens(allocator, data, offset);
+}
 const pred_mod = @import("../field_predicates.zig");
 const Term = pred_mod.Term;
 const storyFlagTyped = pred_mod.storyFlagTyped;
@@ -555,6 +559,8 @@ pub fn graphChestRecruit(data: []const u8, entity: region.Entity, graph: region.
 }
 
 pub threadlocal var main_layout: ps1.MainLayout = .reference;
+pub threadlocal var jp_speaker_names: ?*const [256]?[]const u8 = null;
+pub threadlocal var jp_money_suffix: ?[]const field_ast.Token = null;
 
 pub fn mapMainVa(va: u32) u32 {
     if (main_layout.id == .north_america_1_1) return va;
@@ -617,6 +623,23 @@ pub fn mainString(body: []const u8, va: u32) ![]const u8 {
 /// antique message. Keep glyph/control bytes intact until token decoding.
 pub fn acquisitionTokens(allocator: std.mem.Allocator, body: []const u8, id: u8) ![]const field_ast.Token {
     if (id == 0 or id > last_item_id) return error.InvalidText;
+    if (main_layout.id == .japan_1_1) {
+        const jp = @import("../japanese_text.zig");
+        const record = try catalog_reader.vword(body, items.main_base, 0x80169C50 + 4 * @as(u32, id));
+        const offset = try catalog_reader.toOffset(items.main_base, record, body.len);
+        if (body.len - offset < 0x18) return error.InvalidText;
+        const class = try catalog_reader.vhalf(body, items.main_base, record + 0x14);
+        const antique = (class & 0x7000) != 0;
+        const suffix_ptr = try mainWord(body, if (antique) 0x80171C20 else 0x80171C1C);
+        const suffix_off = try catalog_reader.toOffset(items.main_base, suffix_ptr, body.len);
+        const suffix = try tokens_mod.decodeJapaneseTokens(allocator, body, suffix_off);
+        if (antique) return suffix;
+        const name = try jp.itemName(allocator, body[offset..][0..16]);
+        var out: TokenList = .empty;
+        try out.appendSlice(allocator, try speakerTokens(allocator, name));
+        try out.appendSlice(allocator, suffix);
+        return out.toOwnedSlice(allocator);
+    }
     const record = try mainWord(body, 0x80167658 + 4 * @as(u32, id));
     if (record < mapMainVa(0x801686CC) or record >= mapMainVa(0x8016A0E0)) return error.InvalidText;
     const class = try catalog_reader.vhalf(body, items.main_base, record + 0x1C);
@@ -630,7 +653,30 @@ pub fn acquisitionTokens(allocator: std.mem.Allocator, body: []const u8, id: u8)
     } else "";
     const encoded = try std.mem.concat(allocator, u8, &.{ name, message, &.{0} });
     defer allocator.free(encoded);
-    return decodeTextTokens(allocator, encoded, 0);
+    return tokens_mod.decodeTextTokens(allocator, encoded, 0);
+}
+
+pub fn carryingTooManyTokens(allocator: std.mem.Allocator, body: []const u8) ![]const field_ast.Token {
+    if (main_layout.id == .japan_1_1) {
+        const ptr = try mainWord(body, 0x80171C14);
+        const off = try catalog_reader.toOffset(items.main_base, ptr, body.len);
+        const full = try tokens_mod.decodeJapaneseTokens(allocator, body, off);
+        for (full, 0..) |tok, i| if (tok.kind == .newline) return full[0..i];
+        return full;
+    }
+    return speakerTokens(allocator, "Carrying too many items.");
+}
+
+pub fn moneyChestTokens(allocator: std.mem.Allocator, chest: MoneyChest) ![]const field_ast.Token {
+    if (main_layout.id == .japan_1_1) {
+        const suffix = jp_money_suffix orelse return error.InvalidText;
+        const digits = try std.fmt.allocPrint(allocator, "{d}", .{chest.amount});
+        var out: TokenList = .empty;
+        try out.appendSlice(allocator, try speakerTokens(allocator, digits));
+        try out.appendSlice(allocator, suffix);
+        return out.toOwnedSlice(allocator);
+    }
+    return chest.englishTokens(allocator);
 }
 
 pub fn floorMenuSource(data: []const u8, entity: region.Entity) ?FloorMenuSource {
@@ -930,7 +976,12 @@ pub fn recruitOfferSource(data: []const u8, entity: region.Entity) ?RecruitOffer
     const after_accept = takeReplyTiming(&raw);
     // The reference omits the sound/setup and movement/callback tail, not
     // the two delays, confirmation text or recruitment effects.
-    if (!takeBytes(&raw, &.{ 0x41, 0x96, 0x0A, 3, 0, 0, 0x0A, 0x0A, 0x0C, 2, 0x12, 0, character })) return null;
+    if (!takeBytes(&raw, &.{ 0x41, 0x96, 0x0A, 3, 0, 0 })) return null;
+    if (text.active_pal_translation == .german) {
+        if (raw.len < 4) return null;
+        raw = raw[4..];
+    } else if (!takeBytes(&raw, &.{ 0x0A, 0x0A, 0x0C, 2 })) return null;
+    if (!takeBytes(&raw, &.{ 0x12, 0, character })) return null;
     const confirmation = takeRef(&raw, 0) orelse return null;
     if (!takeBytes(&raw, &.{ 2, 1, 0, 0x46, 0x45, character })) return null;
     var advances: ?u8 = null;
@@ -1090,7 +1141,8 @@ pub fn graphClosedInn(data: []const u8, entity: region.Entity) bool {
 }
 
 pub fn compileGraphClosedInn(allocator: std.mem.Allocator, room: []const u8, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, dialogue: *DialoguePool) !Compiled {
-    const text_id = try internBodyText(allocator, dialogue.texts, room, try speakerTokens(allocator, "No rooms are available tonight."));
+    const notice = if (main_layout.id == .japan_1_1) "今は 泊まれません。" else "No rooms are available tonight.";
+    const text_id = try internBodyText(allocator, dialogue.texts, room, try speakerTokens(allocator, notice));
     const id = program_id;
     var cmds: CommandList = .empty;
     var anchors: DialogueAnchors = .empty;
@@ -1150,27 +1202,30 @@ pub fn graphRecoveryMenu(data: []const u8, graph: region.FieldGraph) ?RecoveryMe
 
 pub fn compileGraphRecovery(allocator: std.mem.Allocator, data: []const u8, record: region.RoomRecord, menu: RecoveryMenu, room: []const u8, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, texts: *TextList) !Compiled {
     const source = try normalizeMenuText(allocator, try decodeTextTokens(allocator, data, try menu.options.resolve(data, record)), 3, false);
-    var choices: TokenList = .empty;
-    var expected: TokenList = .empty;
-    defer expected.deinit(allocator);
-    for (menu.arms, 0..) |arm, i| {
-        if (i != 0) {
-            try choices.append(allocator, .{ .kind = .newline });
-            try expected.append(allocator, .{ .kind = .newline });
+    const prompt_tokens: []const field_ast.Token = if (main_layout.id == .japan_1_1 or text.active_pal_translation != null) source else western: {
+        var choices: TokenList = .empty;
+        var expected: TokenList = .empty;
+        defer expected.deinit(allocator);
+        for (menu.arms, 0..) |arm, i| {
+            if (i != 0) {
+                try choices.append(allocator, .{ .kind = .newline });
+                try expected.append(allocator, .{ .kind = .newline });
+            }
+            const label: []const u8 = switch (arm) {
+                .rest => "Rest",
+                .leave => "Leave",
+                .save => "Save",
+            };
+            try choices.appendSlice(allocator, try speakerTokens(allocator, label));
+            try expected.appendSlice(allocator, try speakerTokens(allocator, if (arm != .leave) label else if (i == 0) "Don't save" else "Don't rest"));
         }
-        const label: []const u8 = switch (arm) {
-            .rest => "Rest",
-            .leave => "Leave",
-            .save => "Save",
-        };
-        try choices.appendSlice(allocator, try speakerTokens(allocator, label));
-        try expected.appendSlice(allocator, try speakerTokens(allocator, if (arm != .leave) label else if (i == 0) "Don't save" else "Don't rest"));
-    }
-    if (!tokens_mod.equalTokens(source, expected.items)) return error.InvalidText;
+        if (!tokens_mod.equalTokens(source, expected.items)) return error.InvalidText;
+        break :western try choices.toOwnedSlice(allocator);
+    };
     const id = program_id;
     var cmds: CommandList = .empty;
     var anchors: DialogueAnchors = .empty;
-    try appendBoxDialogue(allocator, &cmds, &anchors, id, try internBodyText(allocator, texts, room, try choices.toOwnedSlice(allocator)), null, 3);
+    try appendBoxDialogue(allocator, &cmds, &anchors, id, try internBodyText(allocator, texts, room, prompt_tokens), null, 3);
     const branch_index = cmds.items.len;
     try cmds.append(allocator, command(.branch_choice));
     var targets: std.ArrayList(u16) = .empty;
@@ -1337,11 +1392,75 @@ pub fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
     return false;
 }
 
+pub fn authoredText(line: []const u8) []const u8 {
+    if (main_layout.id != .japan_1_1) return line;
+    const Pair = struct { en: []const u8, jp: []const u8 };
+    const table = [_]Pair{
+        .{ .en = "Change window appearance", .jp = "ウィンドウをかえる" },
+        .{ .en = "Choose a sound theme", .jp = "サウンドをかえる" },
+        .{ .en = "Browse the music", .jp = "おんがくをきく" },
+        .{ .en = "Leave", .jp = "やめる" },
+        .{ .en = "Set sail", .jp = "ふねをだす" },
+        .{ .en = "Stay ashore", .jp = "やめる" },
+        .{ .en = "Rest for the night?", .jp = "やすみますか？" },
+        .{ .en = "Rest now", .jp = "やすむ" },
+        .{ .en = "Later", .jp = "またあとで" },
+        .{
+            .en = "Take my letter to Antei.\nKimberly and Tesla can help us\nget inside Soniere Prison.",
+            .jp = "てがみをアンテイへもっていってくれ。\nキンバリーとテスラがちからになるはずだ。",
+        },
+        .{
+            .en = "The forged orders are ready.\nShow them to the prison guard.",
+            .jp = "にせのめいれいしょができた。\nかんしゅにみせてくれ。",
+        },
+        .{
+            .en = "Make room for the papers,\nthen come see me again.",
+            .jp = "もちものをあけてから\nまたきてくれ。",
+        },
+        .{ .en = "The Black Rune is broken.", .jp = "くろきもんしょうはこわれた。" },
+        .{ .en = "What will you do with me?", .jp = "おれをどうするつもりだ？" },
+        .{ .en = "Execute Kwanda", .jp = "クワンダをきる" },
+        .{ .en = "Recruit Kwanda", .jp = "なかまにする" },
+        .{ .en = "Gen and Kamandol are ready to", .jp = "ゲンとカマンドールのふねの" },
+        .{ .en = "test the upgraded boat.", .jp = "かいぞうがおわったぞ。" },
+        .{ .en = "Take the boat out", .jp = "ふねをだす" },
+        .{ .en = "Leave it at the dock", .jp = "やめておく" },
+        .{ .en = "Bring Tai Ho along to pilot", .jp = "ふねをうごかすにはタイ・ホーが" },
+        .{ .en = "the new boat.", .jp = "ひつようだ。" },
+        .{ .en = "The boat will be here when", .jp = "じゅんびができたらまたきてくれ。" },
+        .{ .en = "you are ready.", .jp = "ふねはここにおいておく。" },
+        .{ .en = "Tai Ho has the helm.", .jp = "タイ・ホーがじゅんびできたぞ。" },
+        .{ .en = "Ready to launch.", .jp = "しゅっぱつできる。" },
+        .{ .en = "Left Right Right Left", .jp = "ひだり みぎ みぎ ひだり" },
+        .{ .en = "Right Left Left Right", .jp = "みぎ ひだり ひだり みぎ" },
+        .{ .en = "A wrong step resets the lock.", .jp = "まちがえるともどってしまう。" },
+        .{ .en = "Enemy troops are at the fortress.", .jp = "とりでに てきのぶたいがいる。" },
+        .{ .en = "Kuromimi and the village guard", .jp = "クロミミたちも" },
+        .{ .en = "will join your army.", .jp = "なかまになってくれる。" },
+        .{ .en = "Milich took Liukan to prison.", .jp = "リュウカンはミリッヒにつれていかれた。" },
+        .{ .en = "We should tell Mathiu before", .jp = "たすけにいくまえに" },
+        .{ .en = "we attempt a rescue.", .jp = "マッシュにしらせよう。" },
+        .{ .en = "Gremio stays to hold the door.", .jp = "グレミオがとびらをおさえている。" },
+        .{ .en = "You lead Liukan to safety.", .jp = "リュウカンをつれてにげよう。" },
+        .{ .en = "We need a way past the pollen.", .jp = "かふんをぬけるほうほうがひつようだ。" },
+        .{ .en = "Viktor, Flik, and Gremio will", .jp = "ビクトール、フリック、グレミオと" },
+        .{ .en = "join the scouting party.", .jp = "いっしょにでかけよう。" },
+        .{ .en = "The Fire Spears are ready.", .jp = "かえんそうができたぞ。" },
+        .{ .en = "Ask Kun To about shipping them.", .jp = "はこびかたはクン・トーにきいてくれ。" },
+        .{ .en = "Received the Fire Spears.", .jp = "かえんそうをうけとった。" },
+        .{ .en = "There is no room for the cargo.", .jp = "もちものがいっぱいだ。" },
+    };
+    for (table) |entry| {
+        if (std.mem.eql(u8, entry.en, line)) return entry.jp;
+    }
+    return line;
+}
+
 pub fn authoredDialogue(allocator: std.mem.Allocator, dialogue: *DialoguePool, room: []const u8, id: []const u8, lines: []const []const u8, choice: bool, cmds: *CommandList, anchors: *DialogueAnchors) !void {
     var tokens: TokenList = .empty;
     for (lines, 0..) |line, i| {
         if (i != 0) try tokens.append(allocator, .{ .kind = .newline });
-        try tokens.appendSlice(allocator, try speakerTokens(allocator, line));
+        try tokens.appendSlice(allocator, try speakerTokens(allocator, authoredText(line)));
     }
     const message = try internBodyText(allocator, dialogue.texts, room, try tokens.toOwnedSlice(allocator));
     try appendBoxDialogue(allocator, cmds, anchors, id, message, null, if (choice) lines.len else null);
@@ -1600,7 +1719,12 @@ pub fn sharedShopOffer(data: []const u8, entity: region.Entity) ?SharedShopOffer
             if (!takeBytes(&raw, &.{ 0x49, 0xFD, 0xAC })) return null;
             accept_item = 0xAC;
         }
-        if (!takeBytes(&raw, &.{ 0x41, 0x96, 0, 0, 0x0A, 0x0A, 0x0C, 2, 0x12, 0, character })) return null;
+        if (!takeBytes(&raw, &.{ 0x41, 0x96, 0, 0 })) return null;
+        if (text.active_pal_translation == .german) {
+            if (raw.len < 4) return null;
+            raw = raw[4..];
+        } else if (!takeBytes(&raw, &.{ 0x0A, 0x0A, 0x0C, 2 })) return null;
+        if (!takeBytes(&raw, &.{ 0x12, 0, character })) return null;
         const confirmation = takeRef(&raw, 0) orelse return null;
         if (!takeBytes(&raw, &.{ 2, 1, 0, 0x46, 0x45, character })) return null;
         var advances: ?u8 = null;
@@ -1798,7 +1922,7 @@ pub fn compileChest(allocator: std.mem.Allocator, main_body: []const u8, chest: 
     const tag = bindings.get(chest.item) orelse return error.UnsupportedScript;
     const id = program_id;
     const acquisition = try internBodyText(allocator, texts, room, try acquisitionTokens(allocator, main_body, chest.item));
-    const full = try internBodyText(allocator, texts, room, try speakerTokens(allocator, "Carrying too many items."));
+    const full = try internBodyText(allocator, texts, room, try carryingTooManyTokens(allocator, main_body));
     var commands: CommandList = .empty;
     var anchors: DialogueAnchors = .empty;
     var grant = command(.chest_grant);
@@ -1835,7 +1959,7 @@ pub fn compileMoneyChest(allocator: std.mem.Allocator, chest: MoneyChest, room: 
     money.set(.parameter, 3);
     money.set(.amount, @intCast(chest.amount));
     try cmds.append(allocator, money);
-    const text_id = try internBodyText(allocator, texts, room, try chest.englishTokens(allocator));
+    const text_id = try internBodyText(allocator, texts, room, try moneyChestTokens(allocator, chest));
     try appendBoxDialogue(allocator, &cmds, &anchors, id, text_id, .{ .x = @as(i64, entity.x_half) * 8, .y = @as(i64, entity.y_half) * 8 }, null);
     try appendReplyTiming(allocator, &cmds, .{ .wait = true });
     try cmds.append(allocator, command(.end_stream));

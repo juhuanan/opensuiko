@@ -50,13 +50,13 @@ pub fn verifyDisc(allocator: std.mem.Allocator, io: std.Io, root: []const u8) !v
     if (!std.meta.eql(try discIdentity(allocator, bytes), try discIdentity(allocator, expected))) return error.DiscSourceMismatch;
 }
 
-const DiscIdentity = struct { boot: [32]u8, main: [32]u8 };
+const DiscIdentity = struct { boot: [32]u8, main: [32]u8, patched_image: ?[32]u8 = null };
 
 // Sector locations are provenance. A repacked disc with the same two
 // executables uses the same release rules.
 fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
     const File = struct { sha256: []const u8 };
-    const Receipt = struct { schema: []const u8, boot: File, main: File };
+    const Receipt = struct { schema: []const u8, boot: File, main: File, patched: bool = false, image_sha256: ?[]const u8 = null };
     if (zon_load.parseFromSlice(Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false })) |parsed| {
         defer parsed.deinit();
         const value = parsed.value;
@@ -66,6 +66,14 @@ fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
             var result: DiscIdentity = undefined;
             _ = std.fmt.hexToBytes(&result.boot, value.boot.sha256) catch return error.DiscSourceMismatch;
             _ = std.fmt.hexToBytes(&result.main, value.main.sha256) catch return error.DiscSourceMismatch;
+            result.patched_image = null;
+            if (value.patched != (value.image_sha256 != null)) return error.DiscSourceMismatch;
+            if (value.image_sha256) |hex| {
+                if (hex.len != 64) return error.DiscSourceMismatch;
+                var digest: [32]u8 = undefined;
+                _ = std.fmt.hexToBytes(&digest, hex) catch return error.DiscSourceMismatch;
+                result.patched_image = digest;
+            }
             return result;
         }
     } else |err| switch (err) {
@@ -84,6 +92,7 @@ fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
     var result: DiscIdentity = undefined;
     _ = std.fmt.hexToBytes(&result.boot, parsed_s2.value.boot_sha256) catch return error.DiscSourceMismatch;
     result.main = result.boot;
+    result.patched_image = null;
     return result;
 }
 

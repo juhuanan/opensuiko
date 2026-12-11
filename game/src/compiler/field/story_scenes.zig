@@ -5,6 +5,7 @@ const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
+const text = @import("../text.zig");
 const field_ast = @import("../field_ast.zig");
 const callback_scenes = @import("../field_callback_scenes.zig");
 const CallbackScene = callback_scenes.Scene;
@@ -126,7 +127,8 @@ pub fn loadsDuel(data: []const u8, main: []const u8, entries: []const catalog_re
 pub fn teoDuelSource(data: []const u8, main_body: []const u8, number: u8, entries: []const catalog_reader.CatalogEntry) !bool {
     if (number > 1 or !try loadsDuel(data, main_body, entries, 3 + number, if (number == 0) "DATA/12_IKKI/PAN_TEO.BIN" else "DATA/12_IKKI/SHU_TEO.BIN")) return false;
     // Selector 0x0F increments the Hero's Soul Eater level.
-    return number == 0 or common_mod.mainDispatchWords(main_body, 0x800C1AFC, 0x80141AC4, &.{ 0x3C038017, 0x8C63A0E4, 0, 0x94620018, 0, 0x24420001, 0x08050713, 0xA4620018 });
+    const rune_field: u32 = if (common_mod.main_layout.id == .japan_1_1) 0x12 else 0x18;
+    return number == 0 or common_mod.mainDispatchWords(main_body, 0x800C1AFC, 0x80141AC4, &.{ 0x3C038017, 0x8C63A0E4, 0, 0x94620000 | rune_field, 0, 0x24420001, 0x08050713, 0xA4620000 | rune_field });
 }
 
 pub fn fixedDiceRoute(allocator: std.mem.Allocator, data: []const u8, entity: region.Entity, round: u8) !?DirectWarp {
@@ -270,9 +272,9 @@ pub fn kirinjiRewardRoom(data: []const u8, entities: []const region.Entity, scen
 
 pub fn compileGraphCustomization(allocator: std.mem.Allocator, room: []const u8, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, dialogue: *DialoguePool, facility: Facility) !Compiled {
     var tokens: TokenList = .empty;
-    try tokens.appendSlice(allocator, try speakerTokens(allocator, facility.prompt()));
+    try tokens.appendSlice(allocator, try speakerTokens(allocator, common_mod.authoredText(facility.prompt())));
     try tokens.append(allocator, .{ .kind = .newline });
-    try tokens.appendSlice(allocator, try speakerTokens(allocator, "Leave"));
+    try tokens.appendSlice(allocator, try speakerTokens(allocator, common_mod.authoredText("Leave")));
     const text_id = try internBodyText(allocator, dialogue.texts, room, try tokens.toOwnedSlice(allocator));
     const id = program_id;
     var cmds: CommandList = .empty;
@@ -299,7 +301,8 @@ pub fn graphCountReward(data: []const u8, graph: region.FieldGraph, join: CountJ
         const raw = data[pc..];
         if (raw.len < 26 or !std.mem.startsWith(u8, raw, &.{ 0x32, 0x80, 0, 4, 5, 0x33, 0x41, 0x96, 0x50, 0 }) or
             raw[10] == 0 or raw[11] != 0x0F or raw[12] >= count or raw[13] != 9 or raw[15] == 0 or
-            !std.mem.startsWith(u8, raw[16..], &.{ 0x41, 0x96, 0, 0, 10, 10, 12, 1, 0x1C, 0 })) continue;
+            !(std.mem.startsWith(u8, raw[16..], &.{ 0x41, 0x96, 0, 0, 10, 10, 12, 1, 0x1C, 0 }) or
+                (text.active_pal_translation == .german and std.mem.startsWith(u8, raw[16..], &.{ 0x41, 0x96, 0, 0, 14, 10, 1, 2, 0x1C, 0 })))) continue;
         for (entities) |entity| {
             if (gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, raw[14], raw[15], 6 }) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x0F, raw[12], 0xFD })) return pc;
@@ -600,15 +603,28 @@ pub fn graphCounterReturn(data: []const u8, pc: usize) bool {
 
 pub fn vz1DelayCallback(data: []const u8, index: u8) bool {
     const callback = (graphCallback(data, index) catch return false) orelse return false;
-    // Both wrappers allocate 0x50 through vtable +0x48 and save the result.
-    const common = [_]u32{
-        0x3C028002, 0x8C421890, 0x27BDFFE8, 0xAFBF0014, 0xAFB00010, 0x8C421BC4, 0,
-        0x8C420048, 0x00808021, 0x0040F809, 0x34040050, 0x3C018002, 0xAC224B58, 0xA4400000,
-    };
     const mode: []const u32 = switch (index) {
         3 => &.{0xA4400004},
         4 => &.{ 0x34030001, 0xA4430004 },
         else => return false,
+    };
+    if (common_mod.main_layout.id == .japan_1_1) {
+        const common_jp = [_]u32{
+            0x3C028003, 0x8C4225CC, 0x27BDFFE8, 0xAFBF0014, 0xAFB00010, 0x8C421BC4, 0,
+            0x8C420048, 0x00808021, 0x0040F809, 0x34040074, 0x3C018003, 0xAC2258BC, 0xA4400000,
+        };
+        return callbackWords(data, callback, &common_jp) and
+            callbackWords(data, callback + common_jp.len * 4, mode) and
+            callbackWords(data, callback + (common_jp.len + mode.len) * 4, &.{ 0x3C028001, 0x24420240, 0xAE0204D4, 0x2402FFFF, 0x8FBF0014, 0x8FB00010, 0x03E00008, 0x27BD0018 }) and
+            callbackWords(data, 0x240, &.{
+                0x3C038003, 0x8C6358BC, 0x27BDFFB0, 0xAFBF004C, 0xAFBE0048, 0xAFB70044,
+                0xAFB60040, 0xAFB5003C, 0xAFB40038, 0xAFB30034, 0xAFB20030, 0xAFB1002C,
+            });
+    }
+    // Both wrappers allocate 0x50 through vtable +0x48 and save the result.
+    const common = [_]u32{
+        0x3C028002, 0x8C421890, 0x27BDFFE8, 0xAFBF0014, 0xAFB00010, 0x8C421BC4, 0,
+        0x8C420048, 0x00808021, 0x0040F809, 0x34040050, 0x3C018002, 0xAC224B58, 0xA4400000,
     };
     return callbackWords(data, callback, &common) and
         callbackWords(data, callback + common.len * 4, mode) and
@@ -681,10 +697,12 @@ pub fn graphOverlayFacility(data: []const u8, main: []const u8, index: u8, exten
 
 pub fn graphTerminalReplyCallback(data: []const u8, index: u8) bool {
     const callback = (graphCallback(data, index) catch return false) orelse return false;
+    const high = readU32(data, callback) catch return false;
     const address_load = readU32(data, callback + 4) catch return false;
+    const shift: u32 = if (common_mod.main_layout.id == .japan_1_1) 0x3C else 0;
     return address_load >> 16 == 0x2442 and
-        callbackWords(data, callback, &.{0x3C028005}) and
-        callbackWords(data, callback + 8, &.{ 0xAC820494, 0x34020003, 0xA08204E0, 0xAC800498, 0x03E00008, 0x2402FFFF });
+        (high == 0x3C028005 or (common_mod.main_layout.id == .japan_1_1 and high == 0x3C028007)) and
+        callbackWords(data, callback + 8, &.{ 0xAC820494 + shift, 0x34020003, 0xA08204E0 + shift, 0xAC800498 + shift, 0x03E00008, 0x2402FFFF });
 }
 
 pub fn graphCounterCallback(data: []const u8, index: u8) bool {
@@ -692,15 +710,16 @@ pub fn graphCounterCallback(data: []const u8, index: u8) bool {
     const high = readU32(data, callback) catch return false;
     const low = readU32(data, callback + 4) catch return false;
     const mode = readU32(data, callback + 12) catch return false;
-    if (high >> 16 == 0x3C02 and (high & 0xFFFF == 0x8005 or high & 0xFFFF == 0x8007) and
+    const shift: u32 = if (common_mod.main_layout.id == .japan_1_1) 0x3C else 0;
+    if (high >> 16 == 0x3C02 and (high & 0xFFFF == 0x8005 or high & 0xFFFF == 0x8007 or (common_mod.main_layout.id == .japan_1_1 and high & 0xFFFF == 0x8004)) and
         low >> 16 == 0x2442 and mode >> 16 == 0x3402 and mode & 0xFFFF >= 4 and mode & 0xFFFF <= 6)
-        return callbackWords(data, callback + 8, &.{0xAC820494}) and
-            callbackWords(data, callback + 16, &.{ 0xA08204E0, 0xAC800498, 0x03E00008, 0x2402FFFF });
+        return callbackWords(data, callback + 8, &.{0xAC820494 + shift}) and
+            callbackWords(data, callback + 16, &.{ 0xA08204E0 + shift, 0xAC800498 + shift, 0x03E00008, 0x2402FFFF });
     // The longer coordinate-reply wrapper gathers actor state before
     // installing mode 2. Match both ends, not merely the callback index.
     return callbackWords(data, callback, &.{ 0x3C03801B, 0x34638000, 0x3C0C801C, 0x8D8CB4B4, 0x00004021, 0x34070100 }) and
         callbackWords(data, callback + 0x20, &.{ 0xA0400000, 0x24E7FFFF, 0x04E1FFFD, 0x2442FFFF }) and
-        callbackWords(data, callback + 0xD0, &.{ 0xAC820494, 0x34020002, 0xA08204E0, 0xAC800498, 0x03E00008, 0x2402FFFF });
+        callbackWords(data, callback + 0xD0, &.{ 0xAC820494 + shift, 0x34020002, 0xA08204E0 + shift, 0xAC800498 + shift, 0x03E00008, 0x2402FFFF });
 }
 
 pub fn graphContinuationCallback(data: []const u8, index: u8, slot: u16) bool {
@@ -708,19 +727,23 @@ pub fn graphContinuationCallback(data: []const u8, index: u8, slot: u16) bool {
     const resume_word = readU32(data, callback + 18 * 4) catch return false;
     if (resume_word >> 16 != 0x2442) return false;
     const resume_offset: i16 = @bitCast(@as(u16, @truncate(resume_word)));
+    const jp = common_mod.main_layout.id == .japan_1_1;
+    const shift: u32 = if (jp) 0x3C else 0;
+    const scratch_store: u32 = if (jp) 0xA422B436 else 0xA422A01E;
     return resume_offset >= 0 and @rem(resume_offset, 4) == 0 and
         callbackWords(data, @intCast(resume_offset), &.{ 0x27BDFFE0, 0xAFBF001C, 0xAFB20018, 0xAFB10014, 0xAFB00010, 0x00809021, 0x3C10801B }) and
         callbackWords(data, callback, &.{
-            0x3C02801C, 0x8C42B4B8, 0x27BDFFE8,                  0xAFBF0014, 0xAFB00010,  0x8C420000, 0x00808021,
-            0x3C03801C, 0x8C639BC4, 0x8C440000 | @as(u32, slot), 0x8C620010, 0,           0x0040F809, 0x3C058008,
-            0x2402FFFF, 0x3C01801C, 0xA422A01E,                  0x3C028001, resume_word, 0xAE020498, 0x2402FFFF,
+            0x3C02801C, 0x8C42B4B8, 0x27BDFFE8,                  0xAFBF0014, 0xAFB00010,  0x8C420000,         0x00808021,
+            0x3C03801C, 0x8C639BC4, 0x8C440000 | @as(u32, slot), 0x8C620010, 0,           0x0040F809,         0x3C058008,
+            0x2402FFFF, 0x3C01801C, scratch_store,               0x3C028001, resume_word, 0xAE020498 + shift, 0x2402FFFF,
             0x8FBF0014, 0x8FB00010, 0x03E00008,                  0x27BD0018,
         });
 }
 
 pub fn graphHeroChoiceCallback(data: []const u8, index: u8) bool {
     const callback = (graphCallback(data, index) catch return false) orelse return false;
-    return callbackWords(data, callback + 18 * 4, &.{0x244200C4}) and graphContinuationCallback(data, index, 0);
+    const expected_resume: u32 = if (common_mod.main_layout.id == .japan_1_1) 0x244200A4 else 0x244200C4;
+    return callbackWords(data, callback + 18 * 4, &.{expected_resume}) and graphContinuationCallback(data, index, 0);
 }
 
 pub fn graphHeroChoiceTrack(args: []const u8) bool {
@@ -754,7 +777,16 @@ pub fn keyakiInnSource(data: []const u8, entities: []const region.Entity) bool {
 
 pub fn partySelectorCallback(data: []const u8, index: u8) bool {
     const callback = (graphCallback(data, index) catch return false) orelse return false;
-    return callbackWords(data, callback + 0x18, &.{ 0xAC820498, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x3404005C });
+    const jp = common_mod.main_layout.id == .japan_1_1;
+    if (!jp) return callbackWords(data, callback + 0x18, &.{ 0xAC820498, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x3404005C });
+    return callbackWords(data, callback + 0x18, &.{ 0xAC8204D4, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809 }) and
+        (callbackWords(data, callback + 0x30, &.{0x34040068}) or callbackWords(data, callback + 0x30, &.{0x34040058}));
+}
+
+pub fn partyEquipmentCallback(data: []const u8, index: u8) bool {
+    if (common_mod.main_layout.id != .japan_1_1) return false;
+    const callback = (graphCallback(data, index) catch return false) orelse return false;
+    return callbackWords(data, callback + 0x08, &.{ 0x27BDFFE8, 0xAFBF0014, 0xAFB00010, 0x8C421BC4, 0, 0x8C420048, 0x00808021, 0x0040F809, 0x34040068 });
 }
 
 pub fn laterCastleSetupGuard(guard: []const u8) bool {
@@ -766,7 +798,10 @@ pub fn laterCastleSetupGuard(guard: []const u8) bool {
 }
 
 pub fn prisonGrantSource(data: []const u8, later: bool) bool {
-    const sites: [4]usize = if (later) .{ 0x3C800, 0x3C851, 0x3C868, 0x3C8C5 } else .{ 0x2EC58, 0x2ECAB, 0x2ECC4, 0x2ED21 };
+    const sites: [4]usize = if (common_mod.main_layout.id == .japan_1_1)
+        (if (later) .{ 0x3BFD0, 0x3C021, 0x3C038, 0x3C095 } else .{ 0x2E430, 0x2E483, 0x2E49C, 0x2E4F9 })
+    else
+        (if (later) .{ 0x3C800, 0x3C851, 0x3C868, 0x3C8C5 } else .{ 0x2EC58, 0x2ECAB, 0x2ECC4, 0x2ED21 });
     for (sites, [_][]const u8{ &.{ 9, 230, 64 }, &.{ 0x50, 0, 0x5A }, &.{ 9, 230, 128 }, &.{ 0x50, 0, 0x57 } }) |pc, bytes| {
         if (!std.mem.startsWith(u8, sourceTail(data, pc), bytes)) return false;
     }
@@ -840,11 +875,17 @@ pub fn addCastleRescue(allocator: std.mem.Allocator, data: []const u8, room: []c
             try cmds.append(allocator, command(.party_select));
         } else {
             const lines = if (step == 0) "Take my letter to Antei.\nKimberly and Tesla can help us\nget inside Soniere Prison." else "The forged orders are ready.\nShow them to the prison guard.";
-            for ([_][]const u8{ lines, "Make room for the papers,\nthen come see me again." }, 0..) |line, branch| {
-                const tokens = try speakerTokens(allocator, line);
-                for (line, tokens) |c, *token| {
-                    if (c == '\n') token.* = .{ .kind = .newline };
+            for ([_][]const u8{ lines, "Make room for the papers,\nthen come see me again." }, 0..) |raw_line, branch| {
+                const line = common_mod.authoredText(raw_line);
+                var token_buf: TokenList = .empty;
+                var split = std.mem.splitScalar(u8, line, '\n');
+                var first_part = true;
+                while (split.next()) |part| {
+                    if (!first_part) try token_buf.append(allocator, .{ .kind = .newline });
+                    first_part = false;
+                    try token_buf.appendSlice(allocator, try speakerTokens(allocator, part));
                 }
+                const tokens = try token_buf.toOwnedSlice(allocator);
                 const text_id = try internBodyText(allocator, bodies, room, tokens);
                 const at = cmds.items.len;
                 try appendBoxDialogue(allocator, &cmds, anchors, id, text_id, null, null);
@@ -919,7 +960,8 @@ pub fn graphGuardedGift(data: []const u8, entity: region.Entity) bool {
         guard[0] != 7 or guard[3] != 8 or guard[6] != 6 or guard[5] == 0) return false;
     return std.mem.startsWith(u8, raw, &.{ 0x0A, 10, 0x0B }) and
         std.mem.eql(u8, raw[4..9], &.{ 0x12, 0, id, 0x1C, 0 }) and
-        std.mem.eql(u8, raw[11..22], &.{ 2, 0x0C, 0x46, 0x0A, 5, 0, 0, 8, 11, 10, 1 }) and
+        (std.mem.eql(u8, raw[11..22], &.{ 2, 0x0C, 0x46, 0x0A, 5, 0, 0, 8, 11, 10, 1 }) or
+            (text.active_pal_translation == .german and std.mem.eql(u8, raw[11..18], &.{ 2, 0x0C, 0x46, 0x0A, 5, 0, 0 }))) and
         std.mem.eql(u8, raw[26..33], &.{ 2, 1, 0, 0x41, 0x96, 0x50, 0 }) and
         std.mem.eql(u8, raw[34..38], &.{ 9, guard[4], guard[5], 0xFD });
 }
@@ -1647,7 +1689,10 @@ pub fn flaggedScene(data: []const u8, entity: region.Entity) ?FlaggedScene {
         }
     }
     if (entity.flags == 0x20 and entity.id == 0 and chestGuard(data, entity) != null and
-        std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x0A, 3, 0, 0, 5, 10, 19, 2, 0x1C, 0, 0, 3, 2, 1, 0, 0x50, 0, 0x56, 9, 16, 32, 0xFD })) return .vault_reward;
+        (std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x0A, 3, 0, 0, 5, 10, 19, 2, 0x1C, 0, 0, 3, 2, 1, 0, 0x50, 0, 0x56, 9, 16, 32, 0xFD }) or
+            std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x0A, 3, 0, 0, 12, 10, 10, 1, 0x1C, 0, 0, 3, 2, 1, 0, 0x50, 0, 0x56, 9, 16, 32, 0xFD }) or
+            (text.active_pal_translation == .german and
+                std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x0A, 3, 0, 0, 11, 10, 7, 2, 0x1C, 0, 0, 3, 2, 1, 0, 0x50, 0, 0x56, 9, 16, 32, 0xFD })))) return .vault_reward;
     if (entity.flags == 3 and entity.id == 106 and std.mem.startsWith(u8, guard, &.{ 0x11, 106, 0x14, 0xFF, 4, 7, 37, 16, 5, 6 }) and
         std.mem.startsWith(u8, raw, &.{ 0x10, 25, 14, 0x11, 0x80, 1, 0x11, 0, 3, 0x0B, 0, 0x12, 0, 106 })) return .moravia_recruit;
     return null;
@@ -1758,7 +1803,8 @@ pub fn castleDockKirkis(data: []const u8, entity: region.Entity) bool {
 }
 
 pub fn castleDockScene(raw: []const u8) bool {
-    return std.mem.startsWith(u8, raw, &.{ 9, 230, 2, 0, 0, 2, 10, 23, 3, 0x1C, 0, 2, 0 });
+    return std.mem.startsWith(u8, raw, &.{ 9, 230, 2, 0, 0, 2, 10, 23, 3, 0x1C, 0, 2, 0 }) or
+        std.mem.startsWith(u8, raw, &.{ 9, 230, 2, 0, 0, 6, 10, 20, 5, 0x1C, 0, 2, 0 });
 }
 
 pub fn castleDockRescue(raw: []const u8) bool {

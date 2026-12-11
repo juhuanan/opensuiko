@@ -22,7 +22,7 @@ const internBodyText = room_dialogue.internBodyText;
 const appendBoxDialogue = room_dialogue.appendBoxDialogue;
 const DialoguePool = room_dialogue.DialoguePool;
 const tokens_mod = @import("../field_tokens.zig");
-const decodeTextTokens = tokens_mod.decodeTextTokens;
+const decodeTextTokens = common_mod.decodeTextTokens;
 const speakerTokens = tokens_mod.speakerTokens;
 const pred_mod = @import("../field_predicates.zig");
 const Term = pred_mod.Term;
@@ -30,6 +30,7 @@ const storyFlagTyped = pred_mod.storyFlagTyped;
 const world_maps = @import("../world_maps.zig");
 
 const types_mod = @import("types.zig");
+const text = @import("../text.zig");
 const common_mod = @import("common.zig");
 const exits = @import("exits.zig");
 const initializers = @import("initializers.zig");
@@ -128,7 +129,8 @@ pub const ActorMovement = struct {
             if ((row.pc == pc or row.pc == pc + 18) and !is_target) return .omit;
         }
         if (ctx.entry_features.contains(.story_choice)) {
-            if (row.op == 0 and (std.mem.eql(u8, args, &.{ 0, 3, 19, 20, 3 }) or std.mem.eql(u8, args, &.{ 0, 3, 20, 20, 2 }))) return .omit;
+            if (row.op == 0 and (std.mem.eql(u8, args, &.{ 0, 3, 19, 20, 3 }) or std.mem.eql(u8, args, &.{ 0, 3, 20, 20, 2 }) or
+                (text.active_pal_translation == .german and (std.mem.eql(u8, args, &.{ 0, 5, 19, 19, 3 }) or std.mem.eql(u8, args, &.{ 0, 3, 19, 23, 3 }) or std.mem.eql(u8, args, &.{ 0, 14, 20, 0, 1 }))))) return .omit;
             if (row.op == 0x32 and std.mem.eql(u8, args, &.{ 0x80, 2, 3, 5 }) and
                 std.mem.startsWith(u8, self.data[instruction.end..], &.{0x33})) return .omit;
         }
@@ -147,9 +149,9 @@ pub const ActorMovement = struct {
         if (room.has(.town_performance) and row.op == 0x11 and
             ((args[0] == 0x40 or args[0] == 0x41) and args[1] <= 3)) return .omit;
         if (room.has(.dock_upgrade) and !ctx.interaction and row.op == 0 and
-            (std.mem.eql(u8, args, &.{ 0, 2, 10, 23, 3 }) or std.mem.eql(u8, args, &.{ 0, 5, 10, 16, 2 }))) return .omit;
+            (std.mem.eql(u8, args, &.{ 0, 2, 10, 23, 3 }) or std.mem.eql(u8, args, &.{ 0, 5, 10, 16, 2 }) or std.mem.eql(u8, args, &.{ 0, 6, 10, 20, 5 }))) return .omit;
         if (room.has(.palace_library) and ctx.interaction and row.op == 0 and
-            (std.mem.eql(u8, args, &.{ 0, 10, 10, 10, 1 }) or std.mem.eql(u8, args, &.{ 0, 5, 10, 20, 2 }))) return .omit;
+            (std.mem.eql(u8, args, &.{ 0, 10, 10, 10, 1 }) or std.mem.eql(u8, args, &.{ 0, 5, 10, 20, 2 }) or std.mem.eql(u8, args, &.{ 0, 11, 10, 9, 1 }))) return .omit;
         if (room.has(.mansion_reunion)) {
             if (row.op == 0x3A and args[0] == 0x80) return .omit;
             if (row.op == 0x32 and (choreography.reviewedMotion(row, .{ .max_track_bytes = 32 }) or
@@ -320,7 +322,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const alternate_dice = story_scenes.alternateDiceProjection(data, graph);
     const palace_flight = story_scenes.palaceFlightScene(scene_raw);
     const kaku_meg = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 11, 0x12, 0, 76, 0x1C, 0, 2, 14, 2, 0x0C, 0x46, 0x10, 63, 19, 0x11, 0x80, 0, 0x11, 11, 2, 0x3B });
-    const kaku_stagehand = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 10, 10, 13 });
+    const kaku_stagehand = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 10, 10, 13 }) or
+        (text.active_pal_translation == .german and std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 8, 11, 14 }));
     const capital_battle = motion != null and motion.?.battle_directory != null and scene_raw[0] == 0x32;
     const dock_intro = story_scenes.castleDockScene(scene_raw);
     const dock_rescue = story_scenes.castleDockRescue(scene_raw);
@@ -341,8 +344,9 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const sendoff_body = std.mem.cutPrefix(u8, scene_raw, &.{ 0x20, 0xFF }) orelse scene_raw;
     const council_sendoff = std.mem.startsWith(u8, sendoff_body, &.{ 0x0A, 15, 0x2A, 0x41, 0x56, 7, 14, 1, 60, 7, 14, 2, 14 });
     const council_return = for (graph.instructions) |instruction| {
+        const jp = common_mod.main_layout.id == .japan_1_1;
         if (std.mem.eql(u8, room, "vb5c4_room_8") and
-            (instruction.row.pc == 0x3E344 or instruction.row.pc == 0x3E3B1) and
+            (instruction.row.pc == (if (jp) @as(usize, 0x3DB14) else 0x3E344) or instruction.row.pc == (if (jp) @as(usize, 0x3DB81) else 0x3E3B1)) and
             graphCeremonyReturn(data, instruction.row.pc) and std.mem.eql(u8, instruction.row.operands, &.{ 0xFC, 23, 3, 255, 255 })) break true;
         if (instruction.row.op == 3 and std.mem.eql(u8, instruction.row.operands, &.{ 0xFC, 25, 9, 255, 255 }) and
             std.mem.startsWith(u8, scene_raw, &.{ 0x17, 14, 0x12, 1, 118, 0x1C, 1, 8 })) break true;
@@ -934,7 +938,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (i + 1 >= graph.instructions.len or !query_permissions.allows(graph.instructions[i + 1].binary_query)) return error.UnsupportedScript;
             },
             0x00, 0x11, 0x32, 0x33, 0x3A => switch (actor_movement.classify(i, is_target) catch |err| {
-                if (err == error.UnsupportedScript and (ordinary_dialogue or (actor_side and row.op == 0))) continue;
+                if (err == error.UnsupportedScript and (ordinary_dialogue or (actor_side and row.op == 0) or
+                    (row.op == 0 and text.active_pal_translation == .german and args.len == 5 and args[0] == 0))) continue;
                 return err;
             }) {
                 .omit => {},
@@ -1501,7 +1506,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (try text_writer.choice(args[1], if (inn) .inn else .ordinary)) |count| {
                     // Seika's first school prompt closes the box and dispatches both replies.
                     // A later prompt in the same actor stream resumes without a switch.
-                    const school_display_only = seika_school and index == 11 and std.mem.eql(u8, args, &.{ 0x80, 2, 1 }) and
+                    const school_display_only = seika_school and index == 11 and args.len == 3 and (args[0] & 0x7f) == 0 and args[1] == 2 and args[2] == 1 and
                         std.mem.startsWith(u8, data[instruction.end..], &.{ 0x18, 0x0A, 0x05, 0x17, 0x06 });
                     if (callback_scene != .castle_battle and !(room_graph.scenery_scene == .castle_relocation and index == 4) and
                         !school_display_only) last_choice = count;
@@ -1863,6 +1868,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     continue;
                 }
                 if (room_graph.has(.later_castle) and (args[0] == 0x14 or args[0] == 0x15)) continue;
+                if (founding_council and common_mod.main_layout.id == .japan_1_1 and args[0] == 0x15) continue;
                 if (room_graph.has(.capital_departure) and args[0] == 0x0C and std.mem.startsWith(u8, data[instruction.end..], &.{ 3, 0xFB, 9, 108, 20 })) {
                     for (graph.instructions[0..i]) |prior| {
                         if (prior.row.op != 0x2F) continue;
@@ -2006,7 +2012,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     continue;
                 }
                 if (failed_grant != null and row.pc == failed_grant.?.pc and std.mem.eql(u8, args, &.{ 8, 0 })) {
-                    const text_id = try internBodyText(allocator, dialogue.texts, room, try speakerTokens(allocator, "Carrying too many items."));
+                    const text_id = try internBodyText(allocator, dialogue.texts, room, try common_mod.carryingTooManyTokens(allocator, main_body));
                     try appendBoxDialogue(allocator, &cmds, &anchors, id, text_id, point, null);
                     continue;
                 }
@@ -2030,8 +2036,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     }
                 }
                 if (room_graph.has(.later_castle) and std.mem.eql(u8, args, &.{ 0xFF, 0x2C }) and
-                    row.pc >= 8 and std.mem.eql(u8, data[row.pc - 8 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC, 0x29, 44, 2 }) and
-                    partySelectorCallback(data, args[1]) and std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x29, 44, 2 }))
+                    partySelectorCallback(data, args[1]) and
+                    ((row.pc >= 8 and std.mem.eql(u8, data[row.pc - 8 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC, 0x29, 44, 2 }) and
+                        std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x29, 44, 2 })) or
+                        (common_mod.main_layout.id == .japan_1_1 and row.pc >= 5 and
+                            std.mem.eql(u8, data[row.pc - 5 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC }) and
+                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x42, 0x15, 0xFD }))))
                 {
                     try cmds.append(allocator, command(.party_select));
                     continue;
@@ -2045,6 +2055,13 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     graph.instructions[i - 1].end == row.pc and graph.instructions[i - 1].row.op == 0x2F and
                     std.mem.eql(u8, graph.instructions[i - 1].row.operands, &.{ 0x82, 0xFC }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0xFD }) and partySelectorCallback(data, args[1])) continue;
+                // Japan adds an overlay-owned equipment arm next to the optional party selector.
+                if (!options.allow_teleport and args[0] == 0xFF and i > 0 and
+                    graph.instructions[i - 1].end == row.pc and graph.instructions[i - 1].row.op == 0x2F and
+                    std.mem.eql(u8, graph.instructions[i - 1].row.operands, &.{ 0x83, 0xFC, 0xFB }) and
+                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x43, 0xFF }) and partySelectorCallback(data, args[1])) continue;
+                if (!options.allow_teleport and args[0] == 0xFF and
+                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFB, 0xFD, 0xFD }) and story_scenes.partyEquipmentCallback(data, args[1])) continue;
                 if (room_graph.has(.capital_departure) and std.mem.eql(u8, args, &.{ 0xFF, 3 }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) continue;
                 if (room_graph.has(.harbor_briefing) and !motion.?.interaction and

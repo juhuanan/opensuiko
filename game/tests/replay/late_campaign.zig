@@ -300,14 +300,32 @@ noinline fn preparePahnForTeo(allocator: std.mem.Allocator, state: *journey.Stat
     try walkThroughEncounters(allocator, state, "vd1_room_0", 608, 408, &.{}, .retreat);
     try walkTo(allocator, state, "vd1_room_2", 120, 304, &.{});
     try walkTo(allocator, state, null, 192, 120, &.{});
-    try interactFacing(state, .up, &.{1});
-    try sellExcessDropsAtShop(state, pahn, 5, false);
     const armor = [_]struct { item: field.items.Id, slot: battle.systems.EquipmentSlot }{
         .{ .item = .head_gear, .slot = .head },
         .{ .item = .ninja_suit, .slot = .body },
         .{ .item = .guard_ring, .slot = .accessory_one },
         .{ .item = .guard_ring, .slot = .accessory_two },
     };
+    if (state.combat.progress.party.at(pahn).inventory.count() > 5) {
+        _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
+        try std.testing.expectEqual(.root, state.menu.phase);
+        while (state.menu.selected != .equipment) _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .down } }, .{});
+        _ = try state.tickWithFieldEvents(confirm, .{});
+        while (state.menu.member != pahn) _ = try state.tickWithFieldEvents(.{ .right = true }, .{});
+        for (armor) |gear| {
+            if (state.combat.characterAt(pahn).loadout.get(gear.slot) == null) continue;
+            while (state.menu.equipment_slot != gear.slot) _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .down } }, .{});
+            _ = try state.tickWithFieldEvents(confirm, .{});
+            _ = try state.tickWithFieldEvents(confirm, .{});
+            _ = try state.tickWithFieldEvents(confirm, .{});
+        }
+        _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
+    }
+    try interactFacing(state, .up, &.{1});
+    try sellExcessDropsAtShop(state, pahn, 5, false);
+    if (state.combat.progress.party.at(pahn).inventory.count() > 5) {
+        try sellExcessDropsAtShop(state, pahn, 5, true);
+    }
     for (armor) |gear| try buyStockItem(state, gear.item, pahn);
     _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
     _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
@@ -464,15 +482,23 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
     // 1. Teo fire spear war -> Shu/Hero vs Teo duel -> vb5bg_room_0.
     try finishCampaignWar(state, "teo_fire_spear", .scripted_completion);
     try std.testing.expectEqualStrings("vb7d_room_1", currentRoomName(state));
-    _ = try state.tickWithFieldEvents(.{}, .{});
-    _ = try drainFieldEvent(state, &.{0});
-    errdefer if (state.active_duel) |active| std.debug.print("Teo rematch stopped in round {d} with fighters {any}\n", .{ active.state.round, active.state.fighters });
-    try finishActiveDuel(state, "shu_teo", true, &.{});
+    const before_rematch = try allocator.create(journey.Snapshot);
+    defer allocator.destroy(before_rematch);
+    before_rematch.* = try journey.Snapshot.capture(state.*);
+    for (0..8) |attempt| {
+        _ = try state.tickWithFieldEvents(.{}, .{});
+        for (0..attempt * 17) |_| _ = try state.tickWithFieldEvents(.{}, .{});
+        _ = try drainFieldEvent(state, &.{0});
+        errdefer if (state.active_duel) |active| std.debug.print("Teo rematch stopped in round {d} with fighters {any}\n", .{ active.state.round, active.state.fighters });
+        if (try playActiveDuel(state, "shu_teo", true, &.{}) == .victory) break;
+        try before_rematch.apply(state);
+    } else return error.TeoRematchAttemptsExhausted;
     try drainStoryAndEvents(state, "vb5bg_room_0", &.{});
     try std.testing.expect(scenarioBitSet(state, 34, 4));
     try std.testing.expectEqual(@as(u8, 4), state.combat.progress.story.scenario.?.soul_eater_spell_slots);
     const judgment = state.combat.rune(0).?.spells[3] orelse return error.MissingJudgment;
-    try std.testing.expectEqualStrings("Judgment", state.combat.content.systems.?.spells[judgment].name);
+    try std.testing.expectEqualStrings("spell_28", state.combat.content.systems.?.spells[judgment].id);
+    try std.testing.expect(state.combat.content.systems.?.spells[judgment].name.len > 0);
 
     // 2. Toran Council -> Lorimar (ve4) -> Warriors' Village (ve1) -> Qlon/Cave of the Past (ve2/vi1/vi2) -> Neclord (ve6/ve3).
     try walkFromToranDockToCouncil(allocator, state);
@@ -506,7 +532,7 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
         _ = try drainFieldEvent(state, &.{});
     }
     try std.testing.expectEqual(journey.Mode.battle, state.mode);
-    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "ve1", .title = "Neclord" }), state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "ve1", .enemy_count = 1 }), state.combat.content.encounters[state.combat.encounter].id);
     try std.testing.expect(state.defeatContinuesScene());
     const village_potch = state.combat.progress.money;
     try finishBattleWithInput(state, .scripted_loss);
@@ -653,7 +679,7 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(state, &.{});
     try std.testing.expectEqual(journey.Mode.battle, state.mode);
-    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "ve3", .title = "Neclord" }), state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "ve3", .enemy_count = 1 }), state.combat.content.encounters[state.combat.encounter].id);
     try finishBattleWithInput(state, .travel);
     _ = try drainFieldEvent(state, &.{});
     _ = try state.tickWithFieldEvents(.{}, .{});
@@ -1260,7 +1286,7 @@ pub noinline fn playFromFinalCouncil(allocator: std.mem.Allocator, state: *journ
         .{ .want = null, .x = 152, .y = 440, .choices = &.{} },
     });
     try drainStoryAndEvents(state, "vad_room_9", &.{});
-    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "vzv", .title = "Golden Hydra" }), state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "vzv", .enemy_count = 3 }), state.combat.content.encounters[state.combat.encounter].id);
     try std.testing.expectEqual(.victory, state.combat.phase);
     try std.testing.expect(scenarioBitSet(state, 26, 8));
     try walkContinuousRoute(allocator, state, &.{

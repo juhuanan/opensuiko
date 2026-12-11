@@ -6,6 +6,7 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const content = @import("item_tables_content");
+const japanese_text = @import("japanese_text.zig");
 const zon = @import("zon_fmt.zig");
 
 const ps1 = @import("ps1_release.zig");
@@ -68,7 +69,35 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
     return compileForLayout(allocator, body, .reference);
 }
 
+fn jpName(allocator: std.mem.Allocator, body: []const u8, va: u32, limit: usize) !?[]const u8 {
+    const off = try catalog.toOffset(main_base, va, body.len);
+    if (off + limit > body.len or limit > 16) return error.SourceShort;
+    var buf: [16]u8 = @splat(0);
+    @memcpy(buf[0..limit], body[off..][0..limit]);
+    const label = try japanese_text.itemName(allocator, &buf);
+    return if (label.len == 0) null else label;
+}
+
 pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: ps1.PartyLayout) !Output {
+    const jp = layout.id == .japan_1_1;
+    const price_off: u32 = if (jp) 0x10 else item_price_off;
+    const class_off: u32 = if (jp) 0x14 else item_class_off;
+    const kind_off: u32 = if (jp) 0x16 else item_kind_off;
+    const bonus_off: u32 = if (jp) 0x18 else 32;
+    const wp_stride: u32 = if (jp) 0x4C else weapon_stride;
+    const wp_subs: [3]u32 = if (jp) .{ 0x00, 0x18, 0x30 } else weapon_subs;
+    const wp_power_off: u32 = if (jp) 0x10 else weapon_tier_power_off;
+    const wp_curve_off: u32 = if (jp) 0x48 else 0x54;
+    const rn_stride: u32 = if (jp) 0x1C else rune_stride;
+    const rn_class_off: u32 = if (jp) 0x0E else rune_class_off;
+    const rn_kind_off: u32 = if (jp) 0x12 else rune_kind_off;
+    const rn_spell_off: u32 = if (jp) 0x15 else rune_spell_off;
+    const un_stride: u32 = if (jp) 0x1C else unite_stride;
+    const un_flags_off: u32 = if (jp) 0x10 else 0x16;
+    const un_count_off: u32 = if (jp) 0x12 else 0x18;
+    const un_id_off: u32 = if (jp) 0x13 else 0x19;
+    const un_members_off: u32 = if (jp) 0x14 else 0x1A;
+
     // Verify item pointer array bounds (Reading A discriminator).
     if (try catalog.vword(body, main_base, layout.table(item_ptr_table)) == 0) return error.InvalidItemPointerTable;
     const after_last = try catalog.vword(body, main_base, layout.table(item_ptr_table) + 4 * @as(u32, content.item_count + 1));
@@ -88,10 +117,10 @@ pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: 
         const p = ptrs[i];
         const next_p: u32 = if (i + 1 < content.item_count) ptrs[i + 1] else layout.table(item_region_hi);
         const stride_i32: i32 = @as(i32, @intCast(next_p - main_base)) - @as(i32, @intCast(p - main_base));
-        const name = (try catalog.nameAt(allocator, body, main_base, p, 0x18)) orelse return error.NameNotText;
-        const flags = try catalog.vhalf(body, main_base, p + item_class_off);
+        const name = (if (jp) try jpName(allocator, body, p, 0x10) else try catalog.nameAt(allocator, body, main_base, p, 0x18)) orelse return error.NameNotText;
+        const flags = try catalog.vhalf(body, main_base, p + class_off);
         const class: u8 = @truncate(flags);
-        const kind = try catalog.vhalf(body, main_base, p + item_kind_off);
+        const kind = try catalog.vhalf(body, main_base, p + kind_off);
         const eq_bits = flags & 0xE0;
         const eq_cat: ?content.EquipmentCategory = switch (eq_bits) {
             0x80 => .head,
@@ -103,7 +132,7 @@ pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: 
         };
         var bonuses: [8]i8 = @splat(0);
         if (eq_cat != null) {
-            const off = try catalog.toOffset(main_base, p + 32, body.len);
+            const off = try catalog.toOffset(main_base, p + bonus_off, body.len);
             if (off + 8 > body.len) return error.SourceShort;
             for (0..8) |b| bonuses[b] = @bitCast(body[off + b]);
         }
@@ -119,7 +148,7 @@ pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: 
         tables.items[i] = .{
             .id = @intCast(i + 1),
             .name = name,
-            .price = try catalog.vword(body, main_base, p + item_price_off),
+            .price = try catalog.vword(body, main_base, p + price_off),
             .flags = flags,
             .class = class,
             .kind = kind,
@@ -153,15 +182,15 @@ pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: 
     }
 
     for (0..content.weapon_count) |i| {
-        const base_va = layout.table(weapon_table_va) + weapon_stride * @as(u32, @intCast(i));
+        const base_va = layout.table(weapon_table_va) + wp_stride * @as(u32, @intCast(i));
         prov.weapon_addrs[i] = base_va;
         var tiers: [3]content.WeaponTier = undefined;
-        for (weapon_subs, 0..) |sub_off, k| {
+        for (wp_subs, 0..) |sub_off, k| {
             const addr = base_va + sub_off;
             tiers[k] = .{
                 .tier = @intCast(k + 1),
-                .name = try catalog.nameAt(allocator, body, main_base, addr, 0x1C),
-                .power_threshold = try catalog.vbyte(body, main_base, addr + weapon_tier_power_off),
+                .name = if (jp) try jpName(allocator, body, addr, 0x10) else try catalog.nameAt(allocator, body, main_base, addr, 0x1C),
+                .power_threshold = try catalog.vbyte(body, main_base, addr + wp_power_off),
             };
         }
         tables.weapons[i] = .{ .id = @intCast(i + 1), .tiers = tiers };
@@ -172,9 +201,9 @@ pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: 
         prov.blacksmith_addrs[i] = ptr;
         tables.blacksmith_weapons[i] = .{
             .id = @intCast(i + 1),
-            .name = (try catalog.nameAt(allocator, body, main_base, ptr, 0x1C)) orelse return error.NameNotText,
-            .power_threshold = try catalog.vbyte(body, main_base, ptr + weapon_tier_power_off),
-            .sharpen_curve = try catalog.vbyte(body, main_base, ptr + 0x54),
+            .name = (if (jp) try jpName(allocator, body, ptr, 0x10) else try catalog.nameAt(allocator, body, main_base, ptr, 0x1C)) orelse return error.NameNotText,
+            .power_threshold = try catalog.vbyte(body, main_base, ptr + wp_power_off),
+            .sharpen_curve = try catalog.vbyte(body, main_base, ptr + wp_curve_off),
         };
         const sh_va = layout.table(sharpen_bonus_va) + 0x20 * @as(u32, @intCast(i + 1));
         prov.sharpen_addrs[i] = sh_va;
@@ -195,48 +224,51 @@ pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: 
     }
     for (0..content.rune_name_count) |i| {
         const ptr = try catalog.vword(body, main_base, layout.table(rune_name_ptr_va) + 4 * @as(u32, @intCast(i)));
-        tables.rune_names[i] = try catalog.literalAt(allocator, body, main_base, ptr, 0x14);
+        tables.rune_names[i] = if (jp) try jpName(allocator, body, ptr, 0x10) else try catalog.literalAt(allocator, body, main_base, ptr, 0x14);
     }
 
     for (0..content.rune_record_count) |i| {
-        const addr = layout.table(rune_table_va) + rune_stride * @as(u32, @intCast(i));
+        const addr = layout.table(rune_table_va) + rn_stride * @as(u32, @intCast(i));
         prov.rune_addrs[i] = addr;
         var sids: [4]u8 = undefined;
-        for (0..4) |b| sids[b] = try catalog.vbyte(body, main_base, addr + rune_spell_off + @as(u32, @intCast(b)));
+        for (0..4) |b| sids[b] = try catalog.vbyte(body, main_base, addr + rn_spell_off + @as(u32, @intCast(b)));
         tables.runes[i] = .{
             .index = @intCast(i),
-            .name = (try catalog.nameAt(allocator, body, main_base, addr, 0x14)) orelse return error.NameNotText,
-            .class_word = try catalog.vword(body, main_base, addr + rune_class_off),
-            .kind_word = try catalog.vword(body, main_base, addr + rune_kind_off),
+            .name = (if (jp) try jpName(allocator, body, addr, 0x0E) else try catalog.nameAt(allocator, body, main_base, addr, 0x14)) orelse return error.NameNotText,
+            .class_word = try catalog.vword(body, main_base, addr + rn_class_off),
+            .kind_word = try catalog.vword(body, main_base, addr + rn_kind_off),
             .spell_ids = sids,
         };
     }
 
     for (0..content.spell_name_count) |i| {
         const ptr = try catalog.vword(body, main_base, layout.table(spell_name_ptr_va) + 4 * @as(u32, @intCast(i)));
-        tables.spell_names[i] = try catalog.nameAt(allocator, body, main_base, ptr, 0x18);
+        tables.spell_names[i] = if (jp) (jpName(allocator, body, ptr, 0x10) catch |err| switch (err) {
+            error.UnsupportedJapaneseGlyph => null,
+            else => return err,
+        }) else try catalog.nameAt(allocator, body, main_base, ptr, 0x18);
     }
 
     if (try catalog.vword(body, main_base, layout.table(unite_ptr_va)) != 0) return error.InvalidUnitePointerTable;
     for (0..content.unite_count) |i| {
-        const addr = layout.table(unite_table_va) + unite_stride * @as(u32, @intCast(i));
+        const addr = layout.table(unite_table_va) + un_stride * @as(u32, @intCast(i));
         if (try catalog.vword(body, main_base, layout.table(unite_ptr_va) + 4 * @as(u32, @intCast(i + 1))) != addr) {
             return error.UnitePointerMismatch;
         }
         prov.unite_addrs[i] = addr;
-        const count = try catalog.vbyte(body, main_base, addr + 0x18);
+        const count = try catalog.vbyte(body, main_base, addr + un_count_off);
         if (count == 0 or count > 10) return error.InvalidUniteTable;
         var raw_members: [10]u8 = undefined;
-        for (0..count) |k| raw_members[k] = try catalog.vbyte(body, main_base, addr + 0x1A + @as(u32, @intCast(k)));
+        for (0..count) |k| raw_members[k] = try catalog.vbyte(body, main_base, addr + un_members_off + @as(u32, @intCast(k)));
         var trimmed_len: usize = count;
         while (trimmed_len > 0 and raw_members[trimmed_len - 1] == 0) trimmed_len -= 1;
         tables.unites[i] = .{
             .index = @intCast(i),
-            .name = (try catalog.literalAt(allocator, body, main_base, addr, 0x14)) orelse return error.NameNotText,
-            .flags = try catalog.vhalf(body, main_base, addr + 0x16),
+            .name = (if (jp) try jpName(allocator, body, addr, 0x10) else try catalog.literalAt(allocator, body, main_base, addr, 0x14)) orelse return error.NameNotText,
+            .flags = try catalog.vhalf(body, main_base, addr + un_flags_off),
             .members = try allocator.dupe(u8, raw_members[0..trimmed_len]),
             .member_count = count,
-            .unite_id = try catalog.vbyte(body, main_base, addr + 0x19),
+            .unite_id = try catalog.vbyte(body, main_base, addr + un_id_off),
         };
     }
 
@@ -255,11 +287,12 @@ fn verifyInvariants(body: []const u8, tables: content.Tables, prov: Provenance, 
     if (!std.mem.eql(usize, &eq_counts, &.{ 8, 16, 4, 30 })) return error.EquipmentCountsChanged;
 
     // Verify blacksmith 14+65 split.
+    const wp_stride: u32 = if (layout.id == .japan_1_1) 0x4C else weapon_stride;
     if (prov.blacksmith_addrs[0] != layout.table(weapon_char_region_va) or prov.blacksmith_addrs[14] != layout.table(weapon_table_va)) {
         return error.BlacksmithSplitChanged;
     }
     for (1..content.weapon_count) |k| {
-        if (prov.blacksmith_addrs[14 + k] != layout.table(weapon_table_va) + weapon_stride * @as(u32, @intCast(k))) {
+        if (prov.blacksmith_addrs[14 + k] != layout.table(weapon_table_va) + wp_stride * @as(u32, @intCast(k))) {
             return error.BlacksmithSplitChanged;
         }
     }

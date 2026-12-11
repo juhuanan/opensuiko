@@ -438,12 +438,17 @@ pub fn sleepProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
 pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x8010B06C) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x8010B06C)) return null;
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
     const cols = try source.columnConstructors(arena, image, res.facts);
-    const duration: usize = 385;
+    var total_updates: usize = 1;
+    for (res.facts.phases) |p| total_updates += @intCast(p.updates orelse 0);
+    const duration: usize = total_updates;
+    const extra: usize = if (duration >= 385) duration - 385 else 0;
+    const extra_i32: i32 = @intCast(extra);
+    const extra_u16: u16 = @intCast(extra);
     const party = [3]i32{ 128, 0, 0 };
     const enemy = [3]i32{ -128, 0, 0 };
     const tints = try source.sourceTints(spell, duration);
@@ -464,9 +469,9 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 - 400 * @divFloor(f * (f + 1), 2) }, .tint = tints[u] };
         drift[u] = .{ .piece = try in.clipPiece(4, u, true), .size = 0, .node_angles = .{ 0, 0, 0 } };
         streak[u] = .{ .piece = try in.clipPiece(2, u, true), .size = 0, .node_angles = .{ 0, 0, 32 * ui } };
-        const sc: i32 = (1 + @as(i32, 262144) * (@as(i32, @min(@max(ui - 96, 0), 64)) - @as(i32, @min(@max(ui - 320, 0), 64)))) >> 12;
+        const sc: i32 = (1 + @as(i32, 262144) * (@as(i32, @min(@max(ui - 96, 0), 64)) - @as(i32, @min(@max(ui - (320 + extra_i32), 0), 64)))) >> 12;
         model[u] = .{ .scale = .{ sc, sc, 4096 } };
-        const w: u16 = @intCast(@max(0, (@as(i32, 2048) * (@as(i32, @min(ui, 64)) - @as(i32, @min(@max(ui - 256, 0), 64)))) >> 12));
+        const w: u16 = @intCast(@max(0, (@as(i32, 2048) * (@as(i32, @min(ui, 64)) - @as(i32, @min(@max(ui - (256 + extra_i32), 0), 64)))) >> 12));
         wash[u] = .{ w, w, w };
     }
 
@@ -502,31 +507,31 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
 
     const meshes = try arena.alloc(assets.SceneMesh, 2);
     for (cols, [2][3]i32{ party, enemy }, 0..) |col, orig, i| {
-        meshes[i] = .{ .kind = .column, .anchor = .world, .origin = orig, .track = 5, .start = 97, .stop = 384, .radius = col.lower_radius, .top_radius = col.upper_radius, .segments = col.segments, .blend = std.meta.stringToEnum(assets.Blend, col.blend).?, .inner = col.upper_color, .outer = col.lower_color, .heights = h0, .base_heights = bh200 };
+        meshes[i] = .{ .kind = .column, .anchor = .world, .origin = orig, .track = 5, .start = 97, .stop = 384 + extra_u16, .radius = col.lower_radius, .top_radius = col.upper_radius, .segments = col.segments, .blend = std.meta.stringToEnum(assets.Blend, col.blend).?, .inner = col.upper_color, .outer = col.lower_color, .heights = h0, .base_heights = bh200 };
     }
 
-    const restarts = [_]usize{ 161, 197, 233, 269, 305 };
-    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F1CC, 161, &restarts, .{ .active_samples = true });
-    const ally = try reactions.supportRestarts(arena, image, 161, null, &restarts);
+    const restarts = [_]usize{ 161 + extra, 197 + extra, 233 + extra, 269 + extra, 305 + extra };
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F1CC, 161 + extra_u16, &restarts, .{ .active_samples = true });
+    const ally = try reactions.supportRestarts(arena, image, 161 + extra_u16, null, &restarts);
 
     var g1_delays: std.ArrayList(usize) = .empty;
     var g3_spawn: std.ArrayList(u16) = .empty;
     for (decoded.objects) |r| {
         if (r.animation == 1) try g1_delays.append(arena, @intCast(r.delay.?));
-        if (r.animation == 3) try g3_spawn.append(arena, @intCast(161 + r.delay.?));
+        if (r.animation == 3) try g3_spawn.append(arena, @intCast(161 + extra + @as(usize, @intCast(r.delay.?))));
     }
-    const pulses = try fx.pulseEvents(arena, g1_delays.items, 160, 160, 48, true);
+    const pulses = try fx.pulseEvents(arena, g1_delays.items, 160 + extra, 160, 48, true);
 
     const ems = try arena.alloc(assets.Emitter, 3);
-    ems[0] = .{ .kind = .orbiting_sprites, .start = 161, .spawn_stop = 199, .stop = 320, .count = 20, .particle_start = 0, .radius = 50, .height_range = 200, .life_max = 120, .spawn_at = try g3_spawn.toOwnedSlice(arena), .color = .{ 127, 127, 127 } };
-    ems[1] = .{ .kind = .scheduled_pulses, .start = 161, .stop = 384, .count = 20, .particle_start = 20, .radius = 50, .height_range = 200, .pulse_spawns = pulses, .pulse_life = 48, .pulse_fade_at = 32, .pulse_grow = 512, .pulse_shrink = 256, .color = .{ 127, 127, 127 } };
-    ems[2] = .{ .kind = .drifting_sprites, .start = 97, .spawn_stop = 319, .stop = 384, .count = 50, .particle_start = 40, .radius = 300, .height_range = 80, .spawn_height_min = 160, .velocity_min = 7680, .velocity_range = 1024, .life_max = 180, .color = .{ 127, 127, 127 } };
+    ems[0] = .{ .kind = .orbiting_sprites, .start = 161 + extra_u16, .spawn_stop = 199 + extra_u16, .stop = 320 + extra_u16, .count = 20, .particle_start = 0, .radius = 50, .height_range = 200, .life_max = 120, .spawn_at = try g3_spawn.toOwnedSlice(arena), .color = .{ 127, 127, 127 } };
+    ems[1] = .{ .kind = .scheduled_pulses, .start = 161 + extra_u16, .stop = 384 + extra_u16, .count = 20, .particle_start = 20, .radius = 50, .height_range = 200, .pulse_spawns = pulses, .pulse_life = 48, .pulse_fade_at = 32, .pulse_grow = 512, .pulse_shrink = 256, .color = .{ 127, 127, 127 } };
+    ems[2] = .{ .kind = .drifting_sprites, .start = 97, .spawn_stop = 319 + extra_u16, .stop = 384 + extra_u16, .count = 50, .particle_start = 40, .radius = 300, .height_range = 80, .spawn_height_min = 160, .velocity_min = 7680, .velocity_range = 1024, .life_max = 180, .color = .{ 127, 127, 127 } };
 
     return .{
         .group = true,
         .center_after_reaction = false,
-        .impact = 384,
-        .duration = 385,
+        .impact = 384 + extra_u16,
+        .duration = @intCast(duration),
         .initial_draws = 120,
         .tracks = tracks,
         .objects = try bindings.toOwnedSlice(arena),

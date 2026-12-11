@@ -61,9 +61,18 @@ pub const Host = struct {
         return &self.unite;
     }
 
+    /// Rule index for a shared spell entry, matched by its canonical spell ID
+    /// (`"spell_1"` .. `"spell_33"`), independent of localized display names.
+    pub fn spellIndexForId(self: *const Host, id: []const u8) ?usize {
+        for (self.spell.value.spells, 0..) |spell, index| {
+            if (std.mem.eql(u8, spell.id, id)) return index;
+        }
+        return null;
+    }
+
     /// Rule index for a shared spell entry, matched by its exported name.  The
     /// shared catalogue and the source descriptor list are not in the same
-    /// order, so the name is the identity join; an unknown name is `null`.
+    /// order, so the name is a fallback identity join; an unknown name is `null`.
     pub fn spellIndexForName(self: *const Host, name: []const u8) ?usize {
         for (self.spell.value.spells, 0..) |spell, index| {
             if (std.mem.eql(u8, spell.name, name)) return index;

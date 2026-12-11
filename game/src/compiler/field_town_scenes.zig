@@ -1,6 +1,7 @@
 //! Identify the qualified Kalekka and harbor scripts and their field staging.
 const std = @import("std");
 const region = @import("region.zig");
+const text = @import("text.zig");
 
 pub const Scene = enum {
     none,
@@ -24,7 +25,9 @@ pub const Scene = enum {
         })) return .kalekka_return;
         if (std.mem.startsWith(u8, raw, &.{ 9, 0xCD, 2, 0x11, 0x80, 0, 0x3B, 2, 8, 35, 0x36 })) return .kalekka_gate;
         if (std.mem.startsWith(u8, raw, &.{ 0x10, 84, 15, 0x11, 0x80, 1, 0x4D, 3, 2, 1, 0x4D, 2, 2, 0x41, 0x96, 0x49, 0xFD, 0xA1 })) return .kalekka_seeds;
-        if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x49, 0xFD, 0xAD, 0, 0, 6, 0x0B, 0x10, 1 })) return .kalekka_scroll;
+        if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x49, 0xFD, 0xAD, 0, 0, 6, 0x0B, 0x10, 1 }) or
+            (text.active_pal_translation == .german and
+                std.mem.startsWith(u8, raw, &.{ 0x41, 0x96, 0x49, 0xFD, 0xAD, 0, 0, 10, 10, 10, 2 }))) return .kalekka_scroll;
         if (std.mem.startsWith(u8, raw, &.{ 0x24, 0x0A, 5, 0x4C, 2, 0, 0x25, 0x0A, 3, 0x32, 0x80, 1, 3, 5, 0x33, 0xFD })) return .kalekka_fade;
         if (std.mem.startsWith(u8, raw, &.{ 0, 0, 8, 10, 12, 1, 0x1C, 0, 3, 7, 2, 1, 0, 0x46, 0x10 })) return .kalekka_reply;
         if (std.mem.startsWith(u8, raw, &.{ 9, 0xC8, 2, 0x11, 0x80, 2, 0x32, 2, 4, 4, 0, 5, 5, 0x33, 0x0A, 5, 0x30, 0x0F, 0 })) return .harbor_workshop;

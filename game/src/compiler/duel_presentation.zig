@@ -6,6 +6,7 @@ const art = @import("duel_art.zig");
 const duels = @import("duels.zig");
 const identity = @import("identity.zig");
 const png = @import("rgba_png.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 const columns = 16;
@@ -63,11 +64,12 @@ fn findFamily(families: []art.FamilyArt, name: []const u8) ?*art.FamilyArt {
 
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Candidate {
     const entries = try catalog.readCatalog(io, allocator, image);
+    const release = (try ps1.identify(io, allocator, image, entries)).id;
     const sources = try duels.compilePresentationSources(io, allocator, image, entries);
     var families: std.ArrayList(art.FamilyArt) = .empty;
     var gauges: [sources.len]art.Gauge = undefined;
     for (sources, &gauges, 0..) |source, *gauge, i| {
-        gauge.* = try art.decodeGauge(allocator, source.raw);
+        gauge.* = try art.decodeGaugeForRelease(allocator, source.raw, release);
         if (i != 0 and !std.mem.eql(u8, std.mem.sliceAsBytes(gauges[0].pixels), std.mem.sliceAsBytes(gauge.pixels)))
             return error.SharedGaugePixelsChanged;
         for (source.families) |family| {

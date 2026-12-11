@@ -253,12 +253,53 @@ fn navigate(allocator: std.mem.Allocator, state: *journey.State, target_room: ?[
             if (wanderers == .try_another_approach) return error.UnreachableTile;
             const point = wandering_block orelse return error.UnreachableTile;
             // A resident can take several hundred field ticks to leave a narrow passage.
-            for (0..3600) |_| {
-                if (!wanderingResidentAt(state, point)) break;
+            // On a 1-tile bridge, Hero can also block a near_home resident's only way
+            // back inside its home radius; if waiting in place doesn't clear the block,
+            // step away from the blocked cell so the resident can walk past.
+            var cleared = false;
+            for (0..600) |_| {
+                if (!wanderingResidentAt(state, point)) {
+                    cleared = true;
+                    break;
+                }
                 _ = try state.tickWithFieldEvents(.{}, .{});
                 if (state.field_event != null) _ = try drainFieldEventCursor(state, choices, &choice_cursor);
                 if (state.mode != .field or state.party_selection != null or state.field_state.room != start_room_idx) break :route;
-            } else return error.UnreachableTile;
+            }
+            if (!cleared) {
+                for (0..6) |_| {
+                    const cur_x = state.field_state.x;
+                    const cur_y = state.field_state.y;
+                    var best_dir: ?field.Direction = null;
+                    var best_dist: u32 = @abs(cur_x - point.x) + @abs(cur_y - point.y);
+                    for (dx, dy, dirs) |ox, oy, dir| {
+                        const nx = cur_x + ox * 8;
+                        const ny = cur_y + oy * 8;
+                        const scenery = if (state.field_state.room_scenery) |*value| value else null;
+                        if (!room.canStandWithScenery(scenery, nx, ny)) continue;
+                        if (wanderingResidentAt(state, .{ .x = nx, .y = ny })) continue;
+                        const is_exit = for (room.exits) |ex| {
+                            if (nx >= ex.x and nx < ex.x + ex.w and ny >= ex.y and ny < ex.y + ex.h) break true;
+                        } else false;
+                        if (is_exit) continue;
+                        const dist = @abs(nx - point.x) + @abs(ny - point.y);
+                        if (dist > best_dist) {
+                            best_dist = dist;
+                            best_dir = dir;
+                        }
+                    }
+                    if (best_dir) |dir| {
+                        _ = try walkStep(state, dir, choices, &choice_cursor);
+                        if (state.mode != .field or state.party_selection != null or state.field_state.room != start_room_idx) break :route;
+                    } else break;
+                }
+                for (0..12000) |_| {
+                    if (!wanderingResidentAt(state, point)) break;
+                    _ = try state.tickWithFieldEvents(.{}, .{});
+                    if (state.field_event != null) _ = try drainFieldEventCursor(state, choices, &choice_cursor);
+                    if (state.mode != .field or state.party_selection != null or state.field_state.room != start_room_idx) break :route;
+                } else return error.UnreachableTile;
+            }
             @memset(blocked, .empty);
             wandering_block = null;
             continue;
@@ -336,7 +377,7 @@ pub fn talkToResident(allocator: std.mem.Allocator, state: *journey.State, entit
     const program = binding.population.entities[entity].event.program_id orelse return error.MissingResidentInteraction;
     const room = state.package.rooms[state.field_state.room];
     const visit = rooms.settledForVisit(binding, state.field_state.room_entries) orelse return error.MissingResidentInteraction;
-    for (0..16) |_| {
+    for (0..64) |_| {
         const point = binding.interactionPosition(entity, &visit.state) orelse return error.MissingResidentInteraction;
         for (std.enums.values(field.Direction)) |direction| {
             const player = .{ .x = state.field_state.x, .y = state.field_state.y, .facing = direction };
@@ -348,6 +389,7 @@ pub fn talkToResident(allocator: std.mem.Allocator, state: *journey.State, entit
                 return;
             }
         }
+        var moved = false;
         for (std.enums.values(field.Direction)) |direction| {
             const offset = state.package.interaction_offsets[@backingInt(direction)];
             const x = point.x - offset.x;
@@ -358,8 +400,10 @@ pub fn talkToResident(allocator: std.mem.Allocator, state: *journey.State, entit
                 error.UnreachableTile => continue,
                 else => return err,
             };
+            moved = true;
             break;
         }
+        if (!moved) _ = try state.tickWithFieldEvents(.{}, .{});
     }
     return error.UnreachableResident;
 }

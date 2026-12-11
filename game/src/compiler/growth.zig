@@ -101,7 +101,7 @@ pub fn compileFromImages(main_body: []const u8, slus_body: []const u8) !content.
 }
 
 pub fn compileForLayout(main_body: []const u8, slus_body: []const u8, layout: ps1.MainLayout) !content.GrowthTables {
-    return compileTables(main_body, slus_body, Layout.fromMain(layout));
+    return compileTables(main_body, slus_body, try Layout.forRelease(layout.id));
 }
 
 pub fn compileTables(main_body: []const u8, slus_body: []const u8, layout: Layout) !content.GrowthTables {

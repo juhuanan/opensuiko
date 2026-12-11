@@ -29,6 +29,24 @@ pub const PlayResource = struct {
     size: u64,
     sha256: [64]u8,
     header: [32]u8,
+    release: ps1.Id = .north_america_1_1,
+
+    /// Japanese `04_PLAY` headers allocate 8 bytes for the character name
+    /// (`header[1..9]`) instead of the 9-byte western field (`header[1..10]`),
+    /// shifting `character_type`, `equipment_kind_mask`, and
+    /// `allowed_restricted_runes` down by one byte.
+    pub fn characterType(self: PlayResource) u8 {
+        return self.header[if (self.release == .japan_1_1) 9 else 10];
+    }
+
+    pub fn equipmentKindMask(self: PlayResource) u8 {
+        return self.header[if (self.release == .japan_1_1) 10 else 11];
+    }
+
+    pub fn allowedRestrictedRunes(self: PlayResource) [8]u8 {
+        const start: usize = if (self.release == .japan_1_1) 11 else 12;
+        return self.header[start..][0..8].*;
+    }
 };
 
 pub const ExeImage = struct {
@@ -260,6 +278,7 @@ pub fn loadPlayResourcesForRelease(io: std.Io, allocator: std.mem.Allocator, ima
             .size = entry.size,
             .sha256 = sha256Hex(data),
             .header = header,
+            .release = release,
         });
     }
     return out.toOwnedSlice(allocator);
@@ -290,9 +309,15 @@ pub fn nameAt(allocator: std.mem.Allocator, body: []const u8, base: u32, va: u32
     if (start >= body.len or !text.isTextByte(body[start])) return null;
     var end = start;
     while (end < start + limit and end < body.len and text.isTextByte(body[end])) end += 1;
-    if (end >= start + limit or end >= body.len or body[end] != 0 or end - start < 3) return null;
-    const decoded = try text.decodeText(allocator, body, start);
-    if (decoded.len == 0 or !std.ascii.isAlphanumeric(decoded[0])) {
+    const min_raw: usize = if (text.active_charmap != null) 1 else 3;
+    if (end >= start + limit or end >= body.len or body[end] != 0 or end - start < min_raw) return null;
+    const raw_decoded = try text.decodeText(allocator, body, start);
+    const decoded = if (text.active_charmap != null) blk: {
+        defer allocator.free(raw_decoded);
+        break :blk try allocator.dupe(u8, std.mem.trimEnd(u8, raw_decoded, " \t\r\n"));
+    } else raw_decoded;
+    const valid_first = decoded.len > 0 and (std.ascii.isAlphanumeric(decoded[0]) or (text.active_charmap != null and decoded[0] >= 0xC0));
+    if (!valid_first or (text.active_charmap != null and decoded.len < 2)) {
         allocator.free(decoded);
         return null;
     }
@@ -311,9 +336,17 @@ pub fn literalAt(allocator: std.mem.Allocator, body: []const u8, base: u32, va: 
     while (trimmed.len > 0 and std.ascii.isWhitespace(trimmed[trimmed.len - 1])) {
         trimmed = trimmed[0 .. trimmed.len - 1];
     }
-    if (trimmed.len < 3 or !std.ascii.isAlphanumeric(trimmed[0])) return null;
-    for (trimmed) |c| {
-        if (c < 0x20 or c > 0x7E) return null;
+    const valid_first = trimmed.len >= 3 and (std.ascii.isAlphanumeric(trimmed[0]) or (text.active_charmap != null and trimmed[0] >= 0xC0));
+    if (!valid_first) return null;
+    if (text.active_charmap != null) {
+        if (!std.unicode.utf8ValidateSlice(trimmed)) return null;
+        for (trimmed) |c| {
+            if (c < 0x20 or c == 0x7F) return null;
+        }
+    } else {
+        for (trimmed) |c| {
+            if (c < 0x20 or c > 0x7E) return null;
+        }
     }
     return try allocator.dupe(u8, trimmed);
 }

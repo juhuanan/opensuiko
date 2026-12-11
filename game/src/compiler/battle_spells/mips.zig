@@ -13,6 +13,45 @@ pub const Image = struct {
 
     pub fn mapReadVa(self: Image, address: u32) u32 {
         if (self.layout.id == .north_america_1_1) return address;
+        if (self.layout.id == .japan_1_1) {
+            return switch (address) {
+                0x800C0800...0x800C2FFF => self.layout.earlyTable(address),
+                0x800E0000...0x800E37FF => self.layout.midBattleCode(address),
+                0x800E3800...0x800E7FFF => address + 0x5844,
+                0x800E8000...0x800FEE8F => address + 0x5ED0,
+                0x800FEE90...0x800FF174 => address + 0x5EE4,
+                0x800FF860...0x800FFCBC => address + 0x5EF8,
+                0x800FFD40 => address + 0x5F0C,
+                0x80101130...0x80101EB0 => address + 0x5F34,
+                0x801042F4...0x8010433C => address + 0x5F84,
+                0x80104EC4...0x80104F10 => address + 0x5FAC,
+                0x801063D0...0x80106420 => address + 0x600C,
+                0x8010649C => address + 0x6034,
+                0x80106584...0x80106674 => address + 0x6084,
+                0x801073D0...0x801073E8 => address + 0x6140,
+                0x80107C60...0x80107D04 => address + 0x61A0,
+                0x8010AA3C...0x8010AA50 => address + 0x62B8,
+                0x8010B06C => address + 0x62E0,
+                0x8010C52C...0x8010C62C => address + 0x6368,
+                0x8010C7B0...0x8010C930 => address + 0x6390,
+                0x8010CFF0 => address + 0x63B8,
+                0x8010D4A4...0x8010D600 => address + 0x63E0,
+                0x8010DDC4...0x8010DFE8 => address + 0x6408,
+                0x8010E118...0x8010E288 => address + 0x6430,
+                0x8010EB20...0x8010EE6C => address + 0x6458,
+                0x8010EFB4...0x8010F440 => address + 0x6480,
+                0x80110A78...0x80110B2C => address + 0x6530,
+                0x801116F8 => address + 0x6594,
+                0x801120B0...0x80112194 => address + 0x65E4,
+                0x801127D4...0x80112AB4 => address + 0x6638,
+                0x80113A68...0x8012AFFF => address + 0x6688,
+                0x80140000...0x801639FF => self.layout.lateCode(address),
+                0x80163A00...0x801710FF => self.layout.data(address),
+                0x80171400...0x80171FFF => self.layout.lateData(address),
+                0x80172000...0x80176FFF => self.layout.sineData(address),
+                else => address,
+            };
+        }
         if (address >= 0x800E8000 and address < 0x8012B000) return self.layout.battleCode(address);
         if (address >= 0x80140000 and address < 0x80163A00) return self.layout.lateCode(address);
         if (address >= 0x800E0000 and address < 0x800E8000) return self.layout.midBattleCode(address);
@@ -23,9 +62,28 @@ pub const Image = struct {
         return address;
     }
 
+    pub fn matchesInitializer(self: Image, actual: u32, reference_va: u32) bool {
+        if (self.layout.id == .japan_1_1) return actual == self.mapReadVa(reference_va);
+        return actual == reference_va;
+    }
+
     pub fn normalizeAddr(self: Image, real: u32) u32 {
         if (self.layout.id == .north_america_1_1) return real;
         if (real == self.layout.battle_context_pointer) return 0x8017BE3C;
+        if (self.layout.id == .japan_1_1) {
+            const bss_lo = 0x80178400 + self.layout.bss_shift;
+            const bss_hi = 0x8017B800 + self.layout.bss_shift;
+            if (real >= bss_lo and real < bss_hi) return real - self.layout.bss_shift;
+            if (real >= 0x8016F000 + 0x1DAC and real <= 0x8016F100 + 0x1DAC) return real - 0x1DAC;
+            if (real >= 0x8016F101 + 0x1DA8 and real <= 0x8016F300 + 0x1DA8) return real - 0x1DA8;
+            if (real >= 0x8011CF00 + 0x6688 and real < 0x8012B000 + 0x6688) return real - 0x6688;
+            if (real >= 0x800E8000 + 0x5ED0 and real < 0x800FEAE8 + 0x5ED0) return real - 0x5ED0;
+            if (real == 0x800E3820 + 0x5844) return 0x800E3820;
+            if (real >= 0x800E0000 + 0x5850 and real < 0x800E3800 + 0x5850) return real - 0x5850;
+            if (real == 0x800C2DC0 + 0x60) return 0x800C2DC0;
+            // Leave JP spell callback addresses, camera blocks, and jump tables in real VA space.
+            return real;
+        }
         const bss_lo = 0x80178400 + self.layout.bss_shift;
         const bss_hi = 0x8017B800 + self.layout.bss_shift;
         if (real >= bss_lo and real < bss_hi) return real - self.layout.bss_shift;
@@ -50,6 +108,9 @@ pub const Image = struct {
     pub fn matchesWord(self: Image, address: u32, expected: u32) !bool {
         const got = try self.word(address);
         if (self.layout.id == .north_america_1_1) return got == expected;
+        if (self.layout.id == .japan_1_1 and address == 0x80106584 and expected == 0x1C400088) {
+            return got == 0x1C4000A6;
+        }
         if ((expected >> 26) == 3) {
             if ((got >> 26) != 3) return false;
             return self.normalizeAddr(jumpTarget(self.mapReadVa(address), got)) == jumpTarget(address, expected);
@@ -57,12 +118,20 @@ pub const Image = struct {
         return got == expected;
     }
 
-    pub fn word(self: Image, address: u32) !u32 {
-        const real = self.mapReadVa(address);
+    pub fn rawWord(self: Image, real: u32) !u32 {
         if (real < self.base or real % 4 != 0) return error.InvalidMainAddress;
         const offset: usize = real - self.base;
         if (offset > self.body.len or self.body.len - offset < 4) return error.InvalidMainAddress;
         return std.mem.readInt(u32, self.body[offset..][0..4], .little);
+    }
+
+    pub fn codeWord(self: Image, pc: u32) !u32 {
+        if (self.layout.id == .japan_1_1) return self.rawWord(pc);
+        return self.word(pc);
+    }
+
+    pub fn word(self: Image, address: u32) !u32 {
+        return self.rawWord(self.mapReadVa(address));
     }
 
     const Store = struct { pc: u32, width: u8, offset: i32, base_reg: u5 };
@@ -71,7 +140,7 @@ pub const Image = struct {
     pub fn storeAtSite(self: Image, pc: u32) !?Store {
         for (0..2) |i| {
             const address = std.math.add(u32, pc, @intCast(i * 4)) catch return error.InvalidMainAddress;
-            const word_value = try self.word(address);
+            const word_value = try self.codeWord(address);
             const width: u8 = switch (word_value >> 26) {
                 40 => 8,
                 41 => 16,
@@ -91,8 +160,8 @@ pub const Image = struct {
         const limit: u32 = @intCast(@min(@as(u64, start) + 0x6000, @as(u64, self.base) + self.body.len - 4));
         var pc = start;
         while (pc < limit) : (pc += 4) {
-            if (try self.word(pc) == 0x03E00008) {
-                _ = try self.word(pc + 4);
+            if (try self.codeWord(pc) == 0x03E00008) {
+                _ = try self.codeWord(pc + 4);
                 return pc + 8;
             }
         }
@@ -445,7 +514,7 @@ pub const Analysis = struct {
             self.before[sidx] = state;
 
             var regs = state;
-            const w = try image.word(pc);
+            const w = try image.codeWord(pc);
             const op: u8 = @intCast(w >> 26);
             const fn_code: u8 = @intCast(w & 63);
             const rs: u5 = @truncate(w >> 21);
@@ -499,10 +568,12 @@ pub const Analysis = struct {
                         out_edge_len = 2;
                     }
                 } else if (op == 2) {
-                    out_edges[0] = image.normalizeAddr(jumpTarget(image.mapReadVa(pc), w));
+                    const real_pc = if (image.layout.id == .japan_1_1) pc else image.mapReadVa(pc);
+                    out_edges[0] = image.normalizeAddr(jumpTarget(real_pc, w));
                     out_edge_len = 1;
                 } else if (op == 3 or (op == 0 and fn_code == 9)) {
-                    const target_addr = if (op == 3) image.normalizeAddr(jumpTarget(image.mapReadVa(pc), w)) else blk: {
+                    const real_pc = if (image.layout.id == .japan_1_1) pc else image.mapReadVa(pc);
+                    const target_addr = if (op == 3) image.normalizeAddr(jumpTarget(real_pc, w)) else blk: {
                         const tv = state[rs];
                         break :blk if (tv == .int_lit) image.normalizeAddr(@as(u32, @bitCast(tv.int_lit))) else null;
                     };
@@ -620,7 +691,7 @@ pub const Analysis = struct {
         events: *std.ArrayList(Event),
         propagate_hilo: bool,
     ) !void {
-        const w = try self.image.word(pc);
+        const w = try self.image.codeWord(pc);
         const op: u8 = @intCast(w >> 26);
         const rs: u5 = @truncate(w >> 21);
         const rt: u5 = @truncate(w >> 16);

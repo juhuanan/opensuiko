@@ -1,6 +1,7 @@
 //! War text table/layout admission over the shared game text codec. The
 //! script inventory is a parity-only corpus filter, not event execution.
 const std = @import("std");
+const japanese_text = @import("japanese_text.zig");
 const source = @import("war_source.zig");
 const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
@@ -17,6 +18,18 @@ const ui_anchors = [_][]const u8{
     "\x14\x19\x15\x14\x10\x19\x1e\x10\x12\x11\x24\x24\x1c\x15\x56", // died in battle.
     "\x27\x11\x23\x10\x27\x1f\x25\x1e\x14\x15\x14\x56", // was wounded.
 };
+const jp_roster_anchor = "\xf8\x00\x87\x02\x83\x02\xbf\x00\xdc\x00\xcd\x00\xdc\x00\x00\x00"; // 解放軍リーダー
+const jp_ui_anchors = [_][]const u8{
+    "\x7a\x01\xdb\x01", // 結果
+    "\x54\x00\x6d\x00\x73\x00\x47\x00", // そんがい
+    "\xf8\x00\x87\x02\x83\x02", // 解放軍
+    "\x85\x02\xf9\x00\x83\x02", // 帝国軍
+    "\x77\x00\x98\x01\x0c\x02\x51\x00\x64\x00\x52\x00\xe5\x00", // ご報告します。
+    "\x73\x00\x01\x01\x1d\x01\x51\x00\x64\x00\x51\x00\x55\x00\xe5\x00", // が戦死しました。
+    "\x73\x00\x75\x01\x48\x02\x51\x00\x64\x00\x51\x00\x55\x00\xe5\x00", // が負傷しました。
+};
+const jp_roster_stride = 16;
+const jp_quote_stride = 44;
 const roster_stride = 25;
 const quote_stride = 50;
 const window_len = 0x400;
@@ -39,8 +52,12 @@ pub fn attackRows(allocator: Allocator, overlay: source.Overlay) ![]const Attack
     const rows = try allocator.alloc(Attack, overlay.contract.attack_count);
     for (rows, 0..) |*row, i| {
         const offset = overlay.contract.attack_offset + i * attack_stride;
-        const name_at = try source.offset(raw, try read(u32, raw, offset + 4));
-        const name = try text.decodeText(allocator, raw[0..@min(name_at + 64, raw.len)], name_at);
+        const name_at_raw = try source.offset(raw, try read(u32, raw, offset + 4));
+        const name_at = if (text.active_pal_translation == .french and raw[name_at_raw] == 0 and name_at_raw + 1 < raw.len) name_at_raw + 1 else name_at_raw;
+        const name = if (overlay.release == .japan_1_1)
+            try japanese_text.decode(allocator, raw[name_at..@min(name_at + 64, raw.len)], .little_endian_u16)
+        else
+            try text.decodeText(allocator, raw[0..@min(name_at + 64, raw.len)], name_at);
         if (name.len == 0 or std.mem.indexOf(u8, name, "\\x") != null) return error.InvalidWarAttackName;
         row.* = .{
             .offset = offset,
@@ -167,9 +184,43 @@ fn scriptLines(allocator: Allocator, raw: []const u8) ![]const Line {
     return lines.toOwnedSlice(allocator);
 }
 
+fn jpTableText(allocator: Allocator, raw: []const u8, offset: usize, comptime stride: usize) ![]const u8 {
+    const record = try source.bytes(raw, offset, stride);
+    if (record[0] == 0 and record[1] == 0) return error.EmptyWarTextRecord;
+    var terminated: [stride + 2]u8 = @splat(0);
+    @memcpy(terminated[0..stride], record);
+    return japanese_text.decode(allocator, &terminated, .little_endian_u16);
+}
+
 pub fn decode(allocator: Allocator, overlay: source.Overlay) !Fields {
     const raw = overlay.raw;
-    const first = std.mem.indexOf(u8, raw, roster_anchor) orelse return error.WarRosterAnchorMissing;
+    if (overlay.release == .japan_1_1) {
+        const first = std.mem.indexOf(u8, raw, jp_roster_anchor) orelse return error.WarRosterAnchorMissing;
+        var fields: Fields = undefined;
+        for (&fields.roster, 0..) |*row, i| {
+            const offset = first + i * jp_roster_stride;
+            row.* = .{ .offset = offset, .name = try jpTableText(allocator, raw, offset, jp_roster_stride) };
+        }
+        for (&fields.quotes, 0..) |*row, i| {
+            const offset = first + fields.roster.len * jp_roster_stride + i * jp_quote_stride;
+            row.* = .{ .offset = offset, .text = try jpTableText(allocator, raw, offset, jp_quote_stride) };
+        }
+        for (&fields.ui, jp_ui_anchors) |*row, anchor| {
+            const offset = std.mem.indexOf(u8, raw, anchor) orelse return error.WarUiAnchorMissing;
+            var terminated: [64]u8 = @splat(0);
+            @memcpy(terminated[0..anchor.len], raw[offset..][0..anchor.len]);
+            row.* = .{ .offset = offset, .text = try japanese_text.decode(allocator, terminated[0 .. anchor.len + 2], .little_endian_u16) };
+        }
+        fields.attacks = try attackRows(allocator, overlay);
+        fields.script = &.{};
+        return fields;
+    }
+    const active_roster_anchor: []const u8 = if (text.active_pal_translation) |tr| switch (tr) {
+        .german => "\x35\x1f\x1d\x1d\xd7\x14\xd7\xba\xdb\xc7\xe2\xbd",
+        .spanish => "\x3e\x94\x91\x92\x83\x95\x10\x86\x87\x8e\x10\x31\x87\x90\x87\x94\x83\x8e",
+        .french => "\x31\x22\x1f\x25\x20\x15\x10\x2d\x1f\x1d\x1d\x11\x1e\x14\x11\x1e\x24",
+    } else roster_anchor;
+    const first = std.mem.indexOf(u8, raw, active_roster_anchor) orelse return error.WarRosterAnchorMissing;
     var fields: Fields = undefined;
     for (&fields.roster, 0..) |*row, i| {
         const offset = first + i * roster_stride;
@@ -179,12 +230,27 @@ pub fn decode(allocator: Allocator, overlay: source.Overlay) !Fields {
         const offset = first + fields.roster.len * roster_stride + i * quote_stride;
         row.* = .{ .offset = offset, .text = try tableText(allocator, raw, offset, quote_stride) };
     }
-    for (&fields.ui, ui_anchors) |*row, anchor| {
-        const offset = std.mem.indexOf(u8, raw, anchor) orelse return error.WarUiAnchorMissing;
-        row.* = .{ .offset = offset, .text = try text.decodeText(allocator, raw[offset..][0..anchor.len], 0) };
+    if (text.active_pal_translation) |tr| {
+        const ui0_anchor: []const u8 = switch (tr) {
+            .german => "\x3d\x13\x18\x11\xce\x1e\xda\x22",
+            .spanish => "\x2e\x83\x96\x91\x95",
+            .french => "\x3c\x11\x20\x20\x1f\x22\x24",
+        };
+        const ui0_off = std.mem.indexOf(u8, raw, ui0_anchor) orelse return error.WarUiAnchorMissing;
+        const deltas = [_]usize{ 0x00, 0x08, 0x10, 0x20, 0x30, 0x44, 0x54 };
+        const caps = [_]usize{ 8, 8, 16, 16, 20, 16, 16 };
+        for (&fields.ui, deltas, caps) |*row, delta, cap| {
+            const offset = ui0_off + delta;
+            row.* = .{ .offset = offset, .text = try tableText(allocator, raw, offset, cap) };
+        }
+    } else {
+        for (&fields.ui, ui_anchors) |*row, anchor| {
+            const offset = std.mem.indexOf(u8, raw, anchor) orelse return error.WarUiAnchorMissing;
+            row.* = .{ .offset = offset, .text = try text.decodeText(allocator, raw[offset..][0..anchor.len], 0) };
+        }
     }
     fields.attacks = try attackRows(allocator, overlay);
-    fields.script = try scriptLines(allocator, raw);
+    fields.script = if (text.active_pal_translation != null) &.{} else try scriptLines(allocator, raw);
     return fields;
 }
 

@@ -4,6 +4,7 @@ const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
+const text = @import("../text.zig");
 const command_builder = @import("../field_command_builder.zig");
 const CommandBuilder = command_builder.Builder;
 const CommandList = std.ArrayList(CommandBuilder);
@@ -342,9 +343,13 @@ pub fn gregminsterMusterStage(raw: []const u8) bool {
 }
 
 pub fn gregminsterMusterSelector(data: []const u8) bool {
-    return ((graphCallback(data, 7) catch return false) orelse return false) == 0x7C and
-        callbackWords(data, 0x90, &.{ 0x244200E8, 0xAC820498, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x3404005C }) and
-        callbackWords(data, 0x230, &.{ 0x3C058005, 0x24A52B60, 0x0040F809 });
+    const cb = (graphCallback(data, 7) catch return false) orelse return false;
+    if (cb == 0x7C) {
+        return callbackWords(data, 0x90, &.{ 0x244200E8, 0xAC820498, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x3404005C }) and
+            callbackWords(data, 0x230, &.{ 0x3C058005, 0x24A52B60, 0x0040F809 });
+    }
+    return cb == 0x17E0 and
+        callbackWords(data, 0x17F4, &.{ 0x24421860, 0xAC8204D4, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x34040068 });
 }
 
 pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, entities: []const region.Entity, entity: region.Entity, width: usize, height: usize, scenery: ?u16, conditional_staging: bool) !?InitEffects {
@@ -949,7 +954,9 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
         std.mem.startsWith(u8, sourceTail(data, entities[3].stream_offsets[2]), &.{ 0x41, 7, 0x41, 0x54, 3, 28, 21, 59, 0xFD }) and
         std.mem.startsWith(u8, sourceTail(data, entities[8].stream_offsets[0]), &.{ 8, 13, 8, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[8].stream_offsets[1]), &.{ 5, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[2]), &.{ 0, 0, 10, 10, 10, 1, 4, 0, 0, 2, 1, 0, 0xFD }))
+        (std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[2]), &.{ 0, 0, 10, 10, 10, 1, 4, 0, 0, 2, 1, 0, 0xFD }) or
+            (text.active_pal_translation == .german and
+                std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[2]), &.{ 0, 0, 12, 10, 4, 1, 4, 0, 0, 2, 1, 0, 0xFD }))))
     {
         for (entities[4..8]) |chest| {
             if (discoveredChest(data, chest) == null) return null;
@@ -1005,7 +1012,8 @@ pub fn kakuStagehand(data: []const u8, entity: region.Entity) bool {
     return entity.flags == 0x0504 and entity.id == 180 and
         std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[0]), &.{ 8, 43, 32, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 37, 128, 5, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 10, 10, 13 });
+        (std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 10, 10, 13 }) or
+            (text.active_pal_translation == .german and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 8, 11, 14 })));
 }
 
 pub fn ruinedCapitalCouncil(raw: []const u8) bool {

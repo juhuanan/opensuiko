@@ -168,12 +168,70 @@ pub fn decodeStrict(allocator: std.mem.Allocator, payload: []const u8) (Error ||
     return decoded.output;
 }
 
+/// Decode Twisted Phoenix's German PAL LZSS variant (hooked at SLES_005.27
+/// 0x800563CC..0x800564D8 for containers whose u32 header is 0x00408000).
+fn decodeTwistedPhoenix(allocator: std.mem.Allocator, blob: []const u8, offset: usize) (Error || std.mem.Allocator.Error)!Container {
+    const out_size: usize = 0x4000;
+    var out = try allocator.alloc(u8, out_size);
+    errdefer allocator.free(out);
+    var src = offset + 4;
+    var dst: usize = 0;
+    if (src >= blob.len) return error.Truncation;
+    var flags: u16 = @as(u16, blob[src]) | 0xFF00;
+    src += 1;
+    while (dst < out_size) {
+        if ((flags & 0x0100) == 0) {
+            if (src >= blob.len) return error.Truncation;
+            flags = @as(u16, blob[src]) | 0xFF00;
+            src += 1;
+        }
+        const bit = flags & 1;
+        flags >>= 1;
+        if (src >= blob.len) return error.Truncation;
+        const a3 = blob[src];
+        src += 1;
+        if (bit == 0) {
+            out[dst] = a3;
+            dst += 1;
+        } else {
+            const kind = a3 & 0xC0;
+            if (kind == 0x00 or kind == 0x40) {
+                const count: usize = @as(usize, a3 & 0x1F) + 3;
+                if (src >= blob.len) return error.Truncation;
+                const dist: usize = ((@as(usize, a3) << 3) & 0xFF00) | blob[src];
+                src += 1;
+                if (dist == 0 or dist > dst or dst + count > out_size) return error.Truncation;
+                for (0..count) |_| {
+                    out[dst] = out[dst - dist];
+                    dst += 1;
+                }
+            } else if (kind == 0x80) {
+                const count: usize = @as(usize, a3 >> 4) - 6;
+                const dist: usize = a3 & 0x0F;
+                if (dist == 0 or dist > dst or dst + count > out_size) return error.Truncation;
+                for (0..count) |_| {
+                    out[dst] = out[dst - dist];
+                    dst += 1;
+                }
+            } else {
+                const count: usize = @as(usize, a3) - 0xB8;
+                if (src + count > blob.len or dst + count > out_size) return error.Truncation;
+                @memcpy(out[dst..][0..count], blob[src..][0..count]);
+                src += count;
+                dst += count;
+            }
+        }
+    }
+    return .{ .output = out, .used = src - offset };
+}
+
 /// Decode a `[u32 LE comp_len][comp_len bytes payload]` container at
 /// `offset`. Honors the compressed-length field and requires full
 /// consumption of that region. Returns output and `4 + comp_len`.
 pub fn decodeContainer(allocator: std.mem.Allocator, blob: []const u8, offset: usize) (Error || std.mem.Allocator.Error)!Container {
     if (offset + 4 > blob.len) return error.Truncation;
     const comp_len: usize = std.mem.readInt(u32, blob[offset..][0..4], .little);
+    if (comp_len == 0x00408000) return decodeTwistedPhoenix(allocator, blob, offset);
     const start = offset + 4;
     if (start + comp_len > blob.len) return error.Truncation;
     const output = try decodeStrict(allocator, blob[start .. start + comp_len]);

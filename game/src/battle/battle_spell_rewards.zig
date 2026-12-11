@@ -28,7 +28,8 @@ pub fn spellValid(self: *const State, spell: systems.Spell, target: usize) bool 
 pub fn spellRuleIndex(self: *const State, host: *const battle_host_systems.Host, spell_index: usize) ?usize {
     const catalogue = self.content.systems orelse return null;
     if (spell_index >= catalogue.spells.len) return null;
-    return host.spellIndexForName(catalogue.spells[spell_index].name);
+    const spell = catalogue.spells[spell_index];
+    return host.spellIndexForId(spell.id) orelse host.spellIndexForName(spell.name);
 }
 
 pub fn runeSpells(self: *const State, host: *const battle_host_systems.Host, member: usize) [4]?usize {

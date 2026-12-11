@@ -108,6 +108,7 @@ const span_rules = [_]SpanRule{
     .{ .prefix = &.{ 0x41, 0x59, 9, 0xD5, 1 }, .len = 0x233, .scene = .late_village_arrival },
     .{ .prefix = &.{ 9, 0xD5, 2, 0x10, 23, 45 }, .len = 0x142, .scene = .late_village_choice },
     .{ .prefix = &.{ 0x41, 0x96, 0, 0, 10, 11, 12, 1 }, .len = 0x17, .scene = .late_village_reply },
+    .{ .prefix = &.{ 0x41, 0x96, 0, 0, 11, 11, 8, 1 }, .len = 0x17, .scene = .late_village_reply },
     .{ .prefix = &.{ 9, 0xD2, 1, 9, 0xD2, 2, 0x3D }, .len = 0x51, .scene = .tigerwolf_terrace },
     .{ .prefix = &.{ 9, 0xD2, 4, 0x10, 32, 23 }, .len = 0xD4, .scene = .tigerwolf_meeting },
     .{ .prefix = &.{ 9, 0xD2, 8, 0x42, 0x13 }, .len = 0xED, .scene = .tigerwolf_flight },

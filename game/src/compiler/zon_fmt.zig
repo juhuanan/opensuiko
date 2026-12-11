@@ -35,7 +35,6 @@ pub fn parseFromSliceLeaky(comptime T: type, arena: std.mem.Allocator, bytes: []
 }
 
 fn parseFromSliceLeakyWithGpa(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
-    @setEvalBranchQuota(1_000_000); // Same nested-wire budget as the strict runtime reader.
     const source = try arena.dupeSentinel(u8, bytes, 0);
     var diagnostics: std.zon.parse.Diagnostics = undefined;
     return std.zon.parse.fromSlice(T, .{
@@ -48,10 +47,16 @@ fn parseFromSliceLeakyWithGpa(comptime T: type, gpa: std.mem.Allocator, arena: s
 }
 
 pub fn stringifyAlloc(allocator: std.mem.Allocator, value: anytype) ![]u8 {
+    return stringifyAllocOptions(allocator, value, .{});
+}
+
+/// Omitting whitespace and omitting defaulted fields are separate choices:
+/// anonymous producer literals can be required fields on the runtime wire.
+pub fn stringifyAllocOptions(allocator: std.mem.Allocator, value: anytype, options: std.zon.stringify.SerializeOptions) ![]u8 {
     @setEvalBranchQuota(1_000_000);
     var aw: std.Io.Writer.Allocating = .init(allocator);
     errdefer aw.deinit();
-    try std.zon.stringify.serializeArbitraryDepth(value, .{}, &aw.writer);
+    try std.zon.stringify.serializeArbitraryDepth(value, options, &aw.writer);
     try aw.writer.writeByte('\n');
     return aw.toOwnedSlice();
 }
@@ -70,12 +75,7 @@ pub fn stringifyDenseAlloc(allocator: std.mem.Allocator, value: anytype) ![]u8 {
 }
 
 fn stringifyOmittingDefaults(allocator: std.mem.Allocator, value: anytype, whitespace: bool) ![]u8 {
-    @setEvalBranchQuota(1_000_000);
-    var aw: std.Io.Writer.Allocating = .init(allocator);
-    errdefer aw.deinit();
-    try std.zon.stringify.serializeArbitraryDepth(value, .{ .emit_default_optional_fields = false, .whitespace = whitespace }, &aw.writer);
-    try aw.writer.writeByte('\n');
-    return aw.toOwnedSlice();
+    return stringifyAllocOptions(allocator, value, .{ .emit_default_optional_fields = false, .whitespace = whitespace });
 }
 
 pub fn sha256HexAlloc(allocator: std.mem.Allocator, data: []const u8) ![]const u8 {
@@ -109,4 +109,18 @@ test "parser accepts ZON arrays and integer literals for floats" {
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 2), parsed.value.points.len);
     try std.testing.expectEqual(@as(f32, -2), parsed.value.points[1].x);
+}
+
+test "dense explicit literals keep fields required by a different reader type" {
+    const a = std.testing.allocator;
+    const bytes = try stringifyAllocOptions(a, .{ .cid = @as(u8, 80), .member = .{ .id = "jowy" } }, .{
+        .whitespace = false,
+        .emit_default_optional_fields = true,
+    });
+    defer a.free(bytes);
+    const Reader = struct { cid: u8, member: struct { id: []const u8 } };
+    const result = try parseFromSlice(Reader, a, bytes, .{});
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 80), result.value.cid);
+    try std.testing.expectEqualStrings("jowy", result.value.member.id);
 }

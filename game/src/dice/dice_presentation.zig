@@ -77,8 +77,14 @@ pub const Packet = struct {
             for (message.tokens) |token| switch (token.kind) {
                 .glyph => {
                     const text = token.text orelse return error.InvalidDiceEntryText;
-                    if (text.len == 0 or text.len > 2 or token.value != null) return error.InvalidDiceEntryText;
-                    for (text) |byte| if (byte < 32 or byte > 126) return error.InvalidDiceEntryText;
+                    if (text.len == 0 or text.len > 4 or token.value != null or !std.unicode.utf8ValidateSlice(text)) return error.InvalidDiceEntryText;
+                    var chars = (std.unicode.Utf8View.init(text) catch return error.InvalidDiceEntryText).iterator();
+                    var count: usize = 0;
+                    while (chars.nextCodepoint()) |cp| {
+                        if (cp < 32 or (cp >= 127 and cp <= 159)) return error.InvalidDiceEntryText;
+                        count += 1;
+                    }
+                    if (count == 0 or count > 2) return error.InvalidDiceEntryText;
                 },
                 .newline, .page, .player_name => if (token.text != null or token.value != null) return error.InvalidDiceEntryText,
                 else => return error.InvalidDiceEntryText,

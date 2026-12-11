@@ -4,6 +4,7 @@ const std = @import("std");
 const war = @import("war_source.zig");
 const lzss = @import("lzss.zig");
 const identity = @import("identity.zig");
+const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 const Allocator = std.mem.Allocator;
 const read = war.read;
@@ -175,7 +176,12 @@ fn posePrefix(raw: []const u8, script: usize) !?Pose {
             },
             6, 7 => {
                 const expected: []const u8 = if (opcode == 6) "\x03" else "\x03\x01";
-                if (!std.mem.eql(u8, try war.bytes(raw, cursor, expected.len), expected)) return error.InvalidWarPoseText;
+                if (!std.mem.eql(u8, try war.bytes(raw, cursor, expected.len), expected)) {
+                    // Twisted Phoenix re-compressed the adjacent war LZSS blocks,
+                    // creating incidental in-range words in the width*height pose scan.
+                    if (text.active_pal_translation == .german) return null;
+                    return error.InvalidWarPoseText;
+                }
                 cursor += expected.len;
             },
             8 => {

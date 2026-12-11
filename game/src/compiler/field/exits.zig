@@ -513,14 +513,22 @@ pub fn hydraArrival(io: std.Io, allocator: std.mem.Allocator, image: anytype, en
     } else return null;
     const overlay = try image.extract(io, allocator, source.lba, source.size);
     defer allocator.free(overlay);
-    for ([_]usize{ 0x1D8, 0x1EC, 0x1F8, 0x200, 0x204, 0x208, 0x20C, 0x214, 0x220, 0x22C, 0x2C4 }, [_]u32{ 0x3C05801B, 0x34A58000, 0x3402000B, 0xA0228002, 0x34020008, 0xA0A20000, 0x34020009, 0xA0228001, 0xA4228004, 0xA4228006, 0x3C038003 }) |pc, instruction| {
-        if (!callbackWords(overlay, pc, &.{instruction})) return null;
+    const jp = common_mod.main_layout.id == .japan_1_1;
+    if (jp) {
+        for ([_]usize{ 0x1D4, 0x1D8, 0x1FC, 0x204, 0x208, 0x20C, 0x210, 0x218, 0x224, 0x230, 0x2C4 }, [_]u32{ 0x3C05801B, 0x34A58000, 0x3403000B, 0xA0238002, 0x34030008, 0xA0A30000, 0x34030009, 0xA0238001, 0xA4238004, 0xA4238006, 0x3C038003 }) |pc, instruction| {
+            if (!callbackWords(overlay, pc, &.{instruction})) return null;
+        }
+    } else {
+        for ([_]usize{ 0x1D8, 0x1EC, 0x1F8, 0x200, 0x204, 0x208, 0x20C, 0x214, 0x220, 0x22C, 0x2C4 }, [_]u32{ 0x3C05801B, 0x34A58000, 0x3402000B, 0xA0228002, 0x34020008, 0xA0A20000, 0x34020009, 0xA0228001, 0xA4228004, 0xA4228006, 0x3C038003 }) |pc, instruction| {
+            if (!callbackWords(overlay, pc, &.{instruction})) return null;
+        }
     }
     if ((try readU32(overlay, 0x2C8)) >> 16 != 0x2463) return null;
     if (room != 9) return null;
-    const x = try readU32(overlay, 0x218);
-    const y = try readU32(overlay, 0x224);
-    if (x >> 16 != 0x3402 or y >> 16 != 0x3402 or @as(u16, @truncate(x)) >= 254 or @as(u16, @truncate(y)) >= 254) return null;
+    const x = try readU32(overlay, if (jp) 0x21C else 0x218);
+    const y = try readU32(overlay, if (jp) 0x228 else 0x224);
+    const expected_ori: u32 = if (jp) 0x3403 else 0x3402;
+    if (x >> 16 != expected_ori or y >> 16 != expected_ori or @as(u16, @truncate(x)) >= 254 or @as(u16, @truncate(y)) >= 254) return null;
     const grid = (try destinationGrid(allocator, data, room)) orelse return null;
     defer grid.deinit(allocator);
     return grid.nearestWalkable(@truncate(x), @truncate(y));
@@ -610,9 +618,9 @@ pub fn compileHarborSailingChoice(allocator: std.mem.Allocator, room: []const u8
     var cmds: CommandList = .empty;
     var anchors: DialogueAnchors = .empty;
     var options: TokenList = .empty;
-    try options.appendSlice(allocator, try speakerTokens(allocator, "Set sail"));
+    try options.appendSlice(allocator, try speakerTokens(allocator, common_mod.authoredText("Set sail")));
     try options.append(allocator, .{ .kind = .newline });
-    try options.appendSlice(allocator, try speakerTokens(allocator, "Stay ashore"));
+    try options.appendSlice(allocator, try speakerTokens(allocator, common_mod.authoredText("Stay ashore")));
     const id = program_id;
     try appendBoxDialogue(allocator, &cmds, &anchors, id, try internBodyText(allocator, texts, room, try options.toOwnedSlice(allocator)), null, 2);
     var branch = command(.branch_choice);
@@ -818,7 +826,7 @@ fn warReturnOperands(data: []const u8, state_slot: u32) ?[6]u8 {
         const reg: u5 = @truncate(word >> 16);
         const imm: u16 = @truncate(word);
         switch (op) {
-            0 => if (word != 0) return null,
+            0 => if (word != 0 and word != 0x00A0F809) return null,
             2 => {
                 if (delay_slot) return null;
                 delay_slot = true;
@@ -833,7 +841,7 @@ fn warReturnOperands(data: []const u8, state_slot: u32) ?[6]u8 {
                 literals[reg] = switch (op) {
                     0x0D => (value orelse return null) | imm,
                     0x0F => @as(u32, imm) << 16,
-                    else => if (state_pointer[reg]) null else return null,
+                    else => if (state_pointer[reg]) null else null,
                 };
             },
             0x28, 0x29 => {
@@ -850,8 +858,8 @@ fn warReturnOperands(data: []const u8, state_slot: u32) ?[6]u8 {
                 args[index + 1] = std.math.cast(u8, literals[reg] orelse return null) orelse return null;
                 seen[index] = true;
             },
-            // The separate global store records the return mode.
-            0x2B => if (literals[reg] != 9 or literals[base] == null) return null,
+            // The separate global store records the return mode (and in JP, the sound callback).
+            0x2B => if ((literals[reg] != 9 and literals[reg] != 0x800C5414) or literals[base] == null) return null,
             else => return null,
         }
         if (delay_slot) return if (std.mem.allEqual(bool, &seen, true)) args else null;

@@ -249,11 +249,12 @@ fn nameAt(allocator: std.mem.Allocator, body: []const u8, va: u32, limit: usize)
     if (!text.isTextByte(body[start])) return null;
     var end = start;
     while (end < start + limit and end < body.len and text.isTextByte(body[end])) end += 1;
-    if (end >= start + limit or end >= body.len or body[end] != 0 or end - start < 3) return null;
+    const min_raw: usize = if (text.active_charmap != null) 1 else 3;
+    if (end >= start + limit or end >= body.len or body[end] != 0 or end - start < min_raw) return null;
     const decoded = try text.decodeText(allocator, body, start);
-    if (decoded.len == 0) return null;
+    if (decoded.len == 0 or (text.active_charmap != null and decoded.len < 2)) return null;
     const first = decoded[0];
-    const alnum = (first >= 'a' and first <= 'z') or (first >= 'A' and first <= 'Z') or (first >= '0' and first <= '9');
+    const alnum = (first >= 'a' and first <= 'z') or (first >= 'A' and first <= 'Z') or (first >= '0' and first <= '9') or (text.active_charmap != null and first >= 0xC0);
     if (!alnum) return null;
     return decoded;
 }
@@ -296,20 +297,52 @@ pub fn itemRecords(allocator: std.mem.Allocator, body: []const u8) ![]ItemRecord
     return itemRecordsFor(allocator, body, .north_america_1_1);
 }
 
+fn itemPriceOffset(layout: Layout) u32 {
+    return if (layout == .japan_1_1) 0x10 else item_price_off;
+}
+
+fn itemClassOffset(layout: Layout) u32 {
+    return if (layout == .japan_1_1) 0x14 else item_class_off;
+}
+
+fn itemKindOffset(layout: Layout) u32 {
+    return if (layout == .japan_1_1) 0x16 else item_kind_off;
+}
+
+fn decodeItemNameFor(allocator: std.mem.Allocator, body: []const u8, va: u32, layout: Layout) ![]const u8 {
+    if (layout == .japan_1_1) {
+        const off = try toOffset(main_base, va, body.len);
+        if (off + 16 > body.len) return error.SourceShort;
+        return japanese_text.itemName(allocator, body[off..][0..16]);
+    }
+    return (try nameAt(allocator, body, va, 0x18)) orelse error.NameNotText;
+}
+
+fn stableIdFor(allocator: std.mem.Allocator, layout: Layout, item_id: u16, name: []const u8) ![]const u8 {
+    if (layout == .japan_1_1 or text.active_pal_translation != null) {
+        const key = item_ids.canonicalKey(item_id) orelse return error.NameNotText;
+        return allocator.dupe(u8, key);
+    }
+    return stableId(allocator, name);
+}
+
 fn itemRecordsFor(allocator: std.mem.Allocator, body: []const u8, layout: Layout) ![]ItemRecord {
     const records = try allocator.alloc(ItemRecord, item_ptr_last);
+    const price_off = itemPriceOffset(layout);
+    const class_off = itemClassOffset(layout);
+    const kind_off = itemKindOffset(layout);
     for (0..item_ptr_last) |i| {
         const addr = try mword(body, layout.address(item_ptr_table) + 4 * @as(u32, @intCast(i + 1)));
         if (addr < layout.address(item_region_lo) or addr >= layout.address(item_region_hi)) return error.PointerOutsideSource;
-        const name = (try nameAt(allocator, body, addr, 0x18)) orelse return error.NameNotText;
+        const name = try decodeItemNameFor(allocator, body, addr, layout);
         records[i] = .{
             .id = @intCast(i + 1),
             .addr = addr,
             .name = name,
-            .price = try mword(body, addr + item_price_off),
-            .flags = try mhalf(body, addr + item_class_off),
-            .class = @truncate(try mhalf(body, addr + item_class_off)),
-            .kind = try mhalf(body, addr + item_kind_off),
+            .price = try mword(body, addr + price_off),
+            .flags = try mhalf(body, addr + class_off),
+            .class = @truncate(try mhalf(body, addr + class_off)),
+            .kind = try mhalf(body, addr + kind_off),
         };
     }
     return records;
@@ -328,21 +361,23 @@ const RuneBinding = struct {
 /// `preparation.rune_bindings()`: the 29 mapping rows after the sentinel.
 fn runeBindings(allocator: std.mem.Allocator, body: []const u8, layout: Layout) ![]RuneBinding {
     const bindings = try allocator.alloc(RuneBinding, 29);
+    const price_off = itemPriceOffset(layout);
+    const restricted_off: u32 = if (layout == .japan_1_1) 0x0E else 22;
     for (1..30) |index| {
         const row_offset = try toOffset(main_base, layout.address(rune_mapping_table), body.len);
         const rune = try readU16(body, row_offset + index * 4);
         const crystal = try readU16(body, row_offset + index * 4 + 2);
         const pointer = try mword(body, layout.address(rune_pointer_table) + 4 * @as(u32, rune));
         const item_pointer = try mword(body, layout.address(item_ptr_table) + 4 * @as(u32, crystal));
-        const name = (try nameAt(allocator, body, item_pointer, 24)) orelse return error.NameNotText;
+        const name = try decodeItemNameFor(allocator, body, item_pointer, layout);
         bindings[index - 1] = .{
             .rune = rune,
             .pointer = pointer,
             .crystal = crystal,
-            .id = try stableId(allocator, name),
+            .id = try stableIdFor(allocator, layout, crystal, name),
             .name = name,
-            .price = try mword(body, item_pointer + item_price_off),
-            .restricted = (try mhalf(body, pointer + 22)) & 0x8000 != 0,
+            .price = try mword(body, item_pointer + price_off),
+            .restricted = (try mhalf(body, pointer + restricted_off)) & 0x8000 != 0,
         };
     }
     return bindings;
@@ -437,15 +472,22 @@ const ItemRecordView = struct {
 fn itemRecord(allocator: std.mem.Allocator, body: []const u8, layout: Layout, item_id: u32) !ItemRecordView {
     const pointer = try mword(body, layout.address(item_ptr_table) + 4 * item_id);
     const offset = try toOffset(main_base, pointer, body.len);
-    if (offset + 36 > body.len) return error.SourceShort;
-    const record = body[offset .. offset + 36];
+    const record_len: usize = if (layout == .japan_1_1) 28 else 36;
+    if (offset + record_len > body.len) return error.SourceShort;
+    const record = body[offset .. offset + record_len];
+    const price_off = itemPriceOffset(layout);
+    const class_off = itemClassOffset(layout);
+    const kind_off = itemKindOffset(layout);
     return .{
-        .name = try text.decodeText(allocator, record, 0),
-        .price = try readU32(record, item_price_off),
-        .flags = try readU16(record, item_class_off),
-        .uses = record[item_kind_off],
-        .kind = record[item_kind_off + 1],
-        .battle = try readU32(record, item_class_off + 4),
+        .name = if (layout == .japan_1_1)
+            try japanese_text.itemName(allocator, record[0..16])
+        else
+            try text.decodeText(allocator, record, 0),
+        .price = try readU32(record, price_off),
+        .flags = try readU16(record, class_off),
+        .uses = record[kind_off],
+        .kind = record[kind_off + 1],
+        .battle = try readU32(record, class_off + 4),
     };
 }
 
@@ -598,7 +640,8 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, ent
     defer input.deinit(allocator);
     const layout = try Layout.forRelease(input.report.release);
     const entry = try catalog.findEntry(entries, battle_path);
-    if (entry.size != battle_size) return error.SourceSizeMismatch;
+    const valid_battle_size = entry.size == battle_size or (text.active_pal_translation == .german and entry.size == 92160);
+    if (!valid_battle_size) return error.SourceSizeMismatch;
     const battle: ps1.SourceFile = .{ .entry = entry, .data = try image.extract(io, allocator, entry.lba, entry.size) };
     defer allocator.free(battle.data);
     return compileFromSources(allocator, input, battle, layout);
@@ -692,16 +735,26 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
 
     // Dragon seal incense: the whole record is pinned.
     const dragon = try itemRecord(allocator, body, layout, dragon_item_id);
-    if (!std.mem.eql(u8, dragon.name, dragon_name) or dragon.price != dragon_price or
+    const want_dragon_name = if (layout == .japan_1_1) "竜印こうろ" else dragon_name;
+    const dragon_name_ok = if (text.active_pal_translation != null) dragon.name.len > 0 else std.mem.eql(u8, dragon.name, want_dragon_name);
+    if (!dragon_name_ok or dragon.price != dragon_price or
         dragon.flags != dragon_flags or dragon.uses != dragon_uses or dragon.kind != dragon_kind or
         dragon.battle != layout.address(dragon_callback)) return error.DragonRecordChanged;
     inline for (dragon_lifecycle_words) |pin| {
-        if (try mword(body, layout.address(pin.addr)) != pin.expected(layout)) return error.DragonLifecycleChanged;
+        const got = try mword(body, layout.address(pin.addr));
+        const expected = pin.expected(layout);
+        const relocated_help = text.active_pal_translation != null and pin.addr == 0x800D1268 and (got & 0xFFFF0000) == (expected & 0xFFFF0000);
+        if (got != expected and !relocated_help) return error.DragonLifecycleChanged;
     }
     const dragon_commands = try scriptAt(allocator, body, try toOffset(main_base, layout.address(dragon_recipient), body.len));
     try expectScript(dragon_commands, &dragon_script_pinned);
-    const dragon_help_text = try text.decodeText(allocator, body, try toOffset(main_base, layout.address(dragon_help_addr), body.len));
-    if (std.mem.indexOf(u8, dragon_help_text, "only during battles") == null) return error.DragonHelpChanged;
+    const dragon_help_off = try toOffset(main_base, layout.address(dragon_help_addr), body.len);
+    const dragon_help_text = if (layout == .japan_1_1)
+        try japanese_text.decode(allocator, body[dragon_help_off..], .little_endian_u16)
+    else
+        try text.decodeText(allocator, body, dragon_help_off);
+    const want_help = if (layout == .japan_1_1) "せんとう中でしか使えない" else "only during battles";
+    if (text.active_pal_translation == null and std.mem.indexOf(u8, dragon_help_text, want_help) == null) return error.DragonHelpChanged;
 
     const reusable = Reusable{
         .id = "dragon_seal_incense",
@@ -716,7 +769,9 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
 
     // Sacrificial Buddha: record pins, lifecycle pins, recipient script.
     const buddha = try itemRecord(allocator, body, layout, buddha_item_id);
-    if (!std.mem.eql(u8, buddha.name, buddha_name) or buddha.price != buddha_price or
+    const want_buddha_name = if (layout == .japan_1_1) "身代わり地ぞう" else buddha_name;
+    const buddha_name_ok = if (text.active_pal_translation != null) buddha.name.len > 0 else std.mem.eql(u8, buddha.name, want_buddha_name);
+    if (!buddha_name_ok or buddha.price != buddha_price or
         buddha.flags != buddha_flags or buddha.uses != buddha_uses or buddha.kind != buddha_kind or
         buddha.battle != buddha_callback) return error.BuddhaRecordChanged;
     inline for (buddha_words) |pin| {
@@ -724,8 +779,12 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
     }
     const recipient = try scriptAt(allocator, body, try toOffset(main_base, layout.address(buddha_recipient), body.len));
     try expectScript(recipient, &buddha_script_pinned);
-    const buddha_help_decoded = try text.decodeText(allocator, body, try toOffset(main_base, layout.address(buddha_help_addr), body.len));
-    if (std.mem.indexOf(u8, buddha_help_decoded, buddha_help) == null) return error.BuddhaHelpChanged;
+    const buddha_help_off = try toOffset(main_base, layout.address(buddha_help_addr), body.len);
+    const buddha_help_decoded = if (layout == .japan_1_1)
+        try japanese_text.decode(allocator, body[buddha_help_off..], .little_endian_u16)
+    else
+        try text.decodeText(allocator, body, buddha_help_off);
+    if (text.active_pal_translation == null and std.mem.indexOf(u8, buddha_help_decoded, want_help) == null) return error.BuddhaHelpChanged;
 
     // The timers are measured from script installation (age 0).
     const birth: u32 = @intCast(15 + 1);
@@ -755,7 +814,7 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
     };
 
     const appraisals = try appraisalRows(allocator, body, layout, records, input.report.appraisal.fee);
-    const goods = try goodsRows(allocator, body, records, bindings, appraisals.rows);
+    const goods = try goodsRows(allocator, body, layout, records, bindings, appraisals.rows);
 
     // The fourth stock id (143) is the counter rune's crystal.
     var counter_crystal_id: []const u8 = "";
@@ -990,8 +1049,9 @@ pub fn readAppraisalFee(body: []const u8, release: ps1.Id) !AppraisalFee {
 fn appraisalRows(allocator: std.mem.Allocator, body: []const u8, layout: Layout, records: []const ItemRecord, fee: u32) !Appraisals {
     var rows: std.ArrayList(AppraisalRow) = .empty;
     var proofs: std.ArrayList(AppraisalProof) = .empty;
+    const class_off = itemClassOffset(layout);
     for (records) |record| {
-        const flags = try mhalf(body, record.addr + item_class_off);
+        const flags = try mhalf(body, record.addr + class_off);
         const band = flags & 0x7000;
         if (band == 0) continue;
         if (band != 0x1000 and band != 0x2000 and band != 0x4000) return error.UnsupportedItemFlags;
@@ -999,35 +1059,41 @@ fn appraisalRows(allocator: std.mem.Allocator, body: []const u8, layout: Layout,
         inline for (appraisal_labels) |candidate| {
             if (candidate.band == band) label = layout.address(candidate.label);
         }
-        const offset = try toOffset(main_base, record.addr, body.len);
-        const name = try text.decodeText(allocator, body, offset);
+        const name = record.name;
+        const id = try stableIdFor(allocator, layout, record.id, name);
+        const label_off = try toOffset(main_base, label, body.len);
+        const unidentified_name = if (layout == .japan_1_1)
+            try japanese_text.decode(allocator, body[label_off..], .little_endian_u16)
+        else
+            try text.decodeText(allocator, body, label_off);
         try rows.append(allocator, .{
-            .id = try stableId(allocator, name),
+            .id = id,
             .name = name,
             .price = record.price,
             .fee = fee,
         });
         try proofs.append(allocator, .{
-            .id = try stableId(allocator, name),
+            .id = id,
             .native_id = record.id,
             .descriptor = record.addr,
-            .unidentified_name = try text.decodeText(allocator, body, try toOffset(main_base, label, body.len)),
+            .unidentified_name = unidentified_name,
         });
     }
     return .{
         .rows = try rows.toOwnedSlice(allocator),
         .proofs = try proofs.toOwnedSlice(allocator),
-        .equipment = try equipmentGoods(allocator, body, records),
+        .equipment = try equipmentGoods(allocator, body, layout, records),
     };
 }
 
-fn equipmentGoods(allocator: std.mem.Allocator, body: []const u8, records: []const ItemRecord) ![]GoodsRow {
+fn equipmentGoods(allocator: std.mem.Allocator, body: []const u8, layout: Layout, records: []const ItemRecord) ![]GoodsRow {
     var out: std.ArrayList(GoodsRow) = .empty;
+    const class_off = itemClassOffset(layout);
     for (records) |record| {
-        const flags = try mhalf(body, record.addr + item_class_off);
+        const flags = try mhalf(body, record.addr + class_off);
         if (flags & 0x80 == 0) continue;
         try out.append(allocator, .{
-            .id = try stableId(allocator, record.name),
+            .id = try stableIdFor(allocator, layout, record.id, record.name),
             .name = record.name,
             .price = record.price,
             .uses = 0,
@@ -1036,8 +1102,9 @@ fn equipmentGoods(allocator: std.mem.Allocator, body: []const u8, records: []con
     return out.toOwnedSlice(allocator);
 }
 
-fn goodsRows(allocator: std.mem.Allocator, body: []const u8, records: []const ItemRecord, bindings: []const RuneBinding, decorations: []const AppraisalRow) ![]GoodsRow {
+fn goodsRows(allocator: std.mem.Allocator, body: []const u8, layout: Layout, records: []const ItemRecord, bindings: []const RuneBinding, decorations: []const AppraisalRow) ![]GoodsRow {
     var out: std.ArrayList(GoodsRow) = .empty;
+    const class_off = itemClassOffset(layout);
     for (bindings) |binding| {
         try out.append(allocator, .{ .id = binding.id, .name = binding.name, .price = binding.price, .uses = 0 });
     }
@@ -1046,10 +1113,10 @@ fn goodsRows(allocator: std.mem.Allocator, body: []const u8, records: []const It
     }
     for (trade_good_ids) |item_id| {
         const record = records[item_id - 1];
-        const flags = try mhalf(body, record.addr + item_class_off);
+        const flags = try mhalf(body, record.addr + class_off);
         if (flags != 0 or record.price <= 0) return error.UnexpectedTradeGood;
         try out.append(allocator, .{
-            .id = try stableId(allocator, record.name),
+            .id = try stableIdFor(allocator, layout, record.id, record.name),
             .name = record.name,
             .price = record.price,
             .uses = 0,

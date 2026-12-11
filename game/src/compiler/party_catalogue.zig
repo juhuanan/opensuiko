@@ -13,6 +13,7 @@ const zon = @import("zon_fmt.zig");
 const preparation = @import("preparation.zig");
 
 const ps1 = @import("ps1_release.zig");
+const text = @import("text.zig");
 const main_base = catalog.main_base;
 
 pub const Error = error{
@@ -95,22 +96,35 @@ pub fn build(
     play_resources: []const catalog.PlayResource,
     layout: ps1.PartyLayout,
 ) ![]CharacterFacts {
+    const canonical_ids = text.active_pal_translation != null;
+    var item_keys: [180]?[]const u8 = @splat(null);
+    if (canonical_ids) {
+        for (std.enums.values(@import("field").items.Id)) |id| {
+            item_keys[id.sourceId()] = @tagName(id);
+        }
+    }
     var name_counts = std.StringHashMap(u16).init(allocator);
     defer name_counts.deinit();
-    for (tables.tables.items) |it| {
-        const sid = try items.stableId(allocator, it.name);
-        const entry = try name_counts.getOrPut(sid);
-        if (!entry.found_existing) entry.value_ptr.* = 0;
-        entry.value_ptr.* += 1;
+    if (!canonical_ids) {
+        for (tables.tables.items) |it| {
+            const sid = try items.stableId(allocator, it.name);
+            const entry = try name_counts.getOrPut(sid);
+            if (!entry.found_existing) entry.value_ptr.* = 0;
+            entry.value_ptr.* += 1;
+        }
     }
 
     var equipment: [@import("item_tables_content").item_count]EquipItem = undefined;
     for (tables.tables.items, &equipment) |it, *entry| {
-        const sid = try items.stableId(allocator, it.name);
-        const slug = if (name_counts.get(sid).? > 1)
-            try std.fmt.allocPrint(allocator, "{s}__source_{d}", .{ sid, it.id })
-        else
-            sid;
+        const slug = if (canonical_ids)
+            item_keys[it.id] orelse try items.stableId(allocator, it.name)
+        else blk: {
+            const sid = try items.stableId(allocator, it.name);
+            break :blk if (name_counts.get(sid).? > 1)
+                try std.fmt.allocPrint(allocator, "{s}__source_{d}", .{ sid, it.id })
+            else
+                sid;
+        };
         entry.* = .{ .key = slug, .flags = it.flags, .mask = it.equipment_type_mask };
     }
 
@@ -170,7 +184,7 @@ fn buildRows(allocator: std.mem.Allocator, main_body: []const u8, roster: char_c
     for (roster.templates, char_rows) |tpl, *dst| {
         const res = res_by_cid.get(tpl.id) orelse return error.CharacterResourceIdentityMismatch;
         if (res.header[0] != tpl.id) return error.CharacterResourceIdentityMismatch;
-        const stable_name = if (weapons.japanese)
+        const stable_name = if (weapons.japanese or text.active_pal_translation != null)
             @import("character_ids").partyKey(res.character_id) orelse return error.CharacterResourceIdentityMismatch
         else
             try items.stableId(allocator, tpl.name.?);
@@ -233,7 +247,7 @@ fn buildRows(allocator: std.mem.Allocator, main_body: []const u8, roster: char_c
 
         var eq_list: std.ArrayList([]const u8) = .empty;
         for (equipment) |it| {
-            if ((it.flags & 0x80) != 0 and preparation.compatible(res.header, it.flags, it.mask)) {
+            if ((it.flags & 0x80) != 0 and preparation.compatibleResource(res, it.flags, it.mask)) {
                 try eq_list.append(allocator, it.key);
             }
         }

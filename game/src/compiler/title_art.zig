@@ -5,6 +5,7 @@ const ps1 = @import("ps1_release.zig");
 const catalog = @import("catalog.zig");
 const lzss = @import("lzss.zig");
 const png = @import("rgba_png.zig");
+const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 
 const Allocator = std.mem.Allocator;
@@ -12,17 +13,18 @@ const base = catalog.slus_base;
 const side = 128;
 
 const Layout = struct {
+    id: ps1.Id = .north_america_1_1,
     pages: u32,
     copyright: u32,
     source_site: u32,
 
     fn forRelease(release: ps1.Id) !Layout {
         return switch (release) {
-            .north_america_1_1 => .{ .pages = 0, .copyright = 0, .source_site = 0x80018488 },
-            .europe => .{ .pages = 0x6B8, .copyright = 0x6B8, .source_site = 0x8001849C },
+            .north_america_1_1 => .{ .id = .north_america_1_1, .pages = 0, .copyright = 0, .source_site = 0x80018488 },
+            .europe => .{ .id = .europe, .pages = 0x6B8, .copyright = 0x6B8, .source_site = 0x8001849C },
             // The copyright page is loaded at 0x80018668 in this revision.
-            .north_america_1_0 => .{ .pages = 0x3480, .copyright = 0x353C, .source_site = 0x80018668 },
-            .japan_1_1 => error.UnsupportedJapaneseTitleLayout,
+            .north_america_1_0 => .{ .id = .north_america_1_0, .pages = 0x3480, .copyright = 0x353C, .source_site = 0x80018668 },
+            .japan_1_1 => .{ .id = .japan_1_1, .pages = 0, .copyright = 0, .source_site = 0x800179A0 },
             .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
@@ -52,6 +54,23 @@ const Page = enum {
     hero_right,
 
     fn address(self: Page, layout: Layout) u32 {
+        if (layout.id == .japan_1_1) {
+            return ([_]u32{
+                0x8006A9D4, 0x8006C2C4, 0x8006E1E8, 0x8006F0D0, 0x80071110, 0x80073DB0,
+                0x80052AB8, 0x8005375C, 0x800542D8, 0x8005636C, 0x80058614, 0x8005A6F8,
+                0x80040FC0, 0x80047550, 0x800493B8, 0x8004B1BC, 0x8004C538, 0x8004DBCC,
+                0x8004FADC, 0x8004553C, 0x800468C4,
+            })[@backingInt(self)];
+        }
+        if (layout.id == .europe and text.active_pal_translation == .german) {
+            switch (self) {
+                .push_lt => return 0x800564DC,
+                .push_lb => return 0x80057BC4,
+                .push_rt => return 0x800591A0,
+                .push_rb => return 0x8005A8C0,
+                else => {},
+            }
+        }
         return (if (self == .copyright) layout.copyright else layout.pages) + ([_]u32{
             0x8006C2FC, 0x8006DBEC, 0x8006FB10, 0x800709F8, 0x80072A38, 0x800756D8,
             0x80054988, 0x800552F4, 0x80055C00, 0x80057C94, 0x80059F3C, 0x8005C020,
@@ -69,6 +88,9 @@ const Palette = enum {
     hero,
 
     fn address(self: Palette, layout: Layout) u32 {
+        if (layout.id == .japan_1_1) {
+            return ([_]u32{ 0x8006EED0, 0x8005C3A4, 0x8005E3A4, 0x80040AB0, 0x80050AB8, 0x800453E8 })[@backingInt(self)];
+        }
         return (if (self == .copyright) layout.copyright else layout.pages) + ([_]u32{ 0x800707F8, 0x8005DCCC, 0x8005FCCC, 0x80042528, 0x80052988, 0x80047488 })[@backingInt(self)];
     }
     fn count(self: Palette) usize {
@@ -101,7 +123,7 @@ fn checkRect(r: Rect) !void {
 }
 
 fn pushFrame(body: []const u8, i: u32, layout: Layout) !Frame {
-    const address = 0x80042530 + layout.copyright + i * 6;
+    const address = (if (layout.id == .japan_1_1) @as(u32, 0x80040AB8) else 0x80042530 + layout.copyright) + i * 6;
     const texture_x = try catalog.vhalf(body, base, address);
     const v = try catalog.vhalf(body, base, address + 2);
     if (v >= 2 * side) return error.InvalidTitleTextureRect;
@@ -116,10 +138,11 @@ fn pushFrame(body: []const u8, i: u32, layout: Layout) !Frame {
 }
 
 fn heroFrame(body: []const u8, i: u32, layout: Layout) !Frame {
-    const address = 0x80047598 + layout.pages + i * 2;
+    const address = (if (layout.id == .japan_1_1) @as(u32, 0x800454F8) else 0x80047598 + layout.pages) + i * 2;
     const frame = try catalog.vbyte(body, base, address);
     if (frame >= 10) return error.InvalidTitleHeroFrame;
-    const descriptor = try catalog.vword(body, base, 0x8004756C + layout.pages + @as(u32, frame) * 4);
+    const desc_base: u32 = if (layout.id == .japan_1_1) 0x800454CC else 0x8004756C + layout.pages;
+    const descriptor = try catalog.vword(body, base, desc_base + @as(u32, frame) * 4);
     const off = try catalog.toOffset(base, descriptor, body.len);
     if (body.len - off < 16) return error.TruncatedTitleHeroFrame;
     const data = body[off + 8 ..][0..8];

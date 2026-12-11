@@ -142,7 +142,7 @@ pub fn constructors(arena: std.mem.Allocator, image: Image, facts: SourceFacts, 
                 for (enc.items[depth + 1 ..]) |nb| {
                     var nwpc = nb.event.branch.taken;
                     while (nwpc <= nb.event.branch.not_taken - 4) : (nwpc += 4) {
-                        if (destinationReg(try image.word(nwpc))) |dr| nested_written[dr] = true;
+                        if (destinationReg(try image.codeWord(nwpc))) |dr| nested_written[dr] = true;
                     }
                 }
                 for (states.items) |st_state| {
@@ -157,7 +157,7 @@ pub fn constructors(arena: std.mem.Allocator, image: Image, facts: SourceFacts, 
                     var written: [32]bool = @splat(false);
                     var wpc = lp.head;
                     while (wpc <= lp.tail + 4) : (wpc += 4) {
-                        if (destinationReg(try image.word(wpc))) |dr| written[dr] = true;
+                        if (destinationReg(try image.codeWord(wpc))) |dr| written[dr] = true;
                     }
                     const hslot = st_state.scoped.slotOf(lp.head).?;
                     const tslot = st_state.scoped.slotOf(lp.tail).?;
@@ -792,7 +792,7 @@ pub fn screenFlashes(
                         const le = try FlashLower(arena, br.a, owner, root);
                         const re = if (br.op == 1) blk: {
                             const p = try arena.create(ScalarExpr);
-                            p.* = .{ .int_lit = @intCast((try image.word(br_it.pc) >> 16) & 31) };
+                            p.* = .{ .int_lit = @intCast((try image.codeWord(br_it.pc) >> 16) & 31) };
                             break :blk p;
                         } else try FlashLower(arena, br.b, owner, root);
                         try guards.append(arena, .{ .op = br.op, .left = le, .right = re, .wanted = on_yes });
@@ -889,22 +889,22 @@ pub fn orbitRandomParameters(image: Image, init_a: Analysis, ctor_site: u32) !Or
         const st_regs = mb orelse continue;
         const pc = init_a.start + @as(u32, @intCast(si * 4));
         if (pc + 16 >= init_a.end) continue;
-        const shift = try image.word(pc);
-        const left = try image.word(pc + 4);
-        const sub = try image.word(pc + 8);
+        const shift = try image.codeWord(pc);
+        const left = try image.codeWord(pc + 4);
+        const sub = try image.codeWord(pc + 8);
         if ((shift >> 26) != 0 or (shift & 63) != 3 or (left >> 26) != 0 or (left & 63) != 0 or (sub >> 26) != 0 or (sub & 63) != 35) continue;
         const reg = (shift >> 11) & 31;
         const bits: u5 = @truncate(shift >> 6);
         if (((left >> 11) & 31) != reg or ((left >> 16) & 31) != reg or ((left >> 6) & 31) != bits or ((sub >> 11) & 31) != reg or ((sub >> 16) & 31) != reg) continue;
 
-        const val = try image.word(pc + 12);
+        const val = try image.codeWord(pc + 12);
         var bias: i32 = 0;
         var spc = pc + 12;
         if ((val >> 26) == 9 and ((val >> 21) & 31) == reg and ((val >> 16) & 31) == reg) {
             bias = sx16(val);
             spc += 4;
         }
-        const sw = try image.word(spc);
+        const sw = try image.codeWord(spc);
         if (((sw >> 16) & 31) != reg) continue;
         const sslot = init_a.slotOf(spc) orelse continue;
         const s_regs = init_a.before[sslot] orelse st_regs;
@@ -944,7 +944,7 @@ pub fn orbitRandomParameters(image: Image, init_a: Analysis, ctor_site: u32) !Or
     for (init_a.before, 0..) |mb, si| {
         const st_regs = mb orelse continue;
         const pc = init_a.start + @as(u32, @intCast(si * 4));
-        const w = try image.word(pc);
+        const w = try image.codeWord(pc);
         if ((w >> 26) == 0 and (w & 63) == 26) {
             const dv = st_regs[(w >> 16) & 31];
             if (dv == .int_lit and dv.int_lit > 1 and dv.int_lit < 512) div_val = dv.int_lit;

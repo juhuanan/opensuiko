@@ -173,6 +173,16 @@ fn compileRoster(
     };
 }
 
+pub fn stableKey(allocator: std.mem.Allocator, character_id: u32, name: []const u8) ![]const u8 {
+    for (name) |c| {
+        if (c >= 0x80) {
+            const cid: u8 = std.math.cast(u8, character_id) orelse return error.InvalidCharacterId;
+            return @import("character_ids").partyKey(cid) orelse error.InvalidCharacterId;
+        }
+    }
+    return @import("items.zig").stableId(allocator, name);
+}
+
 /// `main_tables.read_name_list("characters")`: 124 byte-packed names at 0x80170104..0x80170780.
 pub fn readMainCharacterNames(allocator: std.mem.Allocator, main_body: []const u8) ![]const []const u8 {
     return characterNamesForLayout(allocator, main_body, .reference);

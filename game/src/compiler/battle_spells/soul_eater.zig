@@ -24,7 +24,7 @@ fn casterSample(tick: i32, piece: ?u16) assets.CompactSample {
 pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x80113A90) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x80113A90)) return null;
     const res = try spell.analyze();
     const len: usize = 368;
     const duration: u16 = 367;
@@ -163,7 +163,7 @@ pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
 pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x801148D4) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x801148D4)) return null;
     const res = try spell.analyze();
     const len: usize = 312;
     const duration: u16 = 311;
@@ -271,7 +271,7 @@ pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
 pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x8011567C) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x8011567C)) return null;
     const res = try spell.analyze();
     const len: usize = 498;
     const duration: u16 = 497;
@@ -470,7 +470,7 @@ pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scene
 pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x80116660) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x80116660)) return null;
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});

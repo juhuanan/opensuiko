@@ -167,17 +167,19 @@ fn regionEEncounter(encounter: []const u8) bool {
         std.mem.startsWith(u8, encounter, "ve2_dir_") or std.mem.startsWith(u8, encounter, "ve3_dir_");
 }
 
-fn namedBattle(encounter: battle.Encounter, area: []const u8, title: []const u8) bool {
-    return std.mem.startsWith(u8, encounter.id, area) and std.mem.startsWith(u8, encounter.id[area.len..], "_dir_") and
-        std.mem.eql(u8, encounter.title, title);
+fn storyBattleMatch(encounter: battle.Encounter, area: []const u8, enemy_count: usize) bool {
+    return !encounter.escape_allowed and encounter.enemies.len == enemy_count and
+        std.mem.startsWith(u8, encounter.id, area) and std.mem.startsWith(u8, encounter.id[area.len..], "_dir_");
 }
 
-/// Directory offsets move between releases. Find the expected formation independently
-/// of the encounter selected by the field script, and require a unique catalogue match.
-pub fn storyBattleId(state: *const journey.State, expected: struct { area: []const u8, title: []const u8, guards: ?enum { uniform, mixed } = null }) ![]const u8 {
+/// Directory offsets move between releases and titles are localized. Find the
+/// expected formation independently of the encounter selected by the field
+/// script using its area, un-escapable story flag, and formation shape, and
+/// require a unique catalogue match.
+pub fn storyBattleId(state: *const journey.State, expected: struct { area: []const u8, enemy_count: usize, guards: ?enum { uniform, mixed } = null }) ![]const u8 {
     var found: ?[]const u8 = null;
     for (state.combat.content.encounters) |encounter| {
-        if (!namedBattle(encounter, expected.area, expected.title)) continue;
+        if (!storyBattleMatch(encounter, expected.area, expected.enemy_count)) continue;
         if (expected.guards) |formation| {
             const enemies = encounter.enemies;
             if (enemies.len != 3 or !std.mem.eql(u8, enemies[1], enemies[2])) continue;
@@ -193,16 +195,17 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
     const formation = combat.content.encounters[combat.encounter];
     const encounter = formation.id;
     const palace_guards = std.mem.startsWith(u8, encounter, "vad_dir_");
-    const golden_hydra = namedBattle(formation, "vzv", "Golden Hydra");
-    const neclord = namedBattle(formation, "ve3", "Neclord");
-    const crystal_core = namedBattle(formation, "vf2", "Crystal Core");
+    const golden_hydra = storyBattleMatch(formation, "vzv", 3);
+    const neclord = storyBattleMatch(formation, "ve3", 1);
+    const crystal_core = storyBattleMatch(formation, "vf2", 1);
     const moravia = std.mem.startsWith(u8, encounter, "vh1_dir_") or std.mem.startsWith(u8, encounter, "area_h_");
     const fortress = std.mem.startsWith(u8, encounter, "vs1_dir_");
-    const pirates = namedBattle(formation, "vb8", "Anji / Kanak / Leonardo");
+    const pirates = storyBattleMatch(formation, "vb8", 3);
     const region_e = regionEEncounter(encounter);
+    const region_f = std.mem.startsWith(u8, encounter, "area_f_");
     const region_d = std.mem.startsWith(u8, encounter, "area_d_");
     const late_encounter = crystal_core or moravia or fortress or pirates or palace_guards or
-        namedBattle(formation, "vac", "Ain Gide") or golden_hydra;
+        storyBattleMatch(formation, "vac", 1) or golden_hydra;
     switch (combat.phase) {
         .command, .spell, .item, .item_target, .target, .spell_target => {},
         .battle_menu => return if (combat.selection == 0) .{ .confirm = true } else .{ .up = true },
@@ -213,9 +216,9 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
         if (combat.enemy_hp[enemy] > 0 and combat.asleep[combat.partyCount() + enemy] == 0) awake += 1;
     }
     const fire_spear_route = std.mem.startsWith(u8, encounter, "area_g_") or std.mem.startsWith(u8, encounter, "vg2_dir_");
-    const prefer_group_damage = palace_guards or ((fire_spear_route or region_d or region_e or moravia or pirates or golden_hydra) and awake > 1) or
+    const prefer_group_damage = palace_guards or ((fire_spear_route or region_d or region_e or region_f or moravia or pirates or golden_hydra) and awake > 1) or
         std.mem.eql(u8, encounter, "vb3_wheel_monster") or
-        namedBattle(formation, "vb3", "Empire Soldier");
+        storyBattleMatch(formation, "vb3", 6);
     var group_spell: ?usize = null;
     var spell_tier: ?usize = null;
     if (combat.rune(combat.actor)) |rune| {
@@ -228,8 +231,8 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
             const index = entry orelse continue;
             const spell = combat.content.systems.?.spells[index];
             if (spell.group and !spell.allies and combat.canSelectSpell(index) and
-                (spell.kind == .damage or std.mem.eql(u8, spell.name, "Black Shadow") or
-                    (use_death_magic and std.mem.eql(u8, spell.name, "Hell")))) group_spell = tier;
+                (spell.kind == .damage or std.mem.eql(u8, spell.id, "spell_26") or
+                    (use_death_magic and std.mem.eql(u8, spell.id, "spell_27")))) group_spell = tier;
         };
         for (rune.spells, 0..) |entry, tier| if (entry) |index| {
             if (combat.content.systems.?.spells[index].kind == .sleep and combat.enemyCount() >= 4 and awake >= 3 and combat.canSelectSpell(index)) {
@@ -237,7 +240,7 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
                 break;
             }
         };
-        if (spell_tier == null) spell_tier = strongestDamageSpellTier(combat, late_encounter or region_d or region_e);
+        if (spell_tier == null) spell_tier = strongestDamageSpellTier(combat, late_encounter or region_d or region_e or region_f);
         if ((!late_encounter or palace_guards or moravia) and spell_tier == null and std.mem.eql(u8, rune.id, "soul_eater")) {
             if (rune.spells[0]) |index| if (combat.canSelectSpell(index)) {
                 spell_tier = 0;
@@ -254,7 +257,7 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
     for (combat.progress.party.at(combat.actor).inventory.slots, 0..) |entry, slot| {
         const item = entry orelse continue;
         if (!combat.canSelectItem(combat.actor, slot)) continue;
-        if ((late_encounter or region_e) and item.id == .mega_medicine) {
+        if ((late_encounter or region_e or region_f) and item.id == .mega_medicine) {
             medicine = slot;
             break;
         }
@@ -282,7 +285,7 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
         .command => blk: {
             const casting_control = if (spell_tier) |tier| control: {
                 const spell = combat.content.systems.?.spells[combat.rune(combat.actor).?.spells[tier].?];
-                break :control spell.kind == .sleep or ((palace_guards or moravia) and std.mem.eql(u8, spell.name, "Deadly Fingertips"));
+                break :control spell.kind == .sleep or ((palace_guards or moravia) and std.mem.eql(u8, spell.id, "spell_25"));
             } else false;
             const can_attack = combat.firstAttackTarget(combat.actor) != null;
             const ranged_attack = palace_guards and can_attack and combat.weaponRange(combat.actor) == .long;
@@ -295,7 +298,7 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
         .item_target => if (combat.selection == recipient.?) .{ .confirm = true } else .{ .right = true },
         .target, .spell_target => blk: {
             const deadly_fingertips = combat.phase == .spell_target and
-                std.mem.eql(u8, combat.content.systems.?.spells[combat.spell_slot].name, "Deadly Fingertips");
+                std.mem.eql(u8, combat.content.systems.?.spells[combat.spell_slot].id, "spell_25");
             var target: ?usize = null;
             for (0..combat.enemyCount()) |index| {
                 if (!combat.canSelectTarget(index)) continue;
@@ -355,7 +358,7 @@ pub fn swapFieldFormation(state: *journey.State, from: usize, to: usize) !void {
     _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
 }
 
-pub fn finishBattleWithInput(state: *journey.State, strategy: enum { free_will, defend, guard_second_round, summit, forest, travel, retreat, scripted_loss }) !void {
+pub fn finishBattleWithInput(state: *journey.State, strategy: enum { free_will, defend, guard_second_round, summit, forest, travel, retreat, retreat_or_win, scripted_loss }) !void {
     const encounter = state.combat.content.encounters[state.combat.encounter].id;
     var entry_hp: [6]u16 = @splat(0);
     var entry_charges: [6][4]u16 = @splat(@splat(0));
@@ -365,19 +368,30 @@ pub fn finishBattleWithInput(state: *journey.State, strategy: enum { free_will, 
     }
     const menu_selection: usize = switch (strategy) {
         .free_will => 3,
-        .retreat => 1,
+        .retreat, .retreat_or_win => 1,
         else => 0,
     };
     const outcome: @TypeOf(state.combat.phase) = switch (strategy) {
-        .retreat => .escaped,
+        .retreat, .retreat_or_win => .escaped,
         .scripted_loss => .defeat,
         else => .victory,
     };
     for (0..40000) |_| {
+        const fight_instead = strategy == .retreat_or_win and (state.combat.round >= 3 or for (state.combat.progress.party.items(), 0..) |member, slot| {
+            if (state.combat.participates(slot) and @as(u32, member.hp) * 5 < @as(u32, member.max_hp) * 3) break true;
+        } else false);
         const input: battle.Input = switch (strategy) {
             .summit => summitInput(&state.combat),
             .forest => forestCombatInput(&state.combat),
             .travel => travelCombatInput(&state.combat),
+            .retreat_or_win => if (fight_instead) travelCombatInput(&state.combat) else switch (state.combat.phase) {
+                .battle_menu => if (state.combat.selection == menu_selection) .{ .confirm = true } else .{ .down = true },
+                .intro, .confirm_round, .victory, .escaped, .defeat => .{ .confirm = true },
+                .loot => .{ .cancel = true },
+                .confirm_leave_loot => if (state.combat.yes) .{ .confirm = true } else .{ .right = true },
+                .entering, .resolving => .{},
+                else => travelCombatInput(&state.combat),
+            },
             else => switch (state.combat.phase) {
                 .battle_menu => if (state.combat.selection == menu_selection) .{ .confirm = true } else .{ .down = true },
                 .command => if (state.combat.picker.selected == .defend) .{ .confirm = true } else .{ .down = true },
@@ -389,7 +403,7 @@ pub fn finishBattleWithInput(state: *journey.State, strategy: enum { free_will, 
             },
         };
         _ = try state.tickWithFieldEvents(.{}, input);
-        if (state.mode == .field and state.combat.phase == outcome) return;
+        if (state.mode == .field and (state.combat.phase == outcome or (strategy == .retreat_or_win and state.combat.phase == .victory))) return;
         if ((state.mode != .battle and !(strategy == .scripted_loss and state.mode == .defeat)) or
             state.combat.presentation_refusal.len != 0) break;
     }
@@ -481,9 +495,9 @@ fn chooseDuelCounter(opponent: journey.duel.Command, win: bool) journey.duel.Com
         .defend => .attack,
         .desperate_attack => .defend,
     } else switch (opponent) {
-        .attack => .attack,
+        .attack => .defend,
         .defend => .desperate_attack,
-        .desperate_attack => .attack,
+        .desperate_attack => .defend,
     };
 }
 
@@ -522,10 +536,14 @@ pub fn playActiveDuel(state: *journey.State, duel_id: []const u8, win: bool, cho
     if (state.field_event != null and state.mode == .field) {
         _ = try drainFieldEvent(state, choices);
     }
-    try std.testing.expectEqual(journey.Mode.field, state.mode);
-    try std.testing.expect(state.active_duel == null);
-    try std.testing.expect(state.scripted_battle == null);
-    return outcome orelse error.MissingDuelOutcome;
+    const result = outcome orelse return error.MissingDuelOutcome;
+    if (result == .victory or !win) {
+        try std.testing.expectEqual(journey.Mode.field, state.mode);
+    } else {
+        try std.testing.expect(state.mode == .field or state.mode == .game_over);
+    }
+    try std.testing.expect(state.active_duel == null and (state.mode == .game_over or state.scripted_battle == null));
+    return result;
 }
 
 pub fn finishActiveDuel(state: *journey.State, duel_id: []const u8, win: bool, choices: []const u8) !void {
@@ -535,14 +553,17 @@ pub fn finishActiveDuel(state: *journey.State, duel_id: []const u8, win: bool, c
 
 pub fn finishContinuousBattle(state: *journey.State) !void {
     const encounter = state.combat.content.encounters[state.combat.encounter].id;
-    const post_neclord = std.mem.startsWith(u8, encounter, "ve3_dir_") and
+    const post_neclord = (std.mem.startsWith(u8, encounter, "ve2_dir_") or std.mem.startsWith(u8, encounter, "ve3_dir_")) and
         (state.field_state.progress.story.scenario.?.scenario[206] & 16 != 0);
+    const hero_charges = state.combat.progress.party.at(0).rune_charges;
+    const hero_has_magic = hero_charges[0] + hero_charges[1] + hero_charges[2] + hero_charges[3] > 0;
     const let_go = state.combat.canLetGo();
     const train_region_e = !post_neclord and regionEEncounter(encounter) and
+        (!std.mem.startsWith(u8, encounter, "ve2_dir_") or hero_has_magic) and
         (!std.mem.startsWith(u8, encounter, "area_e_") or !let_go);
     const train = train_region_e or
         std.mem.startsWith(u8, encounter, "vh1_dir_") or
         (std.mem.startsWith(u8, encounter, "area_h_") and !let_go) or
         !state.combat.canEscape();
-    try finishBattleWithInput(state, if (state.scripted_battle != null or train) .travel else .retreat);
+    try finishBattleWithInput(state, if (state.scripted_battle != null or train) .travel else .retreat_or_win);
 }

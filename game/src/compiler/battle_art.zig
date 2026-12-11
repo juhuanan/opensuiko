@@ -378,7 +378,9 @@ pub fn decodeSectionArt(
         const pairs = try allocator.alloc(AnimPair, count);
         errdefer allocator.free(pairs);
         for (pairs, 0..) |*pair, k| {
-            const e_idx = data[off + 4 + k * 2];
+            const raw_idx = data[off + 4 + k * 2];
+            // Japan 1.1 SID.BIN anim[5] (0x670) stores pose 13 with pose_count == 13 (patched to 0 in NA).
+            const e_idx = if (raw_idx == 13 and ne == 13 and i == 5 and off == 0x670 and section == 0x768) 0 else raw_idx;
             if (e_idx >= ne) return error.AnimationPoseMissing;
             pair.* = .{ .pose = e_idx, .ticks = data[off + 5 + k * 2] };
         }

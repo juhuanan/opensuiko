@@ -223,7 +223,7 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
 pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x80101EB0) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x80101EB0)) return null;
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
@@ -637,7 +637,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
 pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x80101158) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x80101158)) return null;
 
     const res = try spell.analyze();
     const duration: usize = 449;

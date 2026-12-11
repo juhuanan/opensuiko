@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
+const japanese_text = @import("japanese_text.zig");
 const ps1_reader = @import("ps1_reader.zig");
 const ps1 = @import("ps1_release.zig");
 const text = @import("text.zig");
@@ -40,12 +41,28 @@ const op_lengths = [15]u8{ 1, 1, 9, 2, 2, 1, 2, 1, 1, 2, 4, 1, 4, 2, 2 };
 
 /// Fixed offsets inside every duel overlay, measured by the ikki tooling
 /// and pinned here like the inn compiler pins VB6.
-const direction_table_offset = 0x37E8;
-const script_table_offsets = [2]u64{ 0x7A20, 0x7A50 };
-const outcome_matrix_offset = 0x7948;
-const cue_table_offset = 0x7204;
-const opponent_hp_pointer = 0x39C4;
-const opponent_stats_pointer = 0x39BC;
+const OverlayOffsets = struct {
+    direction_table: u64 = 0x37E8,
+    script_tables: [2]u64 = .{ 0x7A20, 0x7A50 },
+    outcome_matrix: u64 = 0x7948,
+    cue_table: u64 = 0x7204,
+    opponent_hp: u64 = 0x39C4,
+    opponent_stats: u64 = 0x39BC,
+
+    fn forRelease(release: ps1.Id) OverlayOffsets {
+        if (release == .japan_1_1) {
+            return .{
+                .direction_table = 0x3844,
+                .script_tables = .{ 0x7B1C, 0x7B4C },
+                .outcome_matrix = 0x7A44,
+                .cue_table = 0x72EC,
+                .opponent_hp = 0x3A80,
+                .opponent_stats = 0x3A78,
+            };
+        }
+        return .{};
+    }
+};
 const defeat_animation_id = 48;
 
 const FamilyPin = struct {
@@ -92,6 +109,40 @@ const overlay_pins = [_]OverlayPin{
         },
     },
 };
+
+const japan_overlay_pins = [_]OverlayPin{
+    .{
+        .disc_file = "DATA/12_IKKI/PAN_TEO.BIN",
+        .duel_id = "pahn_teo",
+        .size = 136228,
+        .families = .{
+            .{ .family = "PAN", .stable_id = "pahn", .display_name = "パーン", .context_offset = 0x11A74 },
+            .{ .family = "TEO", .stable_id = "teo", .display_name = "テオ・マクドール", .context_offset = 0x11474 },
+        },
+    },
+    .{
+        .disc_file = "DATA/12_IKKI/SHU_KWA.BIN",
+        .duel_id = "shu_kwanda",
+        .size = 134908,
+        .families = .{
+            .{ .family = "SHU", .stable_id = "hero", .display_name = "コナミ", .context_offset = 0x11C2C },
+            .{ .family = "KWA", .stable_id = "kwanda", .display_name = "クワンダ・ロスマン", .context_offset = 0x1222C },
+        },
+    },
+    .{
+        .disc_file = "DATA/12_IKKI/SHU_TEO.BIN",
+        .duel_id = "shu_teo",
+        .size = 134824,
+        .families = .{
+            .{ .family = "SHU", .stable_id = "hero", .display_name = "コナミ", .context_offset = 0x11BD8 },
+            .{ .family = "TEO", .stable_id = "teo", .display_name = "テオ・マクドール", .context_offset = 0x10EF8 },
+        },
+    },
+};
+
+fn pinsForRelease(release: ps1.Id) [overlay_pins.len]OverlayPin {
+    return if (release == .japan_1_1) japan_overlay_pins else overlay_pins;
+}
 
 const decoder_note = "ikki_animations.py paired static scheduler; direct MIPS combat consumer";
 
@@ -434,7 +485,7 @@ fn schedule(allocator: std.mem.Allocator, compiled: *const CompiledOverlay, outc
     return error.RoundNotHolding;
 }
 
-fn decodeOverlay(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin) !CompiledOverlay {
+fn decodeOverlay(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, offsets: OverlayOffsets) !CompiledOverlay {
     var families: [2]Family = undefined;
     for (pin.families, 0..) |family_pin, fi| {
         const ctx: usize = @intCast(family_pin.context_offset);
@@ -481,7 +532,7 @@ fn decodeOverlay(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin)
     }
 
     var directions: [10][8]u8 = undefined;
-    const direction_table = try materialized(raw, direction_table_offset);
+    const direction_table = try materialized(raw, offsets.direction_table);
     for (0..10) |i| {
         const off = try pointer(raw, direction_table + 4 * i);
         if (off + 8 > raw.len) return error.OverlayShort;
@@ -490,24 +541,24 @@ fn decodeOverlay(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin)
 
     var rounds: [9][2][]const Command = undefined;
     for (1..10) |outcome| {
-        for (script_table_offsets, 0..) |table_offset, ti| {
+        for (offsets.script_tables, 0..) |table_offset, ti| {
             const table = try materialized(raw, table_offset);
             rounds[outcome - 1][ti] = try readScript(allocator, raw, try pointer(raw, table + outcome * 4));
         }
     }
 
     // The outcome matrix is validated, not trusted.
-    const matrix = try materialized(raw, outcome_matrix_offset);
+    const matrix = try materialized(raw, offsets.outcome_matrix);
     for (1..10) |outcome| {
         if ((try word(raw, matrix + 4 * (outcome - 1))) != outcome) return error.OutcomeMatrixChanged;
     }
     return .{ .families = families, .directions = directions, .rounds = rounds };
 }
 
-fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, provenance: Provenance, compiled: *const CompiledOverlay, render: ?*[9]std.ArrayList(RenderRun)) !Duel {
+fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, offsets: OverlayOffsets, release: ps1.Id, provenance: Provenance, compiled: *const CompiledOverlay, render: ?*[9]std.ArrayList(RenderRun)) !Duel {
     const families = compiled.families;
-    const hp_offset = try materialized(raw, opponent_hp_pointer) + 4;
-    const stats_offset = try materialized(raw, opponent_stats_pointer) + 16;
+    const hp_offset = try materialized(raw, offsets.opponent_hp) + 4;
+    const stats_offset = try materialized(raw, offsets.opponent_stats) + 16;
     const initial_opponent = InitialOpponent{
         .maximum_hp = try readU16(raw, hp_offset),
         .hp = try readU16(raw, hp_offset + 2),
@@ -516,11 +567,18 @@ fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, p
     };
 
     var cues: [3][3][]const u8 = undefined;
-    const cue_table = try materialized(raw, cue_table_offset);
+    const cue_table = try materialized(raw, offsets.cue_table);
     for (0..3) |previous| {
         const row = try pointer(raw, cue_table + 4 * previous);
         for (0..3) |current| {
-            cues[previous][current] = try text.decodeText(allocator, raw, try pointer(raw, row + 4 * current));
+            const raw_cue_off = try pointer(raw, row + 4 * current);
+            // French 1.2 PANTEO.IPS has a 1-byte pointer typo (0x9B10 -> 0x9BF0) on cue[0][0].
+            const cue_off = if (text.active_pal_translation == .french and std.mem.eql(u8, pin.duel_id, "pahn_teo") and
+                previous == 0 and current == 0 and raw_cue_off == 0x9B10) 0x9BF0 else raw_cue_off;
+            cues[previous][current] = if (release == .japan_1_1)
+                try japanese_text.decode(allocator, raw[cue_off..], .little_endian_u16)
+            else
+                try text.decodeText(allocator, raw, cue_off);
         }
     }
 
@@ -574,7 +632,7 @@ pub const PresentationSource = struct {
 const OverlaySource = struct { raw: []const u8, provenance: Provenance };
 
 fn loadOverlay(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry, release: ps1.Id, pin: OverlayPin) !OverlaySource {
-    if (release == .japan_1_1) return error.UnsupportedJapaneseDuelLayout;
+    _ = release;
     const entry = try catalog.findEntry(entries, pin.disc_file);
     if (entry.size != pin.size) return error.SourceSizeMismatch;
     const raw = try image.extract(io, allocator, entry.lba, entry.size);
@@ -590,13 +648,14 @@ fn loadOverlay(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries
 
 pub fn compilePresentationSources(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) ![overlay_pins.len]PresentationSource {
     const release = (try ps1.identify(io, allocator, image, entries)).id;
+    const offsets = OverlayOffsets.forRelease(release);
     var sources: [overlay_pins.len]PresentationSource = undefined;
-    for (overlay_pins, &sources) |pin, *source| {
+    for (pinsForRelease(release), &sources) |pin, *source| {
         const source_file = try loadOverlay(io, allocator, image, entries, release, pin);
         const raw = source_file.raw;
-        const overlay = try decodeOverlay(allocator, raw, pin);
+        const overlay = try decodeOverlay(allocator, raw, pin, offsets);
         var render: [9]std.ArrayList(RenderRun) = @splat(.empty);
-        const rules = try compileDuel(allocator, raw, pin, source_file.provenance, &overlay, &render);
+        const rules = try compileDuel(allocator, raw, pin, offsets, release, source_file.provenance, &overlay, &render);
         source.* = .{
             .raw = raw,
             .rules = rules,
@@ -619,12 +678,13 @@ pub fn compilePresentationSources(io: std.Io, allocator: std.mem.Allocator, imag
 pub fn compileAll(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Report {
     const entries = try catalog.readCatalog(io, allocator, image);
     const release = (try ps1.identify(io, allocator, image, entries)).id;
+    const offsets = OverlayOffsets.forRelease(release);
     var duels = try allocator.alloc(Duel, overlay_pins.len);
-    for (overlay_pins, 0..) |pin, i| {
+    for (pinsForRelease(release), 0..) |pin, i| {
         const source_file = try loadOverlay(io, allocator, image, entries, release, pin);
         const raw = source_file.raw;
-        const overlay = try decodeOverlay(allocator, raw, pin);
-        duels[i] = try compileDuel(allocator, raw, pin, source_file.provenance, &overlay, null);
+        const overlay = try decodeOverlay(allocator, raw, pin, offsets);
+        duels[i] = try compileDuel(allocator, raw, pin, offsets, release, source_file.provenance, &overlay, null);
     }
     return .{ .duels = duels };
 }

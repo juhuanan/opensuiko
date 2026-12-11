@@ -17,9 +17,11 @@ const char_content = @import("character_content");
 const growth = @import("growth.zig");
 const items = @import("items.zig");
 const item_tables = @import("item_tables.zig");
+const japanese_text = @import("japanese_text.zig");
 const magic = @import("magic.zig");
 const prep_content = @import("preparation_content");
 const ps1 = @import("ps1_release.zig");
+const text = @import("text.zig");
 
 pub const main_base: u32 = items.main_base;
 
@@ -222,12 +224,14 @@ pub fn buildSystemsForLayout(
     var spell_list: std.ArrayList(SystemSpell) = .empty;
     var index_by_native: [256]?usize = @splat(null);
 
-    const spell_ptr_table = layout.data(magic.spell_ptr_va);
+    const jp = layout.id == .japan_1_1;
+    const spell_ptr_table: u32 = if (jp) 0x8016F218 else layout.data(magic.spell_ptr_va);
+    const spell_flags_off: usize = if (jp) 0x10 else magic.flags_off;
     const fieldUseBit = struct {
-        fn get(body: []const u8, table_va: u32, native_id: u8) !bool {
+        fn get(body: []const u8, table_va: u32, flags_off: usize, native_id: u8) !bool {
             const ptr = try catalog.vword(body, main_base, table_va + 4 * @as(u32, native_id));
             const off = try catalog.toOffset(main_base, ptr, body.len);
-            return body[off + magic.flags_off] & 8 != 0;
+            return body[off + flags_off] & 8 != 0;
         }
     }.get;
 
@@ -257,7 +261,7 @@ pub fn buildSystemsForLayout(
             .full_heal = sp.full_heal,
             .clear_status = sp.clear_status,
             .sleep_failure_percent = sp.sleep_fail,
-            .field_use = try fieldUseBit(main_body, spell_ptr_table, sp.native),
+            .field_use = try fieldUseBit(main_body, spell_ptr_table, spell_flags_off, sp.native),
         });
     }
 
@@ -265,7 +269,7 @@ pub fn buildSystemsForLayout(
     for (damage_specs) |ds| {
         const ptr = try catalog.vword(main_body, main_base, spell_ptr_table + 4 * @as(u32, ds.native));
         const off = try catalog.toOffset(main_base, ptr, main_body.len);
-        const flags = main_body[off + magic.flags_off];
+        const flags = main_body[off + spell_flags_off];
         const obj: SystemSpell = .{
             .id = try std.fmt.allocPrint(allocator, "spell_{d}", .{ds.native}),
             .name = tables.tables.spell_names[ds.native - 1].?,
@@ -294,7 +298,7 @@ pub fn buildSystemsForLayout(
         .group = true,
         .power = 300,
         .clear_status = true,
-        .field_use = try fieldUseBit(main_body, spell_ptr_table, 12),
+        .field_use = try fieldUseBit(main_body, spell_ptr_table, spell_flags_off, 12),
     });
     for ([3]struct { n: u8, kind: SpellKind, allies: bool, group: bool, power: u16 }{
         .{ .n = 10, .kind = .skill_bonus_scale, .allies = false, .group = true, .power = 80 },
@@ -309,7 +313,7 @@ pub fn buildSystemsForLayout(
             .allies = sp.allies,
             .group = sp.group,
             .power = sp.power,
-            .field_use = try fieldUseBit(main_body, spell_ptr_table, sp.n),
+            .field_use = try fieldUseBit(main_body, spell_ptr_table, spell_flags_off, sp.n),
         });
     }
 
@@ -325,7 +329,7 @@ pub fn buildSystemsForLayout(
             .allies = std.mem.eql(u8, sr.target_side, "ally"),
             .group = !std.mem.eql(u8, sr.selection, "single"),
             .power = 1,
-            .field_use = try fieldUseBit(main_body, spell_ptr_table, sr.native_id),
+            .field_use = try fieldUseBit(main_body, spell_ptr_table, spell_flags_off, sr.native_id),
         });
     }
 
@@ -351,7 +355,14 @@ pub fn buildSystemsForLayout(
         }
     }
 
-    for (tables.tables.runes) |rt| {
+    const jp_rune_ids = [31][]const u8{
+        "fire",    "water",        "wind",       "lightning", "earth",   "resurrection", "boar",
+        "shrike",  "falcon",       "hate",       "trick",     "clone",   "double-beat",  "killer",
+        "counter", "spark",        "hazy",       "gale",      "sunbeam", "holy",         "true_holy",
+        "fortune", "prosperity",   "champion's", "turtle",    "phero",   "rage",         "flowing",
+        "cyclone", "mother_earth", "thunder",
+    };
+    for (tables.tables.runes, 0..) |rt, rt_idx| {
         var s_names: [4][]const u8 = undefined;
         var s_idxs: [4]?usize = undefined;
         for (rt.spell_ids, 0..) |sid, k| {
@@ -392,7 +403,7 @@ pub fn buildSystemsForLayout(
             allowed_opt = try allowed.toOwnedSlice(allocator);
         }
         try runes_list.append(allocator, .{
-            .id = try runeSlugFromName(allocator, rt.name),
+            .id = if (jp or text.active_pal_translation != null) jp_rune_ids[rt_idx] else try runeSlugFromName(allocator, rt.name),
             .name = rt.name,
             .spell_names = s_names,
             .spells = s_idxs,
@@ -412,12 +423,21 @@ pub fn buildSystemsForLayout(
     });
 
     // Soul Eater (Hero)
-    const se_rec = try catalog.vword(main_body, main_base, layout.data(item_tables.rune_name_ptr_va));
-    const se_name = (try catalog.nameAt(allocator, main_body, main_base, se_rec, 0x14)) orelse return error.SoulEaterNameMissing;
+    const se_rec = try catalog.vword(main_body, main_base, if (jp) 0x8016C1C0 else layout.data(item_tables.rune_name_ptr_va));
+    const se_name = if (jp) blk: {
+        const off = try catalog.toOffset(main_base, se_rec, main_body.len);
+        if (off + 14 > main_body.len) return error.SoulEaterNameMissing;
+        var buf: [16]u8 = @splat(0);
+        @memcpy(buf[0..14], main_body[off..][0..14]);
+        const label = try japanese_text.itemName(allocator, &buf);
+        if (label.len == 0) return error.SoulEaterNameMissing;
+        break :blk label;
+    } else (try catalog.nameAt(allocator, main_body, main_base, se_rec, 0x14)) orelse return error.SoulEaterNameMissing;
     var se_spell_names: [4][]const u8 = undefined;
     var se_spells: [4]?usize = undefined;
+    const se_spell_off: u32 = if (jp) 0x15 else 0x1B;
     for (0..4) |tier| {
-        const nid = try catalog.vbyte(main_body, main_base, se_rec + 0x1B + @as(u32, @intCast(tier)));
+        const nid = try catalog.vbyte(main_body, main_base, se_rec + se_spell_off + @as(u32, @intCast(tier)));
         const idx = index_by_native[nid] orelse return error.MissingSoulEaterSpell;
         se_spells[tier] = idx;
         se_spell_names[tier] = spell_list.items[idx].name;
@@ -477,9 +497,10 @@ pub fn buildSystemsForLayout(
     }
 
     var magic_thresholds: [4][9]u16 = undefined;
+    const thresh_base: u32 = if (jp) 0x8016C5E0 else layout.data(magic.thresholds_va);
     for (0..4) |tier| {
         for (0..9) |k| {
-            magic_thresholds[tier][k] = try catalog.vbyte(main_body, main_base, layout.data(magic.thresholds_va) + @as(u32, @intCast(tier * 9 + k)));
+            magic_thresholds[tier][k] = try catalog.vbyte(main_body, main_base, thresh_base + @as(u32, @intCast(tier * 9 + k)));
         }
     }
 
@@ -543,13 +564,16 @@ pub fn buildProtectionForLayout(
     const chars = try allocator.alloc(ProtectionCharacter, roster.len);
     for (roster, chars) |tpl, *dst| {
         const res = play_by_cid.get(tpl.id) orelse return error.MissingPlayResource;
-        const sid = try items.stableId(allocator, tpl.name.?);
+        const sid = if (layout.id == .japan_1_1 or text.active_pal_translation != null)
+            @import("character_ids").partyKey(@intCast(tpl.id)) orelse return error.UnknownProtectionCharacter
+        else
+            try items.stableId(allocator, tpl.name.?);
         try name_by_cid.put(tpl.id, sid);
-        dst.* = .{ .id = sid, .character_type = res.header[10] };
+        dst.* = .{ .id = sid, .character_type = res.characterType() };
     }
 
     var pairs: std.ArrayList(ProtectionPair) = .empty;
-    var off: usize = @intCast(layout.data(0x8016C814) - main_base);
+    var off: usize = @intCast((if (layout.id == .japan_1_1) @as(u32, 0x8016E728) else layout.data(0x8016C814)) - main_base);
     while (main_body[off] != 255) {
         const ward_id = main_body[off];
         const prot_id = main_body[off + 1];
@@ -568,7 +592,8 @@ pub fn buildProtectionForLayout(
     const h1 = std.mem.readInt(u16, b_data[@intCast(0x8009EFE8 - d_base + b_shift)..][0..2], .little);
     const h2 = std.mem.readInt(u16, b_data[@intCast(0x8009F06E - d_base + b_shift)..][0..2], .little);
     const h3 = std.mem.readInt(u16, b_data[@intCast(0x8009F078 - d_base + b_shift)..][0..2], .little);
-    const ward_dur = std.mem.readInt(u16, main_body[layout.data(0x8016C2BE) - main_base ..][0..2], .little);
+    const ward_dur_va: u32 = if (layout.id == .japan_1_1) 0x8016E1D2 else layout.data(0x8016C2BE);
+    const ward_dur = std.mem.readInt(u16, main_body[ward_dur_va - main_base ..][0..2], .little);
 
     return .{
         .characters = chars,

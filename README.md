@@ -4,8 +4,8 @@ A WIP port of suikoden 1.1 NA to zig
 
 | Title and source | Verified in the release compiler | Remaining work |
 | --- | --- | --- |
-| Suikoden I, PS1 North America 1.1, North America 1.0 and Europe (English) | Each retail release compiles all 586 field rooms. Clean NA 1.0 and Europe each complete the continuous New Game replay through full- and partial-roster credits. | Fan patches need separate verification for changes to gameplay. |
-| Suikoden I, PS1 Japan, PlayStation the Best | `SLPM_860.17` identifies Japan 1.1. Its private pack binds 5,206 of 5,298 base texts in 390 rooms and includes 179 item names. Its 78-member native starting party, growth and experience tables extract from the Japanese disc. | 92 texts retain their base reading. Item-use rules, room assets and the field program still gate a fresh campaign. |
+| Suikoden I, PS1 North America 1.1, North America 1.0, Europe (English) and PAL fan translations (German 1.00, Spanish 0.8, French 1.2) | Each retail release and all three verified PAL fan translations compile standalone through `canonical-native-candidate` with all 586 field rooms and complete the continuous New Game replay through full- and partial-roster credits. | Other fan patches need separate encoding, font and gameplay verification. |
+| Suikoden I, PS1 Japan, PlayStation the Best | `SLPM_860.17` compiles standalone through `canonical-native-candidate` with all 586 field rooms, Japanese text, font, items, services, battles, duels, wars and media, and completes the continuous New Game replay through full- and partial-roster credits. The two-disc NA-base field overlay pack (`japanese-field-package`) also binds 5,206 of 5,298 base texts in 390 rooms. | Original Japan (`SLPS_000.97`) remains separate below. |
 | Suikoden I, PS1 original Japan and Asia | `SLPS_000.97` and `SCPS_451.84` have distinct boot and MAIN fingerprints. Inn compilation yields the same rules as Japan 1.1 and North America 1.1 respectively, including the 100-bit price per party member. | Both editions require separate executable layout qualification for the campaign. |
 | Suikoden II, PS1 | Seven boot fingerprints. North America (`SLUS_009.58`) has extraction support. Europe/English, France, Germany, Spain and Italy boot `SLES_024.42` through `SLES_024.46` respectively. Japanese Rev 1 boots `SLPM_861.68`. | The five PAL editions and Japanese Rev 1 support identification. Their campaign tables and localized dialogue still need qualification. |
 | Suikoden I, Windows | Japanese, Traditional Chinese and Korean world packages each expose 359 rooms and ten world maps. Japanese and Chinese openings use Microsoft Video 1 (1,692 frames). Korean uses Cinepak (1,661 frames) and stereo PCM at 22,050 Hz. | Room connectivity and limited event coverage leave campaign progression open. |
@@ -13,13 +13,18 @@ A WIP port of suikoden 1.1 NA to zig
 
 Use `make inspect-disc DISC="…"` for Suikoden I PS1. For Suikoden II use the existing `compile-s2` build step with `inspect <disc.bin|iso>`. Its report includes the boot digest, catalog file count and whether an extraction layout is verified. For a Windows opening use `compile-pc` with `extract-movie <disc.iso> <private-output-dir>`. The Korean and Saturn movie importers require FFmpeg.
 
-### Installing the Japanese field and inventory pack
+### Installing a standalone Japanese campaign or field pack
 
-With an existing NA 1.1 campaign package, `make japanese-field-package DISC="Japan 1.1.bin" CANONICAL_CONTENT=path/to/package` installs the language from the Japanese PlayStation the Best disc. The target prints the new private package directory. The [binding index](kit/data/catalogs/japan_field_bindings.zon) contains only offsets, record numbers, operations and hashes. The Japanese disc supplies the actual text, font masks and timing. The `--bind-japanese-dialogue` reference compiler accepts the NA 1.1 image, base field packet, output pack and an optional output index to regenerate the bindings when the base field program changes. A fresh campaign installation from only a Japanese disc still requires Japanese item-use rules, room art and UI, river crossings, the field program and remaining battle and presentation assets. Its world loader resolves the 12 region directories and their 138 field-file references. The party compiler already reads the roster, equipped inventory, rune ownership and weapon powers from Japan 1.1.
+Japan 1.1 (`SLPM_860.17`, PlayStation the Best) builds a complete standalone campaign package directly from the Japanese BIN with no North American files required:
 
-The pack supplies Japanese text for 226 of the 242 choice prompts. The 92 entries that still use English include the other 16 prompts across the campaign. The [Japanese package playback test](game/tests/canonical_localization.zig) opens the extracted package, advances every such entry through its final page and draws each page using the field renderer.
+```sh
+make canonical-native-candidate DISC="/path/to/Japan 1.1.bin" \
+    CANONICAL_NATIVE_OUT=kit/work/scratch/japan-standalone
+```
 
-From this checkout, `make build DISC="Japan 1.1.bin" ZIG_BUILD_ARGS='compile-gameplay -- --service-catalog ../kit/work/scratch/jp-services'` writes the Japanese service catalogue. Its 71 shop records have the same stock IDs as NA 1.1, with Japanese names and greetings. All 23 blacksmith records have the same level limits. The two editions agree on the class and use fields for all 179 item IDs and on the bonus bytes for all 58 equipment records. Item 111, Old Book Vol. 6, has a stored price of 0 in Japan and 97 in NA. A fresh installation still needs the item rules for equipment, runes and field and battle effects. The field compiler also needs to follow the Japanese room and actor scripts from their own directories and match each dialogue instruction to its native text. This would let a Japanese campaign load its own event packet. The completion check is a clean package build with only `SLPM_860.17` available and a New Game replay through both endings.
+The standalone build compiles all 586 field rooms (`field_events.zon` SHA-256 `6eb30ae2f0c19b6d3a9fe7867f1d0f52bea4bfbbf8a6da4225f203ecefc15358`), Japanese UTF-8 dialogue, font glyphs, all 78 party seeds (using Japan 1.1's 8-byte `DATA/04_PLAY/*.BIN` name layout), 179 item/equipment/rune/service records, all three duels, wars, battles, UI, room art and movie sequences, and passes the continuous New Game replay through both full- and partial-roster credits. Item 111 (Old Book Vol. 6) retains its Japanese stored price of 0 (97 in NA).
+
+To instead install Japanese dialogue on top of an existing NA 1.1 campaign package, `make japanese-field-package DISC="Japan 1.1.bin" CANONICAL_CONTENT=path/to/package` writes a private overlay directory using the [binding index](kit/data/catalogs/japan_field_bindings.zon). That overlay binds 5,206 of 5,298 base texts (226 of 242 choice prompts); the remaining 92 entries retain English and are exercised headlessly by the [Japanese package playback test](game/tests/canonical_localization.zig).
 
 ### PS1 fan patches and language packs
 
@@ -42,13 +47,20 @@ The exporter reads 179 item slots. Each preset pins the two patched executables 
 |---|---|
 | `german-twisted-phoenix.zon` | The German 1.00 xdelta on PAL. The decoder expands the patch's phrase dictionary and exports eight additional glyphs. |
 | `spanish-foldo-0.8.zon` | foldo's Spanish 0.8 xdelta on PAL, with ten additional glyphs and the second alphabet used by field dialogue. |
-| `french-chaos-romhack-1.2.zon` | The PAL boot and MAIN after applying Chaos Romhack's French 1.2 executable patches, with five additional glyphs. Pass the published ZIP or `Suikoden_v1.2.paq` with `PATCH` and the original European BIN, or select a pre-patched BIN with `ALLOW_PATCHED_DISC=1`. Item export applies the two executable patches. Field export also applies 59 area patches and checks each logical file against its independently reconstructed digest. |
+| `french-chaos-romhack-1.2.zon` | The PAL image after applying Chaos Romhack's French 1.2 patches (all 115 IPS files in `kit/data/catalogs/french_1_2_patch_sources.txt`), with five additional glyphs. Pass the published ZIP or `Suikoden_v1.2.paq` with `PATCH` and the original European BIN for `inspect-disc`, `canonical-native-candidate`, `export-item-translation` or `export-translation`, or select a pre-patched BIN with `ALLOW_PATCHED_DISC=1`. |
 
 The Japanese PlayStation the Best disc supplies its own item decoder and font when selected without a charmap. Further fan-patch presets require the corresponding disc encoding and font evidence. This export covers inventory names. The item's other behavior comes from the base campaign.
 
-To play a PAL fan translation with one disc, build a clean European campaign and then use the same disc with the translation patch. This example creates a Spanish package. Set `PATCH` and `CHARMAP` to the corresponding German or French files for those translations.
+All three verified PAL fan translations—German 1.00 (Twisted Phoenix), Spanish 0.8 (foldo) and French 1.2 (Chaos Romhack)—compile standalone directly through `canonical-native-candidate` with all 586 field rooms, localized items, services, duels, wars, UI and custom glyphs, and pass the continuous New Game replay through full- and partial-roster credits:
 
-Building the campaign directly from the German 1.00 or Spanish 0.8 patched BIN currently stops in the service compiler with `NameNotText`. The playable workflow below reads the gameplay rules from the clean disc and applies the patch's character map when exporting the language pack.
+```sh
+make canonical-native-candidate DISC=original-pal.bin PATCH=translation.xdelta \
+    CANONICAL_NATIVE_OUT=kit/work/scratch/my-pal-standalone
+```
+
+For French 1.2, pass `PATCH=french-1.2.zip` (or `PATCH=Suikoden_v1.2.paq`) with the clean European BIN, or point `DISC` at a pre-patched BIN with `ALLOW_PATCHED_DISC=1`. Verified standalone `battle/field_events.zon` SHA-256 digests: clean Europe `7df113b41adab783d2173c66c322374d259fdadacefaffa1f3c97f1c6a175eb9`, German 1.00 `bd647bb2e37acb5bab26c46170715a83d1fcc2c7052fbb5f2173a809b50c014a`, Spanish 0.8 `10f2f1031ed0c16f5a450dafed495e1e8d5d8451dca3e8836d1276187baf59e7`, French 1.2 `d539b385021cf450a399b0be7f41f8296558f66b2c4e17c4f86497b4c8684c0c`.
+
+To instead export a portable `field/localization.zon` language pack on top of a clean European or US 1.1 package:
 
 ```sh
 make canonical-native-candidate DISC=original-pal.bin CANONICAL_NATIVE_OUT=kit/work/scratch/my-pal-package

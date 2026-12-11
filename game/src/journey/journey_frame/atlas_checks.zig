@@ -32,13 +32,16 @@ pub fn checkDiceAtlas(allocator: std.mem.Allocator, state: *const boot.Boot) !vo
     if (state.bundle.dice_model == null) return;
     const font = state.bundle.ui orelse return error.MissingDiceFont;
     const model = state.bundle.dice_model.?;
-    for (model.texts()) |text| for (text.tokens) |token| if (token.text) |bytes| for (bytes) |byte| {
-        if (font.glyph(byte) == null) return error.MissingDiceGlyph;
+    for (model.texts()) |text| for (text.tokens) |token| if (token.text) |bytes| {
+        var chars = (std.unicode.Utf8View.init(bytes) catch return error.MissingDiceGlyph).iterator();
+        while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return error.MissingDiceGlyph;
     };
-    for ([_][]const u8{ model.hud.bet_label, model.hud.money_label, "0123456789" }) |text| for (text) |byte| {
-        if (font.glyph(byte) == null) return error.MissingDiceGlyph;
-    };
-    for (model.entry_layout.choices.text) |byte| if (byte != '\n' and font.glyph(byte) == null) return error.MissingDiceGlyph;
+    for ([_][]const u8{ model.hud.bet_label, model.hud.money_label, "0123456789" }) |text| {
+        var chars = (std.unicode.Utf8View.init(text) catch return error.MissingDiceGlyph).iterator();
+        while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return error.MissingDiceGlyph;
+    }
+    var choice_chars = (std.unicode.Utf8View.init(model.entry_layout.choices.text) catch return error.MissingDiceGlyph).iterator();
+    while (choice_chars.nextCodepointSlice()) |ch| if (!(ch.len == 1 and ch[0] == '\n') and font.fieldGlyph(ch) == null) return error.MissingDiceGlyph;
     const image = try raylib_app.loadImage(allocator, state.path, journey.dice.visual.texture_path);
     defer rl.unloadImage(image);
     try journey.dice.visual.validateAtlas(image.width, image.height);

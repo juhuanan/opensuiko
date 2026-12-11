@@ -21,6 +21,7 @@ const ps1 = @import("ps1_release.zig");
 const ir = @import("battle_actor_ir.zig");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
+const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const main_base: u32 = items.main_base;
@@ -327,7 +328,7 @@ pub fn buildUnitesForLayout(
     var chars = std.AutoHashMap(u8, CharEntry).init(arena);
     for (roster) |rec| {
         if (rec.name == null or rec.sprite_file == null or rec.id > 255) continue;
-        const stable = try items.stableId(arena, rec.name.?);
+        const stable = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);
         const sf = rec.sprite_file.?;
         try chars.put(@intCast(rec.id), .{ .id = stable, .sprite_file = sf });
     }
@@ -344,7 +345,8 @@ pub fn buildUnitesForLayout(
         if (readU32(main_body, action_off) < main_base) return error.InvalidUniteActionHandler;
         if (table_rec.members.len != spec.members.len) return error.UniteMemberCountMismatch;
         for (table_rec.members, spec.members) |tm, sm| {
-            if (tm != sm.member_id) return error.UniteMemberIdMismatch;
+            const fr_carpenter_patch = text.active_pal_translation == .french and r_idx == 18 and tm == 0x67 and sm.member_id == 0x5F;
+            if (tm != sm.member_id and !fr_carpenter_patch) return error.UniteMemberIdMismatch;
         }
 
         var members_out = try arena.alloc(UniteMember, spec.members.len);
@@ -446,7 +448,7 @@ pub fn buildUnitesForLayout(
 
     const warriors_heights = try arena.alloc(i32, 32);
     for (0..32) |age| {
-        warriors_heights[age] = 40 * effectSine(main_body, @as(i32, @intCast(age)) * 64);
+        warriors_heights[age] = 40 * effectSineForLayout(main_body, @as(i32, @intCast(age)) * 64, layout);
     }
 
     const wild_arrow_rolls = [5]i32{ 340, 170, 0, -170, -340 };

@@ -227,8 +227,9 @@ pub fn buildForLayout(allocator: std.mem.Allocator, main_body: []const u8, layou
     }
 
     var entries: [9]u32 = undefined;
+    const loader_table_va = if (layout.id == .japan_1_1) layout.earlyTable(loader_state_table_va) else loader_state_table_va;
     for (0..entries.len) |i| {
-        entries[i] = try readU32(main_body, loader_state_table_va + 4 * @as(u32, @intCast(i)));
+        entries[i] = try readU32(main_body, loader_table_va + 4 * @as(u32, @intCast(i)));
         if (entries[i] != expected_loader_entries[i] + layout.sound_loader_shift) {
             return error.SoundBankStateDispatchChanged;
         }

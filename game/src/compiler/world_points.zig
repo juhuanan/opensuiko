@@ -48,7 +48,7 @@ pub fn resolveMasterDescriptor(body: []const u8, entries: []const catalog.Catalo
 }
 
 pub fn resolveMasterDescriptorForLayout(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, layout: RoomLayout) !catalog.CatalogEntry {
-    return resolveDescriptor(body, entries, address, layout.master_table, western_master_count);
+    return resolveDescriptor(body, entries, address, layout.master_table, layout.master_count);
 }
 
 fn resolveDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, master_table: u32, master_count: u32) !catalog.CatalogEntry {
@@ -98,7 +98,7 @@ pub fn decode(arena: std.mem.Allocator, body: []const u8, entries: []const catal
 }
 
 pub fn decodeForLayout(arena: std.mem.Allocator, body: []const u8, entries: []const catalog.CatalogEntry, layout: RoomLayout) !Directories {
-    return decodeDirectory(arena, body, entries, layout, western_master_count);
+    return decodeDirectory(arena, body, entries, layout, layout.master_count);
 }
 
 /// The Japanese world loader is qualified independently of the boot UI and river graphics.

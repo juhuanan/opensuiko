@@ -243,7 +243,7 @@ pub fn sourceCameras(arena: std.mem.Allocator, src: anytype, facts: source.Sourc
         out[i] = .{
             .at = at,
             .updates = @intCast(c.updates),
-            .target = cameraTarget(try battle_unites.readInterpretedCameraBlock(info.body, info.layout.data(c.block))),
+            .target = cameraTarget(try battle_unites.readInterpretedCameraBlock(info.body, if (info.layout.id == .japan_1_1) c.block else info.layout.data(c.block))),
         };
     }
     if (ui != unresolved.len) return error.UnusedCameraTiming;

@@ -521,7 +521,7 @@ fn buildPhysicalRunes(
 
         var member_ids = try arena.alloc([]const u8, members.len);
         for (members, 0..) |m, mi| {
-            const stable = try items.stableId(arena, m.name.?);
+            const stable = try @import("characters.zig").stableKey(arena, m.id, m.name.?);
             member_ids[mi] = stable;
             const gop = try req_map.getOrPut(stable);
             if (!gop.found_existing) {
@@ -717,8 +717,8 @@ fn buildCounterActors(
     for (roster) |rec| {
         const weapon_va = try catalog.vword(main_body, main_base, layout.data(0x80165890) + 4 * @as(u32, rec.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_va, main_body.len);
-        const w_range = main_body[weapon_off + 0x56];
-        const id = try items.stableId(arena, rec.name.?);
+        const w_range = main_body[weapon_off + (if (layout.id == .japan_1_1) @as(usize, 0x4A) else 0x56)];
+        const id = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);
         const prefix = try std.fmt.allocPrint(arena, "counter/{s}", .{id});
         const parry_prefix = try std.fmt.allocPrint(arena, "parry/{s}", .{id});
 
@@ -1140,10 +1140,10 @@ fn buildPartyRangedOrMelee(
     for (roster) |rec| {
         const weapon_va = try catalog.vword(main_body, main_base, layout.data(0x80165890) + 4 * @as(u32, rec.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_va, main_body.len);
-        const w_range = main_body[weapon_off + 0x56];
+        const w_range = main_body[weapon_off + (if (layout.id == .japan_1_1) @as(usize, 0x4A) else 0x56)];
         if (!melee and w_range != 2) continue;
 
-        const id = try items.stableId(arena, rec.name.?);
+        const id = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);
         const ppath = try std.fmt.allocPrint(arena, "DATA/04_PLAY/{s}", .{rec.sprite_file.?});
         const raw = try files.get(ppath);
         const tab = readU32(raw, 32);
@@ -1347,7 +1347,7 @@ pub fn buildPhase2b1ForLayout(
     for (party_melee.attackers) |a| try return_map.put(a.id, a.return_program);
     for (roster) |rec| {
         if (rec.name == null or rec.sprite_file == null) continue;
-        const cid = try items.stableId(arena, rec.name.?);
+        const cid = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);
         if (!std.mem.eql(u8, cid, "clive")) continue;
         const ppath = try std.fmt.allocPrint(arena, "DATA/04_PLAY/{s}", .{rec.sprite_file.?});
         const raw = try files.get(ppath);

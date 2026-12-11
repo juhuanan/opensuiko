@@ -244,7 +244,7 @@ pub fn risingColumnProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
 pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x801116F8) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x801116F8)) return null;
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
@@ -350,7 +350,7 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
 pub fn voiceProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    if (in.initializer != 0x80112AB4) return null;
+    if (!spell.image.matchesInitializer(in.initializer, 0x80112AB4)) return null;
 
     const res = try spell.analyze();
     const cameras = try fx.sourceCameras(arena, image, res.facts, &.{});

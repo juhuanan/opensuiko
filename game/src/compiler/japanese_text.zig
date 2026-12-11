@@ -74,7 +74,7 @@ const rows = [_][]const u8{
     "奇装悲断三銅義重斬表",
     "誓万忍王庭覇司魂価岩",
     "学館病黒草谷支付園影",
-    "第善具_定突撃_防牙",
+    "第善具_定突撃矢防牙",
     "棍__七桜封球技片_",
     "__利烈旋鳴_和_滸",
 };
@@ -127,7 +127,7 @@ pub fn decode(allocator: std.mem.Allocator, data: []const u8, encoding: Encoding
     while (i < data.len) {
         const id = try nextCode(data, &i, encoding);
         if (id == 0) return out.toOwnedSlice(allocator);
-        if (id == 0x0e and encoding == .compact) {
+        if (id == 0x0e) {
             try out.append(allocator, '\n');
             continue;
         }
@@ -201,6 +201,20 @@ pub const Dialogue = struct {
 /// Bank records are individually four-byte aligned. First determine the
 /// encoding by consuming the entire bounded record, including its padding.
 /// The VA6 bank contains a halfword line among compact strings.
+/// Decode one field event dialogue string starting at `data[0]` using MAIN
+/// 0x80141564's byte-to-halfword copy termination rule.
+pub fn decodeEventDialogue(arena: std.mem.Allocator, data: []const u8) ![]const DialogueToken {
+    var prev: u8 = 255;
+    var loaded: usize = 0;
+    for (data) |byte| {
+        if (byte == 0 and prev >= 6) break;
+        if (loaded == 481) return error.JapaneseDialogueExceedsEventBuffer;
+        prev = byte;
+        loaded += 1;
+    }
+    return decodeTokens(arena, data[0..loaded], .compact);
+}
+
 pub fn dialogue(arena: std.mem.Allocator, data: []const u8) !Dialogue {
     const encoding: Encoding = if (hasDialogueEnd(data, .compact)) .compact else if (hasDialogueEnd(data, .little_endian_u16)) .little_endian_u16 else return error.InvalidJapaneseDialogueBoundary;
     // Both event opcodes call MAIN 0x80141564, which copies bytes to

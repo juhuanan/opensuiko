@@ -19,6 +19,7 @@ pub fn sha256Hex(data: []const u8) [64]u8 {
 }
 
 fn canonicalString(allocator: std.mem.Allocator, out: *std.ArrayList(u8), value: []const u8) Error!void {
+    if (!std.unicode.utf8ValidateSlice(value)) return error.NonAsciiString;
     try out.append(allocator, '"');
     for (value) |c| {
         switch (c) {
@@ -28,7 +29,7 @@ fn canonicalString(allocator: std.mem.Allocator, out: *std.ArrayList(u8), value:
             '\r' => try out.appendSlice(allocator, "\\r"),
             '\t' => try out.appendSlice(allocator, "\\t"),
             else => {
-                if (c < 0x20 or c >= 0x80) return error.NonAsciiString;
+                if (c < 0x20 or c == 0x7f) return error.NonAsciiString;
                 try out.append(allocator, c);
             },
         }

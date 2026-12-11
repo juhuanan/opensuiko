@@ -4,6 +4,7 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const duels = @import("duels.zig");
 const lzss = @import("lzss.zig");
+const ps1 = @import("ps1_release.zig");
 const ps1_color = @import("ps1_color.zig");
 const Pixel = @import("rgba_png.zig").Pixel;
 
@@ -133,13 +134,20 @@ pub const Gauge = struct {
 };
 
 pub fn decodeGauge(allocator: std.mem.Allocator, raw: []const u8) !Gauge {
+    return decodeGaugeForRelease(allocator, raw, .north_america_1_1);
+}
+
+pub fn decodeGaugeForRelease(allocator: std.mem.Allocator, raw: []const u8, release: ps1.Id) !Gauge {
     // 0x800819EC: third embedded page, uploaded as 64x128 VRAM words.
     // 0x80081A88: the separate 256-word band palette, not the SKY CLUT.
-    const plane = (try lzss.decodeContainer(allocator, raw, try addiuOffset(raw, 0x19EC))).output;
+    const plane_at: usize = if (release == .japan_1_1) 0x1A20 else 0x19EC;
+    const pal_at: usize = if (release == .japan_1_1) 0x1ABC else 0x1A88;
+    const table_at: usize = if (release == .japan_1_1) 0x8FAC else 0x8B40;
+    const plane = (try lzss.decodeContainer(allocator, raw, try addiuOffset(raw, plane_at))).output;
     defer allocator.free(plane);
     if (plane.len != plane_size) return error.InvalidGaugePageSize;
-    const palette = try readPalette(256, raw, try addiuOffset(raw, 0x1A88));
-    const table = try addiuOffset(raw, 0x8B40);
+    const palette = try readPalette(256, raw, try addiuOffset(raw, pal_at));
+    const table = try addiuOffset(raw, table_at);
     var rows: [2]u32 = undefined;
     for (&rows, 0..) |*row, side| {
         const off = table + side * 32;

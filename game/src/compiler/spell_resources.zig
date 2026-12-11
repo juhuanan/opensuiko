@@ -118,10 +118,13 @@ pub fn decode(arena: std.mem.Allocator, data: []const u8) !Archive {
             if (!cached.found_existing) {
                 const len = try word(data, offset);
                 if (len == 0) return error.EmptyBattlePage;
-                const payload = try span(data, offset + 4, len);
-                const bytes = try lzss.decodeStrict(arena, payload);
+                const decoded = lzss.decodeContainer(arena, data, offset) catch |err| switch (err) {
+                    error.Truncation => return error.TruncatedBattleResource,
+                    else => return err,
+                };
+                const bytes = decoded.output;
                 if (bytes.len != @sizeOf(PageBytes)) return error.UnexpectedBattlePageSize;
-                cached.value_ptr.* = .{ .source_offset = offset, .compressed_len = len, .bytes = bytes[0..@sizeOf(PageBytes)] };
+                cached.value_ptr.* = .{ .source_offset = offset, .compressed_len = @intCast(decoded.used - 4), .bytes = bytes[0..@sizeOf(PageBytes)] };
             }
             page.* = cached.value_ptr.*;
         }
