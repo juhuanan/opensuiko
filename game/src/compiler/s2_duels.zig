@@ -37,6 +37,7 @@ pub const SubPiece = struct {
     clut_idx: u8,
     hflip: bool,
     vflip: bool,
+    source_flags: u8 = 0,
 };
 
 pub const DuelSection = struct {
@@ -47,6 +48,7 @@ pub const DuelSection = struct {
     pages: [][]u8,
     cluts_16: [][16]u16,
     cluts_256: [][256]u16,
+    cluts_32: [][32]u16 = &.{}, // 0x40: 8bpp 128×128, 32 usable indices
     pieces: [][]SubPiece,
     anim_count: u16,
 
@@ -55,8 +57,34 @@ pub const DuelSection = struct {
         allocator.free(self.pages);
         allocator.free(self.cluts_16);
         allocator.free(self.cluts_256);
+        allocator.free(self.cluts_32);
         for (self.pieces) |sps| allocator.free(sps);
         allocator.free(self.pieces);
+    }
+
+    /// Original per-part texel word. Keep STP and part order for scene
+    /// composition. No guessed color when a 32-entry palette is exceeded.
+    pub fn samplePartWord(self: *const DuelSection, sp: SubPiece, px: usize, py: usize) !u16 {
+        if (px >= sp.width or py >= sp.height or sp.page_idx >= self.pages.len)
+            return error.InvalidDuelSection;
+        const page = self.pages[sp.page_idx];
+        const sy: usize = @as(usize, sp.v) + (if (sp.vflip) (@as(usize, sp.height) - 1 - py) else py);
+        const sx: usize = @as(usize, sp.u) + (if (sp.hflip) (@as(usize, sp.width) - 1 - px) else px);
+        if (sx >= page_dim or sy >= page_dim) return error.InvalidDuelSection;
+        if (self.is_8bpp) {
+            if (page.len != page_dim * page_dim) return error.UnexpectedPageSize;
+            const index = page[sy * page_dim + sx];
+            if (self.cluts_32.len != 0) {
+                if (sp.clut_idx >= self.cluts_32.len or index >= 32) return error.InvalidDuelSection;
+                return self.cluts_32[sp.clut_idx][index];
+            }
+            if (sp.clut_idx >= self.cluts_256.len) return error.InvalidDuelSection;
+            return self.cluts_256[sp.clut_idx][index];
+        }
+        if (page.len != page_dim * page_dim / 2 or sp.clut_idx >= self.cluts_16.len) return error.InvalidDuelSection;
+        const byte = page[sy * (page_dim / 2) + (sx / 2)];
+        const index: usize = if ((sx & 1) == 0) (byte & 0x0f) else (byte >> 4);
+        return self.cluts_16[sp.clut_idx][index];
     }
 
     pub fn renderPieceRgba(self: *const DuelSection, allocator: std.mem.Allocator, piece_idx: usize) !?struct {
@@ -84,6 +112,7 @@ pub const DuelSection = struct {
         const out_w: u32 = @intCast(max_x - min_x);
         const out_h: u32 = @intCast(max_y - min_y);
         const pixels = try allocator.alloc(Pixel, @as(usize, out_w) * out_h);
+        errdefer allocator.free(pixels);
         @memset(pixels, .{ 0, 0, 0, 0 });
 
         for (sps) |sp| {
@@ -97,6 +126,10 @@ pub const DuelSection = struct {
                     const word: u16 = if (self.is_8bpp) blk: {
                         const idx = page[sy * page_dim + sx];
                         if (idx == 0) continue;
+                        if (self.cluts_32.len != 0) {
+                            if (idx >= 32) return error.InvalidDuelSection;
+                            break :blk self.cluts_32[sp.clut_idx][idx];
+                        }
                         break :blk self.cluts_256[sp.clut_idx][idx];
                     } else blk: {
                         const byte = page[sy * (page_dim / 2) + (sx / 2)];
@@ -128,7 +161,10 @@ pub fn parseRelocatedSection(allocator: std.mem.Allocator, data: []const u8, bas
     const f_count: u16 = std.mem.readInt(u16, data[sec_off + 2 ..][0..2], .little);
     const c_count: u8 = data[sec_off + 4];
     const d_flags: u8 = data[sec_off + 5];
-    const is_8bpp = (d_flags & 0x80) != 0;
+    // SLUS C8D70/C8DD8/C8DE0 select 16/32/256 CLUT widths;
+    // C8F98->76310 loads the 0x40 bank as 8bpp.
+    const is_32color = d_flags & 0xe0 == 0x40;
+    const is_8bpp = is_32color or (d_flags & 0x80) != 0;
     const is_4bpp = (d_flags & 0x20) != 0;
     if (!is_8bpp and !is_4bpp) return error.InvalidDuelSection;
     const d_count: u8 = d_flags & 0x1F;
@@ -166,11 +202,16 @@ pub fn parseRelocatedSection(allocator: std.mem.Allocator, data: []const u8, bas
 
     const cluts_16 = if (!is_8bpp) try allocator.alloc([16]u16, d_count) else try allocator.alloc([16]u16, 0);
     errdefer allocator.free(cluts_16);
-    const cluts_256 = if (is_8bpp) try allocator.alloc([256]u16, d_count) else try allocator.alloc([256]u16, 0);
+    const cluts_256 = if (is_8bpp and !is_32color) try allocator.alloc([256]u16, d_count) else try allocator.alloc([256]u16, 0);
     errdefer allocator.free(cluts_256);
+    const cluts_32 = if (is_32color) try allocator.alloc([32]u16, d_count) else try allocator.alloc([32]u16, 0);
+    errdefer allocator.free(cluts_32);
     for (0..d_count) |i| {
         const coff = try ramToOff(data, base, std.mem.readInt(u32, data[d_tab + i * 4 ..][0..4], .little));
-        if (is_8bpp) {
+        if (is_32color) {
+            if (coff + 64 > data.len) return error.InvalidDuelSection;
+            for (0..32) |c| cluts_32[i][c] = std.mem.readInt(u16, data[coff + c * 2 ..][0..2], .little);
+        } else if (is_8bpp) {
             if (coff + 512 > data.len) return error.InvalidDuelSection;
             for (0..256) |c| cluts_256[i][c] = std.mem.readInt(u16, data[coff + c * 2 ..][0..2], .little);
         } else {
@@ -220,6 +261,7 @@ pub fn parseRelocatedSection(allocator: std.mem.Allocator, data: []const u8, bas
                 .clut_idx = clut_idx,
                 .hflip = (flags & 0x02) != 0,
                 .vflip = (flags & 0x01) != 0,
+                .source_flags = flags,
             };
         }
         pieces[ei] = sps;
@@ -234,6 +276,7 @@ pub fn parseRelocatedSection(allocator: std.mem.Allocator, data: []const u8, bas
         .pages = pages,
         .cluts_16 = cluts_16,
         .cluts_256 = cluts_256,
+        .cluts_32 = cluts_32,
         .pieces = pieces,
         .anim_count = f_count,
     };

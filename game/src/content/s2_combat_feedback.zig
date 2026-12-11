@@ -119,6 +119,7 @@ pub const EnemyIdle = struct {
     }
 };
 pub const EnemyPrograms = struct {
+    material: ?@import("s2_battle_actor_material.zig").Material = null,
     idle: ?EnemyIdle = null,
     record: u32,
     lift: ?u8 = null, // C7E34: enemy record+A4 becomes visual row +5
@@ -135,6 +136,11 @@ pub const EnemyPrograms = struct {
     pub const slots = [5]u8{ 1, 3, 5, 7, 8 }; // attack, evade, return, knockout, recipient
     pub const Binding = struct { region: u8, area: u8, base: u32, table: u32, sprite: u32, count: u8, entries: [5]?u32 };
     pub fn validate(e: EnemyPrograms) !void {
+        if (e.material) |*m| {
+            const b = e.binding orelse return error.StaleS2ActorMaterial;
+            if (m.source_bytes != e.extent) return error.StaleS2ActorMaterial;
+            try m.checkEnemy(.{ .region = b.region, .area = b.area, .base = b.base, .record = e.record, .section = b.sprite });
+        }
         if (e.record == 0 or e.record >= e.extent) return error.StaleS2ActorPrograms;
         try validateBank(e.acts, e.extent);
         if (e.idle) |idle| try idle.validate(e);
@@ -198,6 +204,7 @@ pub const PartyCorpse = struct {
 /// Active (slots 0..5) PLAY resource. The character selects a different
 /// executable directory from guests. The battle section is NOT the field atlas.
 pub const ActivePrograms = struct {
+    material: ?@import("s2_battle_actor_material.zig").Material = null,
     cid: u8,
     lba: u32,
     extent: u32,
@@ -225,6 +232,7 @@ pub const ActivePrograms = struct {
     }
 
     pub fn validate(p: ActivePrograms) !void {
+        if (p.material) |*m| try m.checkActive(.{ .cid = p.cid, .lba = p.lba, .extent = p.extent, .section = p.sprite });
         if (p.cid == 0 or p.cid >= 85 or p.lba == 0 or p.extent < 36 or
             p.table < 36 or p.table & 3 != 0 or p.sprite < 36 or p.sprite & 3 != 0 or p.sprite == p.table or
             @as(u64, p.sprite) + 32 > p.extent or p.count <= 3 or @as(u64, p.table) + 4 * (@as(u64, p.count) + 1) > p.extent or

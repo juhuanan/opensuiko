@@ -257,7 +257,11 @@ pub const Family = struct {
     grounds: std.AutoHashMapUnmanaged(Key, form.Ground) = .empty,
     backdrops: std.AutoHashMapUnmanaged(Key, u32) = .empty,
 
+    pub const MaterialSink = struct { io: std.Io, scratch: std.mem.Allocator, dir: std.Io.Dir };
     pub fn observe(self: *Family, a: std.mem.Allocator, area: anytype, data: []const u8) !void {
+        return self.observeMaterials(a, area, data, null);
+    }
+    pub fn observeMaterials(self: *Family, a: std.mem.Allocator, area: anytype, data: []const u8, output: ?MaterialSink) !void {
         const src = area.source orelse return;
         if (src.kind != .field or !src.loader_registered or area.status != .decoded or area.fault != null) return;
         for (area.encounters) |enc| {
@@ -265,17 +269,19 @@ pub const Family = struct {
             const bg = groundPtr(data, src.load_base, desc) catch continue;
             const key = Key{ .region = area.region, .area = area.area, .record = @intCast(bg) };
             if (!self.grounds.contains(key)) {
-                const ground = readGround(a, data, src.load_base, bg) catch |err| switch (err) {
+                var ground = readGround(a, data, src.load_base, bg) catch |err| switch (err) {
                     error.OutOfMemory => return err,
                     else => continue,
                 };
+                if (output) |s| ground.material = try @import("s2_battle_backdrop.zig").produce(a, s.io, s.dir, data, src.load_base, area.region, area.area, ground);
                 try self.grounds.put(a, key, ground);
             }
             try self.backdrops.put(a, .{ .region = area.region, .area = area.area, .record = desc }, @intCast(bg));
         }
         for (area.enemies) |e| {
             _ = Native.Enemy.fromSource(e) catch continue;
-            const p = (try enemy(a, data, src.load_base, area.region, area.area, e.offset, e.actor_scripts_offset, e.sprite_offset)) orelse continue;
+            var p = (try enemy(a, data, src.load_base, area.region, area.area, e.offset, e.actor_scripts_offset, e.sprite_offset)) orelse continue;
+            if (output) |s| p.material = try @import("s2_battle_actor_material.zig").writeEnemy(s.io, s.scratch, a, s.dir, data, src.load_base, p);
             const entry = try self.rows.getOrPut(a, .{ .region = area.region, .area = area.area, .record = p.record });
             if (entry.found_existing) return error.DuplicateS2ActorPrograms;
             entry.value_ptr.* = p;
@@ -481,4 +487,130 @@ pub fn active(a: std.mem.Allocator, exe: []const u8, entry: @import("catalog.zig
     } };
     try p.validate();
     return p;
+}
+
+// The index is a private receipt from the full-disc loader/ISO join:
+// one "area-id region area load-base registered(0/1)" row per field BIN.
+// Exercise the actual normal writer, not just the hand-picked visual cases.
+test "additive battle material leaves the complete original ordinary corpus unchanged" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    const root = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_ORDINARY_AREAS") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(root);
+    const index = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_MATERIAL_INDEX") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(index);
+    const text = try std.Io.Dir.cwd().readFileAlloc(io, index, a, .limited(32000));
+    defer a.free(text);
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer dir.close(io);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const src = @import("s2_battle_sources.zig");
+    var totals: struct { fields: usize = 0, registered: usize = 0, decoded: usize = 0, profiles: usize = 0, materials: usize = 0, grounds: usize = 0, backdrops: usize = 0, native_tiles: usize = 0, admitted_areas: usize = 0, admitted_selectors: usize = 0, admitted_profiles: usize = 0, admitted_variants: usize = 0 } = .{};
+    var checked_negative = false;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var cols = std.mem.tokenizeScalar(u8, line, ' ');
+        const fnm = cols.next() orelse return error.InvalidS2AreaIndex;
+        if (fnm.len != 4 or fnm[0] != 'V') return error.InvalidS2AreaIndex;
+        const reg = try std.fmt.parseInt(u8, cols.next() orelse return error.InvalidS2AreaIndex, 10);
+        const num = try std.fmt.parseInt(u8, cols.next() orelse return error.InvalidS2AreaIndex, 10);
+        const base = try std.fmt.parseInt(u32, cols.next() orelse return error.InvalidS2AreaIndex, 10);
+        const registered = try std.fmt.parseInt(u1, cols.next() orelse return error.InvalidS2AreaIndex, 10) != 0;
+        if (cols.next() != null) return error.InvalidS2AreaIndex;
+        var heap = std.heap.ArenaAllocator.init(a);
+        defer heap.deinit();
+        const local = heap.allocator();
+        var name: [8]u8 = undefined;
+        const raw = try dir.readFileAlloc(io, try std.fmt.bufPrint(&name, "{s}.BIN", .{fnm}), local, .limited(2 * 1024 * 1024));
+        var bank = try src.decode(local, reg, num, fnm, raw, base);
+        bank.source = .{ .kind = .field, .disc_path = fnm, .load_base = base, .loader_registered = registered };
+        totals.fields += 1;
+        totals.registered += @intFromBool(registered);
+        totals.decoded += @intFromBool(registered and bank.status == .decoded);
+        var baseline: Family = .{};
+        var new: Family = .{};
+        try baseline.observe(local, bank, raw);
+        try new.observeMaterials(local, bank, raw, .{ .io = io, .dir = tmp.dir, .scratch = a });
+        try std.testing.expectEqual(baseline.rows.count(), new.rows.count());
+        try std.testing.expectEqual(baseline.grounds.count(), new.grounds.count());
+        var rows = new.rows.iterator();
+        while (rows.next()) |entry| {
+            var got = entry.value_ptr.*;
+            if (got.material != null) totals.materials += 1;
+            totals.profiles += 1;
+            got.material = null;
+            try std.testing.expectEqualDeep(baseline.rows.get(entry.key_ptr.*).?, got);
+        }
+        var gs = new.grounds.iterator();
+        while (gs.next()) |entry| {
+            var got = entry.value_ptr.*;
+            if (got.material) |m| {
+                try m.checkGround(got.source, got.width, got.height);
+                totals.backdrops += 1;
+                totals.native_tiles += @intFromBool(m.native_cells != null);
+            }
+            totals.grounds += 1;
+            got.material = null;
+            try std.testing.expectEqualDeep(baseline.grounds.get(entry.key_ptr.*).?, got);
+        }
+        const catalog = try src.ordinaryFormations(local, &.{bank});
+        const before = try baseline.bind(local, catalog);
+        const after = try new.bind(local, catalog);
+        try std.testing.expectEqual(before.areas.len, after.areas.len);
+        for (before.areas, after.areas) |old, current| {
+            try std.testing.expectEqualDeep(old.encounters, current.encounters);
+            totals.admitted_areas += 1;
+            totals.admitted_selectors += old.encounters.len;
+            totals.admitted_profiles += old.enemies.len;
+            for (old.encounters) |en| totals.admitted_variants += en.variants.len;
+        }
+        if (reg == 1 and num == 16) {
+            const p = baseline.rows.get(.{ .region = reg, .area = num, .record = 0x34e34 }) orelse return error.MissingSourceControl;
+            const m = new.rows.get(.{ .region = reg, .area = num, .record = 0x34e34 }).?.material orelse return error.MissingSourceControl;
+            const bg = baseline.grounds.get(.{ .region = reg, .area = num, .record = 0x294ec }) orelse return error.MissingSourceControl;
+            try rejectUnsupportedMaterial(io, a, local, tmp.dir, raw, base, p, m, bg);
+            checked_negative = true;
+        }
+    }
+    std.debug.print("additive battle presentation audit {any}; existing selection/programs/terrain and exact weighted rows preserved\n", .{totals});
+    try std.testing.expect(totals.fields == 233 and totals.materials >= 5 and totals.backdrops >= 2 and checked_negative);
+}
+fn rejectUnsupportedMaterial(io: std.Io, a: std.mem.Allocator, arena: std.mem.Allocator, dir: std.Io.Dir, original: []const u8, base: u32, p: feedback.EnemyPrograms, m: form.actor_material.Material, ground: form.Ground) !void {
+    const actor = @import("s2_battle_actor_material.zig");
+    const backdrop = @import("s2_battle_backdrop.zig");
+    // Lose only an otherwise-known format's first subpiece (bad CLUT index).
+    // A valid numerical enemy and its genuine tracks do not require those pixels.
+    const broken = try arena.dupe(u8, original);
+    const row = try groundPtr(broken, base, p.binding.?.sprite + 24);
+    const part = try groundPtr(broken, base, row + 8);
+    broken[part + 9] = 255;
+    var blocked = try dir.createDirPathOpen(io, "negative", .{});
+    defer blocked.close(io);
+    try std.testing.expect((try actor.writeEnemy(io, a, arena, blocked, broken, base, p)) == null);
+    const b = p.binding.?;
+    const altered = (try enemy(arena, broken, base, b.region, b.area, p.record, b.table, b.sprite)) orelse return error.MissingSourceControl;
+    try std.testing.expectEqualDeep(p, altered);
+    var name: [96]u8 = undefined;
+    const path = try m.identity.filename(&name);
+    try std.testing.expectError(error.FileNotFound, blocked.access(io, path, .{}));
+    try std.testing.expectError(error.OutOfMemory, actor.writeEnemy(io, std.testing.failing_allocator, arena, blocked, original, base, p));
+    // A real write failure cannot be converted into an optional omission.
+    try blocked.createDirPath(io, path);
+    try std.testing.expectError(error.IsDir, actor.writeEnemy(io, a, arena, blocked, original, base, p));
+    var wrong = ground;
+    wrong.width -= 1;
+    try std.testing.expect((try backdrop.produce(arena, io, blocked, original, base, p.binding.?.region, p.binding.?.area, wrong)) == null);
+    var bpath: [64]u8 = undefined;
+    const bf = try std.fmt.bufPrint(&bpath, "backdrop-{d}-{d}-{x}.bin", .{ p.binding.?.region, p.binding.?.area, ground.source });
+    try std.testing.expectError(error.FileNotFound, blocked.access(io, bf, .{}));
+    try std.testing.expectError(error.OutOfMemory, backdrop.produce(std.testing.failing_allocator, io, blocked, original, base, b.region, b.area, ground));
+    try blocked.createDirPath(io, bf);
+    try std.testing.expectError(error.IsDir, backdrop.produce(arena, io, blocked, original, base, b.region, b.area, ground));
 }

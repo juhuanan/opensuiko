@@ -386,6 +386,8 @@ pub fn exportCampaignPackage(
         cross_warps: []const s2_campaign_compiler.CrossWarpZone = &.{},
     };
 
+    var battle_dir = try out_dir.createDirPathOpen(io, "battle", .{});
+    defer battle_dir.close(io);
     var built_rooms: std.ArrayList(BuiltRoom) = .empty;
     var actor_programs: @import("s2_combat_feedback.zig").Family = .{};
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
@@ -439,7 +441,7 @@ pub fn exportCampaignPackage(
         if (s2_campaign_compiler.loaderMatchesFile(slus_bytes, area_entry.region, area_entry.area, disc_entry)) {
             var bank = try s2_battle_sources.decode(arena, area_entry.region, area_entry.area, area_entry.area_id, area_bytes, base);
             bank.source = .{ .kind = .field, .disc_path = area_entry.disc_path, .load_base = base, .loader_registered = true };
-            if (id.id == .north_america_1_0) try actor_programs.observe(arena, bank, area_bytes);
+            if (id.id == .north_america_1_0) try actor_programs.observeMaterials(arena, bank, area_bytes, .{ .io = io, .scratch = gpa, .dir = battle_dir });
             try battle_sources.append(arena, bank);
         }
         const hdr_ram = std.mem.readInt(u32, area_bytes[0..4], .little);
@@ -812,8 +814,6 @@ pub fn exportCampaignPackage(
     const new_game_sha256 = try arena.dupe(u8, &catalog.sha256Hex(new_game_zon));
 
     // 6. Emit `battle/trial.zon` (with valid `.systems` to avoid `TrialRequiresLevelUp`), `battle/actors.png`, and `battle/floor.png`.
-    var battle_dir = try out_dir.createDirPathOpen(io, "battle", .{});
-    defer battle_dir.close(io);
 
     var b_atlas: ShelfAtlas = .{};
     var cast_battle_rects: [cast_specs.len]Rect = undefined;
@@ -979,7 +979,11 @@ pub fn exportCampaignPackage(
         // command path; never use the field atlas or another role for a pose.
         var active: std.ArrayList(@import("s2_ordinary_formations").feedback.ActivePrograms) = .empty;
         for (cast_raw, cast_entries) |raw, entry| {
-            if (try @import("s2_combat_feedback.zig").active(arena, slus_bytes, entry, raw)) |m| try active.append(arena, m);
+            if (try @import("s2_combat_feedback.zig").active(arena, slus_bytes, entry, raw)) |m| {
+                var ready = m;
+                ready.material = try @import("s2_battle_actor_material.zig").writeActive(io, gpa, arena, battle_dir, raw, m);
+                try active.append(arena, ready);
+            }
         }
         ordinary.active_programs = try active.toOwnedSlice(arena);
         const fst = try catalog.findEntry(entries, "CDROM/150_BPRG/BUFF0/BP0_FST.BIN");

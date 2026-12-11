@@ -167,3 +167,165 @@ test "completed composed shared battle canvas copies both original rectangles bu
     try std.testing.expectError(error.IncompleteSceneCanvas, right.observe(.{ .canvas = &right, .lifetime = p.lifetime, .serial = p.serial }));
     _ = try left.observe(submitted[0]);
 }
+
+const Resident = battle.s2_resident_list;
+const material = Resident.loss_phase.material;
+const fv = views.s2_material_view;
+const wf = @import("s2_ordinary_formations");
+const Sha = std.crypto.hash.sha2.Sha256;
+const MaterialProbe = struct {
+    dir: std.Io.Dir,
+    samples: u8 = 0,
+    poses: u8 = 0,
+    overlaps: usize = 0,
+    fn rgba(w: u16) [4]u8 {
+        return if (w == 0) @splat(0) else .{ @intCast((w & 31) * 255 / 31), @intCast(((w >> 5) & 31) * 255 / 31), @intCast(((w >> 10) & 31) * 255 / 31), 255 };
+    }
+    fn asHex(bytes: []const u8) [64]u8 {
+        var h: [32]u8 = undefined;
+        Sha.hash(bytes, &h, .{});
+        return std.fmt.bytesToHex(h, .lower);
+    }
+    fn checkWhole(r: *const wf.actor_material.Loaded) !void {
+        // Independent renderer-free source reader visited each original bank.
+        const expected: []const u8 = switch (r.material.identity) {
+            .active => |x| switch (x.cid) {
+                1 => "70b3fe92e96a22a4c7dc886341a270a8ac66d3fdc9e850f2c97b37b918b1524b",
+                80 => "54a7320869a15d6af5458c16732b1ca0ba972011bb436a36c51fd1817cd6cd72",
+                else => return error.WrongOriginalBank,
+            },
+            .enemy => |x| switch (x.record) {
+                0x34e34 => "a958b6d4c1df316814a992d824fc4ad808a3f5e620dfcbadd66b6ea0717062ed",
+                0x37340 => "7760527f4c30ff0fd6be8ea06fd14d57e6e561cf14334fb65e87f19b8ee69704",
+                0x42124 => "1bf4d280b07b3d1743b967092f88d2a7be9b08d6e8f64302fa212cd4c9823c03",
+                0x4690c => "03d8001bbcb74e3732391e9a48d0f266d4f8a578e411794d0974c4545d86fcec",
+                else => return error.WrongOriginalBank,
+            },
+        };
+        try std.testing.expectEqualStrings(expected, &asHex(r.bytes));
+        try std.testing.expectError(error.InvalidS2ActorWords, wf.actor_material.Loaded.open(r.material, r.bytes[2..]));
+    }
+    fn inspect(raw: *anyopaque, q: *Resident, h: *const Resident.loss_phase.Handoff, request: frames.Request) anyerror!void {
+        const p: *MaterialProbe = @ptrCast(@alignCast(raw));
+        const a = std.testing.allocator;
+        const vb = q.source.b.area.region == 1;
+        const scene = try material.describe(h, q, request);
+        const before = q.draws.*;
+        try std.testing.expect(scene.len == if (vb) @as(u8, 5) else 4);
+        try std.testing.expectEqual(@as(u32, if (vb) 0x294a8 else 0x37cd4), scene.descriptor);
+        var stale = request;
+        stale.generation += 1;
+        try std.testing.expectError(error.StaleS2MaterialPublication, material.describe(h, q, stale));
+        const body = &q.runtime.actors[0];
+        const old_frame = body.frame;
+        body.frame +%= 1;
+        {
+            defer body.frame = old_frame;
+            try std.testing.expectError(error.StaleS2PartyCorpse, material.describe(h, q, request));
+        }
+        var assets = try material.Assets.load(&scene, io, p.dir, a);
+        defer assets.deinit();
+        try std.testing.expectEqual(@as(u8, 4), assets.count);
+        for (assets.actors[0..assets.count]) |*r| try checkWhole(r);
+        try std.testing.expectEqualStrings(if (vb) "806a0dafbb8c13bbdac71344e4c1b54d9f10b93ccee918e50760764ffbf2e511" else "dd6f151032d193ddec926b0ce9871c676b2513a0fba71823309b198971e058c2", &std.fmt.bytesToHex(scene.backdrop.source_digest, .lower));
+        try std.testing.expectEqualStrings(if (vb) "84d985bab111b630d52669fddac0b4717578337469894d04cbd00d748ce2794a" else "9b16a66fecab57eaaaced8af352cdde4ed7b26d977df6a4c18faeae9c44f9230", &asHex(assets.ground.bytes));
+        try std.testing.expectError(error.UnboundS2Backdrop, wf.backdrop.Ready.open(scene.backdrop, assets.ground.bytes[2..]));
+        const corrupt = try a.dupe(u8, assets.ground.bytes);
+        defer a.free(corrupt);
+        corrupt[0] ^= 1;
+        try std.testing.expectError(error.UnboundS2Backdrop, wf.backdrop.Ready.open(scene.backdrop, corrupt));
+        var wrong = scene;
+        wrong.actors[0].material = scene.actors[1].material;
+        try std.testing.expectError(error.StaleS2MaterialPublication, assets.actor(&wrong, 0));
+        try std.testing.expectEqual(if (vb) @as(u16, 0x0462) else 0x2d49, try assets.ground.texel(.terrain, 0, 0, 36, 54));
+        try std.testing.expectEqual(if (vb) @as(u16, 0x3def) else 0x312a, try assets.ground.texel(.secondary, 0, 0, 36, 54));
+        try std.testing.expectEqual(@as(?u16, if (vb) 0x4e94 else 0x396b), try assets.ground.cellTexel(.terrain, 0, if (vb) 0 else 4, if (vb) 0 else 7));
+        if (vb) try std.testing.expectEqual(@as(?u16, null), try assets.ground.cellTexel(.terrain, 1, 0, 0));
+        if (!vb) {
+            const props = scene.backdrop.decoration.?.placements;
+            try std.testing.expectEqual(@as(i16, 284), props[0].location().terrain_vertex);
+            try std.testing.expectEqual([3]i16{ -260, 192, 0 }, props[1].location().absolute);
+        }
+        // Separate material surface for each genuine, published pose. This is
+        // never submitted as the 320x240 battle scene or used for loss capture.
+        for (scene.items(), 0..) |r, i| {
+            const native = try assets.actor(&scene, @intCast(i));
+            if (i < 2) try std.testing.expect(r.sprite.sequence == 3 and r.piece.id == @as(u8, if (i == 0) 23 else 24));
+            var pose = try fv.Pose.load(a, &scene, &assets, @intCast(i));
+            defer pose.deinit();
+            const w: usize = pose.size[0] + 4;
+            const ht: usize = pose.size[1] + 4;
+            const expected = try a.alloc([4]u8, w * ht);
+            defer a.free(expected);
+            @memset(expected, @splat(0));
+            for (r.piece.parts, 0..) |part, idx| {
+                const b = try native.partWords(r.piece.id, idx);
+                const left: usize = @intCast(2 + @as(i32, part.origin[0]) - r.piece.origin[0]);
+                const top: usize = @intCast(2 + @as(i32, part.origin[1]) - r.piece.origin[1]);
+                for (0..part.size[1]) |y| for (0..part.size[0]) |x| {
+                    const word = std.mem.readInt(u16, b[(y * @as(usize, part.size[0]) + x) * 2 ..][0..2], .little);
+                    if (word != 0) {
+                        const dest = &expected[(top + y) * w + left + x];
+                        if (dest[3] != 0) p.overlaps += 1;
+                        dest.* = rgba(word);
+                    }
+                };
+            }
+            const fbo = try platform.loadPointCanvas(@intCast(w), @intCast(ht));
+            defer rl.unloadRenderTexture(fbo);
+            rl.beginTextureMode(fbo);
+            rl.clearBackground(.blank);
+            pose.draw(2 - @as(i32, pose.origin[0]), 2 - @as(i32, pose.origin[1]));
+            rl.endTextureMode();
+            var img = try rl.loadImageFromTexture(fbo.texture);
+            defer rl.unloadImage(img);
+            rl.imageFlipVertical(&img);
+            const actual: [*]const [4]u8 = @ptrCast(img.data);
+            try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(expected), std.mem.sliceAsBytes(actual[0 .. w * ht]));
+            std.debug.print("S2 material {s} actor{d} seq{d}/frame{d}/piece{d} anchor={any} {d}x{d} RGBA {s}\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", i, r.sprite.sequence, r.sprite.frame, r.piece.id, r.piece.origin, pose.size[0], pose.size[1], &asHex(std.mem.sliceAsBytes(expected)) });
+            p.poses += 1;
+        }
+        // Draw actual sampled native terrain + secondary tiles into separate
+        // targets, not the projected battlefield or a generated stand-in floor.
+        for ([_]bool{ false, true }) |secondary| {
+            const ix: usize = if (secondary) (if (vb) @as(usize, 5) else 18) else 0;
+            const tile = (try fv.Tile.load(a, &scene, &assets, secondary, ix)) orelse return error.MissingOriginalTile;
+            defer tile.deinit();
+            const fbo = try platform.loadPointCanvas(32, 32);
+            defer rl.unloadRenderTexture(fbo);
+            rl.beginTextureMode(fbo);
+            rl.clearBackground(.blank);
+            tile.draw(0, 0);
+            rl.endTextureMode();
+            var img = try rl.loadImageFromTexture(fbo.texture);
+            defer rl.unloadImage(img);
+            rl.imageFlipVertical(&img);
+            const actual: [*]const [4]u8 = @ptrCast(img.data);
+            for (0..32) |y| for (0..32) |x| {
+                const native = (try assets.ground.cellTexel(if (secondary) .secondary else .terrain, ix, @intCast(x), @intCast(y))) orelse return error.MissingOriginalTile;
+                try std.testing.expectEqual(rgba(native), actual[y * 32 + x]);
+            };
+        }
+        try std.testing.expect(before.cursor == q.draws.cursor and before.bios_state == q.draws.bios_state and h.phase == .frame_capture and q.stage == .loss_cleanup);
+        p.samples += 1;
+    }
+};
+
+test "published S2 resident pieces and native backdrop cells draw on the shared offscreen backend without a false complete frame" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const root = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_MATERIAL_RENDER") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer a.free(root);
+    var d = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer d.close(io);
+    var battle_dir = try d.openDir(io, "battle", .{});
+    defer battle_dir.close(io);
+    const context = try CGL.start();
+    defer CGL.stop(context);
+    var probe = MaterialProbe{ .dir = battle_dir };
+    try @import("s2_ordinary_enemy_contact.zig").observeLossCapture(.{ .context = &probe, .materials = MaterialProbe.inspect });
+    try std.testing.expect(probe.samples == 2 and probe.poses == 9 and probe.overlaps > 0);
+}

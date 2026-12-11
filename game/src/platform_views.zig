@@ -10,3 +10,4 @@ pub const movie_player = @import("movie_player.zig");
 pub const party_view = @import("party_view.zig");
 pub const side_game_view = @import("side_game_view.zig");
 pub const title_view = @import("title_view.zig");
+pub const s2_material_view = @import("battle/s2_material_view.zig");

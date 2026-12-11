@@ -155,6 +155,18 @@ pub const Bank = struct {
         b.captured_at = q.ordinal;
     }
 
+    /// Only a completed sprite publication may lend actor rows to a material
+    /// consumer. Never re-select an animation or advance a cursor to draw it.
+    pub fn published(b: *const Bank, q: anytype) ![]const Record {
+        try b.attached(q);
+        if (b.captured_at != q.ordinal or b.cleared_at == null or b.cleared_at.? > q.ordinal)
+            return error.StaleS2LossLighting;
+        for (b.items(), 0..) |r, i| {
+            if (r.control0 != 0 or !std.meta.eql(r.sprite, try sourceSprite(q, @intCast(i)))) return error.StaleS2LossLighting;
+        }
+        return b.items();
+    }
+
     /// BC180 (already decremented to 1), within its actual main pass.
     /// Unlike a sprite retirement, no pointer or eligibility flag is cleared.
     pub fn clear(b: *Bank, q: anytype) !u8 {

@@ -2,6 +2,8 @@
 //! This type does not simulate, schedule, start, retry or settle a fight.
 const std = @import("std");
 
+pub const actor_material = @import("s2_battle_actor_material.zig");
+pub const backdrop = @import("s2_battle_backdrop.zig");
 pub const actions = @import("s2_ordinary_actions.zig");
 pub const strike = @import("s2_battle_strike.zig");
 pub const Targeting = strike.target.Policy;
@@ -237,6 +239,7 @@ pub const Catalog = struct {
             if (a.grounds.len > a.encounters.len) return error.InvalidS2Ground;
             for (a.grounds, 0..) |g, gi| {
                 try g.validate();
+                if (g.material) |mat| if (mat.region != a.region or mat.area != a.area) return error.StaleS2BackdropMaterial;
                 for (a.grounds[0..gi]) |prior| if (prior.source == g.source) return error.InvalidS2Ground;
             }
             var seen: std.StaticBitSet(256) = .empty;

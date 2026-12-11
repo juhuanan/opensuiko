@@ -1,6 +1,7 @@
 //! Resident BC038 -> BC118 -> BB458, for an already disposed flags-zero
 //! S2 loss. This is the portable main callback and outer fade register
 //! path, not the original device, a completed GPU frame, or a field exit.
+pub const material = @import("s2_resident_material.zig");
 const std = @import("std");
 pub const io = @import("s2_loss_requests.zig");
 pub const party = @import("s2_loss_party.zig");

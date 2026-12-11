@@ -14,7 +14,8 @@ const same = std.meta.eql;
 
 pub const Observer = struct {
     context: *anyopaque,
-    inspect: *const fn (*anyopaque, phase.frames.Request) anyerror!void,
+    inspect: ?*const fn (*anyopaque, phase.frames.Request) anyerror!void = null,
+    materials: ?*const fn (*anyopaque, *Resident, *const phase.Handoff, phase.frames.Request) anyerror!void = null,
 };
 pub const Inputs = struct {
     observer: ?Observer = null,
@@ -173,7 +174,10 @@ pub fn verify(r: *Resident, bag: anytype, input: *const Inputs, vb: bool) !void 
     try r.finishDefeatCallback(phase71, &h, &w);
     const capture = try h.pendingFrame(r, phase71);
     try eq(completed, capture.previous_submission);
-    if (input.observer) |o| try o.inspect(o.context, capture);
+    if (input.observer) |o| {
+        if (o.inspect) |inspect| try inspect(o.context, capture);
+        if (o.materials) |materials| try materials(o.context, r, &h, capture);
+    }
     try expect(capture.attempt == @as(*const anyopaque, @ptrCast(r)) and capture.handoff == @as(*const anyopaque, @ptrCast(&h)));
     try err(error.StaleS2LossPhase, h.pendingFrame(r, phase71 - 1));
     try expect(w.used and h.phase == .frame_capture and same(h.saved.?.physical_slots, map) and h.saved.?.frame == phase71 and same(h.compact_ko, [2]u8{ 1, 1 }));
