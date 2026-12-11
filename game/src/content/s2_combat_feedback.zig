@@ -147,6 +147,9 @@ pub const ActivePrograms = struct {
     evade: ?Track,
     hit_row: u32,
     hit_clip: Sequence,
+    /// table[0] of this exact active PLAY. Present only for the ordinary
+    /// zero-selector/rate, select own sequence 0, wait, then halt-0 loop.
+    neutral_idle: ?u32 = null,
     pub fn validate(p: ActivePrograms) !void {
         if (p.cid == 0 or p.cid >= 85 or p.lba == 0 or p.extent < 36 or
             p.table < 36 or p.table & 3 != 0 or p.sprite < 36 or p.sprite & 3 != 0 or p.sprite == p.table or
@@ -154,6 +157,7 @@ pub const ActivePrograms = struct {
             p.evade_offset & 1 != 0 or p.evade_offset < @as(u64, p.table) + 4 * (@as(u64, p.count) + 1) or p.evade_offset >= p.extent or
             p.hit_row & 3 != 0 or p.hit_row == 0 or @as(u64, p.hit_row) + 8 > p.extent or p.hit_clip.id != 1)
             return error.StaleS2ActorPrograms;
+        if (p.neutral_idle) |pc| if (pc & 1 != 0 or pc < @as(u64, p.table) + 4 * (@as(u64, p.count) + 1) or @as(u64, pc) + 8 > p.sprite or pc == p.evade_offset) return error.StaleS2ActorPrograms;
         try p.hit_clip.validate();
         if (p.evade) |t| {
             if (t.id != 3 or t.source != p.evade_offset) return error.StaleS2ActorPrograms;

@@ -25,6 +25,20 @@ pub const View = struct {
     rows: []Row,
     particles: ?*const [24]Particle,
     may_advance_record: bool = false, // coordinator+8560; separate from holder halt
+    camera: ?struct { flags: u32, issuer: i32 } = null, // current +436 and +10108, not a visual completion
+    party_updates: ?bool = null, // +8612 admits C9CA8 for eligible party rows
+
+    // The selected list ticket is the native current issuer (+802). It may
+    // already have moved on when an earlier actor reaches its program 36.
+    pub fn currentIssuer(v: *const View) !u8 {
+        const q = v.list;
+        const t = v.selected;
+        if (q.anchor != q or t.owner != q or t.generation != q.generation or t.index >= q.count) return error.StaleS2PlaybackCoordinator;
+        return switch (q.records()[t.index]) {
+            .contact => |r| if (std.meta.eql(r.origin, t)) r.issuer else error.StaleS2PlaybackCoordinator,
+            .observers => |r| if (std.meta.eql(r.origin, t)) r.issuer else error.StaleS2PlaybackCoordinator,
+        };
+    }
 };
 
 // The resident 800EE7C0 subprogram modifies the native busy flags, not an

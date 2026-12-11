@@ -1049,6 +1049,11 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
                 try std.testing.expect(if (hit) receipt.next == (if (stress) ph.Boundary.recipient_number else .recipient_child) and receipt.visual_amount == first.amount and receipt.visual_status == first.after.status else receipt.next == .recipient_motion and receipt.visual_amount == 0 and receipt.visual_status == 0);
                 try std.testing.expectError(error.S2ActorCallbackOrder, driver.callbackPass());
                 try std.testing.expectError(error.S2ActorCallbackOrder, driver.graphicsTail());
+                if (try driver.pendingRecipientChild()) |cmd| {
+                    try std.testing.expect(site == .vb and cmd.pool == &pool and cmd.source_pc == receipt.source + 24 and std.meta.eql(cmd.ticket, t) and cmd.sprite_extent_lba == 90792 and cmd.sequence == 1 and cmd.piece == 4);
+                    try std.testing.expect(cmd.child.group == 1 and cmd.child.selector_word == 6159 and cmd.child.resource == 36 and cmd.child.delay == 0 and pool.managed[2] != null and pool.managed[3] != null and pool.managed[4] == null);
+                    try std.testing.expect(std.meta.eql(cmd, (try driver.pendingRecipientChild()).?));
+                } else try std.testing.expect(site != .vb);
                 // Independent raw P1/own-sequence envelopes, measured after the actual actor machine and before its next graphics tail.
                 try std.testing.expect(first_motion != null and first_cell != null and first_signal != null and published[0] and published[1]);
                 if (stress) {
@@ -1070,5 +1075,108 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
         try std.testing.expectEqualDeep(cursor, f.cursor);
         try std.testing.expectEqual(finalhp, [2]u16{ q.people[0].hp, q.people[1].hp });
         try std.testing.expect(cells[0].flags == 2 and cells[1].handle == 88 and !view.may_advance_record);
+        if (!hit) {
+            try verifyMissReturn(&driver, &view, &q, full);
+            try std.testing.expectEqualDeep(cursor, f.cursor);
+            try std.testing.expectEqual(finalhp, [2]u16{ q.people[0].hp, q.people[1].hp });
+            try std.testing.expect(q.count == node_count and q.phase == .list_exhausted and q.contact_nodes == 1 and q.released_contacts == 1 and q.observed_nodes == 0);
+        } else {
+            try std.testing.expectError(error.S2ContactNotContinuable, driver.resumeMiss());
+            try std.testing.expect(try driver.takeMissRelease() == null and q.released_contacts == 0);
+        }
     }
+}
+
+// The surrounding BC440 coordinator and other actors are deliberately scoped
+// inputs; this is not an end-to-end gameplay-cursor or whole-frame receipt.
+fn verifyMissReturn(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.View, q: *acts.Actions, full: bool) !void {
+    const prior = p.receipt.?;
+    const ticket = p.ticket;
+    const src = p.resource;
+    try std.testing.expectError(error.UnboundS2ReturnCamera, p.resumeMiss());
+    v.camera = .{ .flags = 0, .issuer = src.record.issuer };
+    try std.testing.expectError(error.UnboundS2PartyPlaybackPass, p.resumeMiss());
+    v.party_updates = true;
+    const saved_active = p.resource.active;
+    var legacy = saved_active.*;
+    legacy.neutral_idle = null;
+    p.resource.active = &legacy;
+    try std.testing.expectError(error.UnboundS2RecipientIdle, p.resumeMiss());
+    p.resource.active = saved_active;
+    try std.testing.expect(q.records()[1].contact.issuer != src.record.issuer);
+    const ai = &v.runtime.actors[src.record.issuer];
+    const ar = &v.runtime.actors[src.record.target];
+    const irow = &v.rows[src.record.issuer];
+    const rrow = &v.rows[src.record.target];
+    try p.resumeMiss();
+    try std.testing.expectError(error.S2ContactNotContinuable, p.resumeMiss());
+    v.selected.generation +%= 1;
+    try std.testing.expectError(error.StaleS2PlaybackCoordinator, p.graphicsTail());
+    // For the overlap control, the same enclosing view now points to the
+    // genuine second list ticket. This pair must not release that other issuer.
+    v.selected = if (full) q.records()[1].contact.origin else ticket;
+    var seen: [3]bool = @splat(false);
+    var handoff_at: ?usize = null;
+    var reads: [2]?usize = @splat(null);
+    while (p.callback < 200) {
+        try std.testing.expect(try p.takeMissRelease() == null);
+        try p.graphicsTail();
+        if (p.callback == prior.callback) {
+            ai.signals |= 2;
+            try std.testing.expectError(error.UnownedS2ContactSignal, p.actorPass());
+            ai.signals &= ~@as(u16, 2);
+            v.party_updates = false;
+            try std.testing.expectError(error.UnboundS2PartyPlaybackPass, p.actorPass());
+            v.party_updates = true;
+        }
+        try p.actorPass();
+        if (p.tail.?.issuer_halt != null) break;
+        // BF274 does not accept a forged object bit with no P1 instruction.
+        if (p.callback == prior.callback + 1) {
+            ai.signals |= 4;
+            try std.testing.expectError(error.UnownedS2ContactSignal, p.callbackPass());
+            ai.signals &= ~@as(u16, 4);
+        }
+        if (rrow.program_id == 3) {
+            // P3[35] successful reads precede its self-bit2 and the later 10-tick delay.
+            if (ar.signals & 2 != 0 and reads[0] == null) reads[0] = p.callback;
+            if (ar.machine.?.remaining == 10 and reads[1] == null) reads[1] = p.callback;
+        }
+        if (ai.signals & 4 != 0 and p.tail.?.return_at == null) {
+            // D413C has its own current-camera owner, independent of the actor.
+            v.camera.?.flags = 0x40000;
+            try std.testing.expectError(error.UnboundS2ReturnCamera, p.callbackPass());
+            try std.testing.expect(p.tail.?.return_at == null and irow.program_id == 1);
+            v.camera.?.flags = 0;
+        }
+        try std.testing.expect(try p.callbackPass() == null);
+        if (p.tail.?.return_at != null and handoff_at == null) {
+            handoff_at = p.callback;
+            try std.testing.expect(irow.program_id == 99 and ai.highlights & 1 != 0 and p.fixed_count == 2 and !ai.machine.?.halted and p.tail.?.target_halt == null and q.released_contacts == 0);
+        }
+        seen[0] = seen[0] or ar.animation == 12;
+        seen[1] = seen[1] or rrow.program_id == 0;
+        seen[2] = seen[2] or (ai.animation == 12 and ai.highlights & 1 == 0);
+    }
+    const halt_pc = ai.machine.?.pc;
+    ai.machine.?.pc -= 1;
+    try std.testing.expectError(error.StaleS2ContactHost, p.takeMissRelease());
+    try std.testing.expect(q.released_contacts == 0);
+    ai.machine.?.pc = halt_pc;
+    const r = (try p.takeMissRelease()) orelse return error.ExpectedNativePairRelease;
+    std.debug.print("S2 completed miss {s}: P1/P3 first@{d}, target reads={any}, P5@{d}, neutral@{d} src{x}, issuer halt@{d}, children={any}, coordinator_write={}\n", .{ if (full) "full" else "room", prior.callback, reads, r.return_at, r.target_halted_at, r.neutral_source, r.issuer_halted_at, p.fixed[0..p.fixed_count], r.coordinator_written });
+    try std.testing.expect(seen[0] and seen[1] and seen[2] and reads[1] != null and r.return_at == handoff_at.? and r.return_at < r.target_halted_at and r.target_halted_at < r.issuer_halted_at and r.return_source == 0x46b80 and r.neutral_source == src.active.neutral_idle.?);
+    try std.testing.expect(r.return_at == 101 and r.target_halted_at == 122 and r.issuer_halted_at == 139 and reads[0] == 85 and reads[1] == 102 and r.neutral_source == 0x68);
+    // P1's two particles are gone and its slots may be reused. The two
+    // newer P5 particles are still owned; local pair release doesn't erase them.
+    try std.testing.expect((p.pool.managed[2] != null) == !full and (p.pool.managed[3] != null) == !full);
+    try std.testing.expect(r.coordinator_written == !full and v.may_advance_record == !full and p.fixed_count == 4 and p.fixed[2].slot == p.fixed[0].slot and p.fixed[3].slot == p.fixed[1].slot and p.fixed[2].delay == 1 and p.fixed[3].delay == 5);
+    try std.testing.expect(ar.highlights == 0 and ai.highlights == 0 and ai.machine.?.halted and ar.animation == 0 and rrow.program_id == 0 and ar.owner == src.record.target and rrow.status == prior.visual_status and rrow.amount == prior.visual_amount);
+    try std.testing.expectEqual(@as([8]u16, @splat(0)), irow.scratch);
+    try std.testing.expectEqual(@as([8]u16, @splat(0)), rrow.scratch);
+    try std.testing.expectEqual(ai.home_q12, ai.position_q12);
+    try std.testing.expectEqual(ar.home_q12, ar.position_q12);
+    try std.testing.expectError(error.StaleS2ContactHost, p.takeMissRelease());
+    try std.testing.expectError(error.S2ActorCallbackOrder, p.callbackPass());
+    try std.testing.expectError(error.S2ActorCallbackOrder, p.graphicsTail());
 }

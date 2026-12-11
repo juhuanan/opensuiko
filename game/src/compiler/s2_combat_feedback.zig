@@ -334,6 +334,40 @@ test "ordinary actor family evade waits keep instruction boundaries and actual s
     try std.testing.expectError(error.UnboundS2ActionWait, t.validate());
 }
 
+// C9F2C..CA010 selects own P0 without a roll only for a neutral
+// actor whose current selection flags are zero. Never infer P0 from P3.
+fn neutralIdle(data: []const u8, tab: u32, count: u8, spr: u32) !?u32 {
+    if (data.len < 18 or data[16] != 0 or data[17] != 0) return null;
+    const pc = try word(data, tab);
+    if (pc & 1 != 0 or pc < @as(u64, tab) + 4 * (@as(u64, count) + 1) or pc > data.len or data.len - pc < 8 or @as(u64, pc) + 8 > spr) return null;
+    for ([_]u16{ 12, 0, 13, 0 }, 0..) |v, i| if (try half(data, pc + 2 * i) != v) return null;
+    for (0..count) |i| {
+        const off = try word(data, tab + 4 * i);
+        if (off > pc and off - pc < 8) return null;
+    }
+    return pc;
+}
+test "neutral idle requires its actual bounded PLAY program and has no default for another selector" {
+    var data: [96]u8 = @splat(0);
+    std.mem.writeInt(u32, data[32..36], 48, .little);
+    std.mem.writeInt(u32, data[36..40], 56, .little);
+    data[48] = 12;
+    data[52] = 13;
+    try std.testing.expectEqual(@as(?u32, 48), try neutralIdle(&data, 32, 2, 76));
+    data[16] = 0x81;
+    try std.testing.expect(try neutralIdle(&data, 32, 2, 76) == null);
+    data[16] = 0;
+    data[17] = 1;
+    try std.testing.expect(try neutralIdle(&data, 32, 2, 76) == null);
+    data[17] = 0;
+    data[54] = 1;
+    try std.testing.expect(try neutralIdle(&data, 32, 2, 76) == null);
+    data[54] = 0;
+    try std.testing.expect(try neutralIdle(&data, 32, 2, 54) == null);
+    data[36] = 52;
+    try std.testing.expect(try neutralIdle(&data, 32, 2, 76) == null);
+}
+
 /// Bind only a currently supported combatant's actual active table extent.
 /// 8008F5D4 selects this lookup for six normal slots. 8008F638 saves file+4;
 /// the command directory and battle sprite are file+8/+12, NOT file+28.
@@ -375,7 +409,7 @@ pub fn active(a: std.mem.Allocator, exe: []const u8, entry: @import("catalog.zig
     const hit = try art.readSequence(data, 0, spr, 1);
     var clip = hit.sequence;
     clip.frames = try a.dupe(feedback.Frame, clip.frames);
-    const p: feedback.ActivePrograms = .{ .cid = @intCast(cid), .lba = std.math.cast(u32, entry.lba) orelse return error.StaleS2ActorPrograms, .extent = @intCast(data.len), .table = tab, .sprite = spr, .count = count, .hit_row = @intCast(hit.row_offset), .hit_clip = clip, .evade_offset = try word(data, tab + 12), .evade = track(a, data, 0, tab, spr, count, 3) catch |err| switch (err) {
+    const p: feedback.ActivePrograms = .{ .neutral_idle = try neutralIdle(data, tab, count, spr), .cid = @intCast(cid), .lba = std.math.cast(u32, entry.lba) orelse return error.StaleS2ActorPrograms, .extent = @intCast(data.len), .table = tab, .sprite = spr, .count = count, .hit_row = @intCast(hit.row_offset), .hit_clip = clip, .evade_offset = try word(data, tab + 12), .evade = track(a, data, 0, tab, spr, count, 3) catch |err| switch (err) {
         error.UnknownS2ActionTrack, error.UnboundS2ActionMotion, error.UnboundS2ActionWait, error.UnboundS2ActionParticle => null,
         else => return err,
     } };
