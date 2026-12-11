@@ -60,7 +60,7 @@ const Stream = struct {
     }
 };
 pub const Ticket = struct { owner: *const Actions, generation: u64, index: usize, base: Stream };
-pub const Phase = enum { acting, list_exhausted, require_knockout_observer, no_living_enemies };
+pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, no_living_enemies };
 
 pub const Actions = struct {
     anchor: ?*const Actions = null,
@@ -86,6 +86,7 @@ pub const Actions = struct {
     targets: strike.target.Round = .{},
     list: [24]Record = undefined, // 6 party + at most 3 per physical enemy
     count: u8 = 0,
+    last_observation: ?struct { cause: *const Record, targets: form.KoRelations.Targets } = null,
 
     /// First-round FST entry only. C770C constructs clean reaction rows;
     /// 3F520/F5E0 prepare the confirmed commands and clear targeted counts.
@@ -137,7 +138,7 @@ pub const Actions = struct {
 
     pub fn ticket(self: *const Actions) !Ticket {
         if (self.anchor != self) return error.StaleS2ActionFrame;
-        if (self.phase != .acting) return error.S2ActionListHeld;
+        if (self.phase != .acting and self.phase != .checked_knockout) return error.S2ActionListHeld;
         return .{ .owner = self, .generation = self.generation, .index = self.count, .base = self.base };
     }
 
@@ -149,7 +150,37 @@ pub const Actions = struct {
         return if (raw < a.n) .{ .hp = a.people[raw].hp, .status = a.people[raw].defender.actor.status } else .{ .hp = a.enemies[raw - a.n].hp, .status = a.enemies[raw - a.n].status };
     }
 
-    /// The only mutable entry point. The landed player resolver checks the
+    /// FST 3FCE8 tests newly KO'd party members before ordinary initiative.
+    /// No RNG, animation, extra HP write or turn charge in this probe. It may
+    /// only acknowledge the original held action still at the end of THIS list.
+    /// Take its emitted value/epoch; a pointer alone could alias reused storage.
+    pub fn observeKnockout(self: *Actions, cause: Record, draws: anytype) !form.KoRelations.Targets {
+        if (self.anchor != self or self.phase != .require_knockout_observer or self.count == 0 or
+            cause.origin.owner != self or cause.origin.generation != self.generation or
+            !std.meta.eql(cause, self.list[self.count - 1]) or self.random_owner != @as(*const anyopaque, @ptrCast(draws)) or
+            !std.meta.eql(self.base, try Stream.read(draws))) return error.StaleS2Knockout;
+        const victim = cause.affected;
+        if (victim >= self.n or cause.defeat != null or cause.before.hp == 0 or cause.after.hp != 0 or
+            cause.after.status != knocked_out or !std.meta.eql(self.vitals(victim), cause.after) or
+            self.party_turns[victim].round_flags & 0x40 == 0) return error.StaleS2Knockout;
+        const relations = self.b.ko_observers orelse return error.UnboundS2KoObservers;
+        var party: [6]form.KoRelations.Member = undefined;
+        for (self.people[0..self.n], party[0..self.n]) |p, *row| {
+            row.* = .{ .cid = p.cid, .status = p.defender.actor.status };
+        }
+        const targets = try relations.afterKnockout(victim, party[0..self.n]);
+        self.last_observation = .{ .cause = &self.list[self.count - 1], .targets = targets };
+        if (targets.len != 0) {
+            // 4018C/403CC: actual preemption selects command 9 on the
+            // VICTIM. Handler 3EAB8 owns a distinct type-13 multi-target
+            // record. Do not substitute a normal attack by an observer.
+            self.party_turns[victim].round_flags &= ~@as(u16, 0x40);
+            self.phase = .require_observer_effect;
+        } else self.phase = .checked_knockout;
+        return targets;
+    }
+
+    /// The only ordinary contact writer. The landed player resolver checks the
     /// actual stream pointer. Borrow it synchronously and restore even the
     /// initiative/target draws if a later HP/status/KO writer cannot finish.
     pub fn step(self: *Actions, t: Ticket, draws: anytype) !?Record {
@@ -157,6 +188,15 @@ pub const Actions = struct {
         const prior = draws.*;
         errdefer draws.* = prior;
         var a = self.*;
+        if (a.phase == .checked_knockout) {
+            // The keep-acting probe does not clear bit 0x40. Only an actual
+            // selector invocation at 40178 does. If all turns are used, the
+            // staged clear below is discarded rather than changing the row.
+            const observed = a.last_observation orelse return error.StaleS2Knockout;
+            if (observed.targets.len != 0 or observed.cause != &self.list[self.count - 1]) return error.StaleS2Knockout;
+            a.party_turns[observed.cause.affected].round_flags &= ~@as(u16, 0x40);
+            a.phase = .acting;
+        }
         const action = try order.next(a.context, a.party_turns[0..a.n], a.enemy_turns[0..a.m], draws) orelse {
             self.phase = .list_exhausted;
             return null;
@@ -241,7 +281,7 @@ pub const Actions = struct {
             .knockout => {
                 // FST 411B0/41298 sets 25 and stops the actor; it is NOT
                 // an entry in the enemy KO array. The next selection must
-                // first run the unbound 3D3D4 party observer (FCE8).
+                // first run the 3D3D4 party observer (FCE8).
                 m.hp = 0;
                 status = knocked_out;
                 a.party_turns[i].turn.stopped = true;

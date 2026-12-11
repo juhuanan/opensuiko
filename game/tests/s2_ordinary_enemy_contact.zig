@@ -326,6 +326,10 @@ test "native ordinary player Attack: genuine formation, ordered credit and immed
 const acts = forms.actions;
 
 fn prepareList(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, people: [2]forms.PartyTarget, all: []const u8, fst: []const u8, omit_rates: bool) !void {
+    return prepareListForVisit(list, sample, choices, people, all, fst, omit_rates, 19);
+}
+
+fn prepareListForVisit(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, people: [2]forms.PartyTarget, all: []const u8, fst: []const u8, omit_rates: bool, visit: u64) !void {
     var p: [2]acts.Input = undefined;
     // Verified normal FST actor-type lookup: BOOT KOTEI tag high nibble;
     // FST's original signed lui/addiu at 4D000 points to its six rate rows.
@@ -347,7 +351,7 @@ fn prepareList(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, peopl
         // FST 3A69C initializes this already-certified unlimited slot to 80.
         dst.* = .{ .ref = e.ref, .hp = e.hp, .status = e.status, .effective_luck = profile.stats[6], .slot_zero_uses = 0x80 };
     }
-    try list.start(19, b, .{ .ordinal = first.ordinal, .descriptor = first.descriptor, .formation = @as(?u32, first.formation) }, &p, active[0..sample.count], .{ .special_round = false, .prioritize_party = false }, &sample.cursor);
+    try list.start(visit, b, .{ .ordinal = first.ordinal, .descriptor = first.descriptor, .formation = @as(?u32, first.formation) }, &p, active[0..sample.count], .{ .special_round = false, .prioritize_party = false }, &sample.cursor);
 }
 
 test "one ordinary numbered action list owns current HP, physical KOs and working status across unlike original formations" {
@@ -492,4 +496,123 @@ test "one ordinary numbered action list owns current HP, physical KOs and workin
     try std.testing.expectError(error.UnboundS2PartyCounter, guards.step(try guards.ticket(), &responding.cursor));
     try std.testing.expectEqualDeep(untouched, responding.cursor);
     try std.testing.expect(guards.records().len == 0 and guards.people[0].hp == 24 and guards.people[0].defender.actor.status == 0x08000000);
+}
+
+test "ordered FST party-KO check releases two real lists once, never pays a result or invents an observer" {
+    var mem = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer mem.deinit();
+    const a = mem.allocator();
+    var current = try dir(a, "SUIKODEN_TEST_S2_KO_FORMATIONS");
+    defer current.close(io);
+    var previous = try dir(a, "SUIKODEN_TEST_S2_FIELD_FORMATIONS");
+    defer previous.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var programs = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer programs.close(io);
+    var loaded = try battle.load(std.testing.allocator, try current.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer loaded.deinit();
+    var legacy = try battle.load(std.testing.allocator, try previous.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer legacy.deinit();
+    const c = loaded.value.s2_ordinary_formations.?;
+    const old = legacy.value.s2_ordinary_formations.?;
+    const rel = c.ko_observers orelse return error.MissingTestKoObservers;
+    // The previous actual package still loads; it cannot certify "no match".
+    try std.testing.expect(old.ko_observers == null);
+    const s = try Sources.read(a, actors);
+    const powers = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, programs, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const party = [2]forms.PartyTarget{ try armedHuman(&s, powers, 1, 1), try armedHuman(&s, powers, 80, 2) };
+    var before = try FightSample.init(old, 2, 1, 1, 0);
+    var held: acts.Actions = .{};
+    try prepareList(&held, &before, .{ 0, 0 }, party, s.all, fst, false);
+    _ = try held.step(try held.ticket(), &before.cursor);
+    for (0..2) |_| try std.testing.expectError(error.UnboundS2KoObservers, held.observeKnockout(held.records()[0], &before.cursor));
+    try std.testing.expect(held.phase == .require_knockout_observer and held.last_observation == null and held.party_turns[0].round_flags == 0x40 and before.cursor.cursor == 9);
+    // Current compact actors are queried by original CID, never guessed from
+    // formation position, campaign recruit flags or English display names.
+    const nan = try s.human(18, 3, false);
+    try std.testing.expect(nan.hp == 16);
+    for (party) |victim| {
+        const with_nanami = [_]forms.KoRelations.Member{
+            .{ .cid = nan.cid, .status = nan.defender.actor.status }, .{ .cid = victim.cid, .status = 0x800000 },
+        };
+        try std.testing.expectEqualSlices(u8, &.{0}, (try rel.afterKnockout(1, &with_nanami)).items());
+    }
+    // Actual source victim 79 has TWO related observers. The relation-table
+    // order is 49 then 74, even when their compact order is the opposite.
+    // This is a conditional status observation, not either actor attacking.
+    var ordered = [_]forms.KoRelations.Member{ .{ .cid = 74, .status = 0 }, .{ .cid = 79, .status = 0x800000 }, .{ .cid = 49, .status = 0 } };
+    try std.testing.expectEqualSlices(u8, &.{ 2, 0 }, (try rel.afterKnockout(1, &ordered)).items());
+    for ([_]u32{ 0x04000000, 0x00800000, 0x00200000 }) |blocked| {
+        ordered[0].status = blocked;
+        try std.testing.expectEqualSlices(u8, &.{2}, (try rel.afterKnockout(1, &ordered)).items());
+    }
+    ordered[1].status = 0;
+    try std.testing.expectError(error.StaleS2Knockout, rel.afterKnockout(1, &ordered));
+
+    for ([_]struct { r: u8, area: u8, formation: u32, first: u8, first_victim: u8, next: u8, hp: u16, damage: u16, count: usize, word: u32 }{
+        .{ .r = 2, .area = 1, .formation = 0x37f44, .first = 2, .first_victim = 0, .next = 3, .hp = 20, .damage = 66, .count = 15, .word = 0x525f3673 },
+        .{ .r = 8, .area = 2, .formation = 0x21c40, .first = 5, .first_victim = 1, .next = 2, .hp = 24, .damage = 295, .count = 21, .word = 0xd0102765 },
+    }) |case| {
+        var sample = try FightSample.init(c, case.r, case.area, 1, 0);
+        var q: acts.Actions = .{};
+        try prepareList(&q, &sample, .{ 0, 0 }, party, s.all, fst, false);
+        _ = try q.step(try q.ticket(), &sample.cursor);
+        const first = &q.records()[0];
+        try std.testing.expect(q.phase == .require_knockout_observer and first.issuer == case.first and first.affected == case.first_victim and
+            q.enemies[first.issuer - q.n].ref.formation == case.formation);
+        try std.testing.expectError(error.S2ActionListHeld, q.ticket());
+        var copied = q;
+        var forgery = first.*;
+        forgery.amount += 1;
+        try std.testing.expectError(error.StaleS2Knockout, copied.observeKnockout(first.*, &sample.cursor));
+        try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(forgery, &sample.cursor));
+        const prior = sample.cursor;
+        var alternate = prior;
+        try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(first.*, &alternate));
+        _ = try sample.cursor.next();
+        try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(first.*, &sample.cursor));
+        sample.cursor = prior;
+        const check = try q.observeKnockout(first.*, &sample.cursor);
+        try std.testing.expectEqualDeep(prior, sample.cursor);
+        try std.testing.expect(check.victim == case.first_victim and check.len == 0 and q.phase == .checked_knockout and
+            q.party_turns[case.first_victim].round_flags == 0x40 and q.last_observation.?.cause == first and q.records().len == 1);
+        try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(first.*, &sample.cursor));
+        const second = (try q.step(try q.ticket(), &sample.cursor)).?;
+        const last_victim = 1 - case.first_victim;
+        try std.testing.expect(second.issuer == case.next and second.affected == last_victim and second.before.hp == case.hp and second.after.hp == 0 and
+            second.kind == .hit and second.amount == case.damage and second.defeat == null and first.defeat == null and
+            q.party_turns[case.first_victim].round_flags == 0 and q.party_turns[last_victim].round_flags == 0x40 and
+            sample.cursor.cursor == case.count and sample.cursor.bios_state == case.word and q.count == 2);
+        try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(first.*, &sample.cursor)); // earlier even though same attempt
+        const last = &q.records()[1];
+        const end = sample.cursor;
+        try std.testing.expect((try q.observeKnockout(last.*, &sample.cursor)).len == 0);
+        if (case.r == 2) {
+            // Both enemies spent their only turn. FCE8 does NOT call 400C8;
+            // the final 0x40 remains set. An exhausted list isn't a result.
+            try std.testing.expect((try q.step(try q.ticket(), &sample.cursor)) == null and q.phase == .list_exhausted);
+        } else {
+            // Three remaining native foes, no eligible party: the general
+            // no-target/retry path is unbound. A second attempt is atomic.
+            for (0..2) |_| try std.testing.expectError(error.UnboundS2NoTargetRetry, q.step(try q.ticket(), &sample.cursor));
+            try std.testing.expect(q.phase == .checked_knockout);
+        }
+        try std.testing.expect(q.count == 2 and q.people[0].hp == 0 and q.people[1].hp == 0 and q.party_turns[last_victim].round_flags == 0x40);
+        try std.testing.expectEqualDeep(end, sample.cursor);
+
+        // Reuse the storage and random address for another visit with exactly
+        // the same seed and original contact. A prior emitted value cannot
+        // acknowledge the new cause even though its cell address now aliases.
+        const old_first = first.*;
+        sample = try FightSample.init(c, case.r, case.area, 1, 0);
+        q = .{};
+        try prepareListForVisit(&q, &sample, .{ 0, 0 }, party, s.all, fst, false, 20);
+        const fresh = (try q.step(try q.ticket(), &sample.cursor)).?;
+        try std.testing.expect(first == &q.records()[0] and fresh.origin.generation == 20 and old_first.origin.generation == 19 and fresh.amount == old_first.amount);
+        try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(old_first, &sample.cursor));
+        try std.testing.expect(q.phase == .require_knockout_observer and (try q.observeKnockout(fresh, &sample.cursor)).len == 0);
+    }
+    try std.testing.expect(party[0].hp == 24 and party[1].hp == 20);
 }

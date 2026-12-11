@@ -5,6 +5,8 @@ const std = @import("std");
 pub const actions = @import("s2_ordinary_actions.zig");
 pub const strike = @import("s2_battle_strike.zig");
 pub const Targeting = strike.target.Policy;
+pub const KoRelations = @import("s2_knockout_observers.zig").Relations;
+pub const KoRelation = KoRelations.Pair;
 pub const Kind = enum(u3) { item, armor, rune, farm, trade, key, dish };
 pub const Guard = enum { ordinary, inventory_unique, farm_state, key_state };
 
@@ -190,8 +192,12 @@ pub const Catalog = struct {
     pub const schema_id = "suikoden2-ordinary-formations/1";
     schema: []const u8,
     areas: []const Area,
+    // Optional on older packages and unqualified releases. Missing is not an
+    // empty table: selecting a normal encounter does not settle a party KO.
+    ko_observers: ?KoRelations = null,
 
     pub fn validate(c: Catalog) !void {
+        if (c.ko_observers) |v| try v.validate();
         if (!std.mem.eql(u8, c.schema, schema_id) or c.areas.len > 256) return error.InvalidS2OrdinaryCatalog;
         for (c.areas, 0..) |a, i| {
             if (a.encounters.len == 0 or a.encounters.len > 255 or a.enemies.len == 0 or a.enemies.len > 1024)
@@ -221,7 +227,7 @@ pub const Catalog = struct {
     /// and stop at its selected unfinished ordinal. No rejection sampling.
     pub fn findDiagnostic(c: Catalog, region: u8, area: u8, selector: u8) ?Bound {
         for (c.areas) |*a| if (a.region == region and a.area == area) {
-            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e };
+            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers };
             return null;
         };
         return null;
@@ -306,6 +312,7 @@ pub const Measured = struct {
 pub const Bound = struct {
     area: *const Area,
     encounter: *const Encounter,
+    ko_observers: ?KoRelations = null,
 
     pub fn actorAt(b: Bound, ordinal: u8, physical: u8) !EnemyRef {
         const v = try b.encounter.at(ordinal);

@@ -185,6 +185,39 @@ pub fn ordinaryFormations(arena: std.mem.Allocator, areas: []const Area) !@impor
     return catalog_out;
 }
 
+/// FST 3D3D4 reads (victim CID, observer CID) pairs from a list terminated
+/// by a zero victim. Qualify the original physical file and the pointer loads
+/// and loop before projecting it; a short table is not a complete negative.
+pub fn koObservers(arena: std.mem.Allocator, lba: u64, data: []const u8) !@import("s2_ordinary_formations").KoRelations {
+    const native = @import("s2_ordinary_formations");
+    const origin: u32 = 0x8002b000;
+    if (lba != 96793 or data.len != 170380) return error.InvalidS2KoSource;
+    const word = struct {
+        fn get(bytes: []const u8, address: u32) u32 {
+            return std.mem.readInt(u32, bytes[address - origin ..][0..4], .little);
+        }
+    }.get;
+    const hi = word(data, 0x8003d3f4);
+    const first = word(data, 0x8003d3f8);
+    const start = word(data, 0x8003d438);
+    if (hi >> 16 != 0x3c04 or first >> 16 != 0x9083 or start >> 16 != 0x2493 or
+        @as(u16, @truncate(first)) != @as(u16, @truncate(start))) return error.InvalidS2KoSource;
+    // Original victim byte, observer byte, current-status call, stride and terminator.
+    for ([_][2]u32{ .{ 0x8003d428, 0x1060002c }, .{ 0x8003d434, 0x36d693b0 }, .{ 0x8003d43c, 0x92620000 }, .{ 0x8003d474, 0x92a20001 }, .{ 0x8003d48c, 0x02c0f809 }, .{ 0x8003d498, 0x14400006 }, .{ 0x8003d4c8, 0x26730002 }, .{ 0x8003d4cc, 0x92620000 }, .{ 0x8003d4d4, 0x1440ffd9 } }) |w| {
+        if (word(data, w[0]) != w[1]) return error.InvalidS2KoSource;
+    }
+    const address: i64 = @as(i64, hi & 65535) * 65536 + @as(i16, @bitCast(@as(u16, @truncate(start))));
+    const off = std.math.cast(usize, address - origin) orelse return error.InvalidS2KoSource;
+    const count = native.KoRelations.source_count;
+    if (off > data.len - (count * 2 + 1) or data[off + count * 2] != 0) return error.InvalidS2KoSource;
+    const pairs = try arena.alloc(native.KoRelation, count);
+    errdefer arena.free(pairs);
+    for (pairs, 0..) |*p, i| p.* = .{ .victim = data[off + i * 2], .observer = data[off + i * 2 + 1] };
+    const result = native.KoRelations{ .pairs = pairs };
+    try result.validate();
+    return result;
+}
+
 test "physical area to ordinary trial ZON: duplicate weights, unsupported sibling, source and previous-package controls" {
     var mem = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer mem.deinit();
@@ -223,4 +256,33 @@ test "physical area to ordinary trial ZON: duplicate weights, unsupported siblin
     raw.source.?.loader_registered = false;
     try std.testing.expectEqual(@as(usize, 0), (try ordinaryFormations(a, &.{raw})).areas.len);
     try std.testing.expect((try wire.parseFromSliceLeaky(Trial, a, ".{}", .{})).s2_ordinary_formations == null);
+}
+
+test "original FST observer reader rejects wrong extent, altered lookup, short or reordered table" {
+    const a = std.testing.allocator;
+    const root = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(root);
+    const io = std.testing.io;
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer dir.close(io);
+    const bytes = try dir.readFileAlloc(io, "BP0_FST.BIN", a, .limited(256 * 1024));
+    defer a.free(bytes);
+    const original = try koObservers(a, 96793, bytes);
+    defer a.free(original.pairs);
+    try std.testing.expect(original.pairs.len == 17);
+    try std.testing.expectError(error.InvalidS2KoSource, koObservers(a, 96949, bytes));
+    try std.testing.expectError(error.InvalidS2KoSource, koObservers(a, 96793, bytes[0 .. bytes.len - 1]));
+    const lookup = 0x8003d48c - 0x8002b000;
+    bytes[lookup] ^= 4;
+    try std.testing.expectError(error.InvalidS2KoSource, koObservers(a, 96793, bytes));
+    bytes[lookup] ^= 4;
+    const table = 0x8004e204 - 0x8002b000;
+    std.mem.swap(u8, &bytes[table + 1], &bytes[table + 5]);
+    try std.testing.expectError(error.InvalidS2KoObservers, koObservers(a, 96793, bytes));
+    std.mem.swap(u8, &bytes[table + 1], &bytes[table + 5]);
+    bytes[table + 32] = 0;
+    try std.testing.expectError(error.InvalidS2KoObservers, koObservers(a, 96793, bytes));
 }

@@ -965,8 +965,16 @@ pub fn exportCampaignPackage(
         .{ 50, 75, 100, 125, 150, 175, 200, 225, 250 },
     };
 
+    var ordinary = try s2_battle_sources.ordinaryFormations(arena, battle_sources.items);
+    if (id.id == .north_america_1_0 and ordinary.areas.len != 0) {
+        const fst = try catalog.findEntry(entries, "CDROM/150_BPRG/BUFF0/BP0_FST.BIN");
+        if (fst.lba != 96793 or fst.size != 170380) return error.InvalidS2KoSource;
+        const program = try image.extract(io, gpa, fst.lba, fst.size);
+        defer gpa.free(program);
+        ordinary.ko_observers = try s2_battle_sources.koObservers(arena, fst.lba, program);
+    }
     const battle_trial_zon = try zon_fmt.stringifyAlloc(arena, .{
-        .s2_ordinary_formations = try s2_battle_sources.ordinaryFormations(arena, battle_sources.items),
+        .s2_ordinary_formations = ordinary,
         .schema = "suikoden-battle-trial/46",
         .atlas = "actors.png",
         .background = "floor.png",
