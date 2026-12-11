@@ -86,7 +86,7 @@ pub fn drawWithMedia(state: title.State, episode_name: []const u8, context: *con
         return;
     }
     if (media) |m| {
-        if (m.water != null and m.logo != null) {
+        if (m.logo != null) {
             drawPS1Composition(state, episode_name, context, m);
             return;
         }
@@ -173,7 +173,7 @@ fn drawHeroNaming(state: title.State, context: *const ui.Context, hero_spin: ?rl
     if (del_selected) rl.drawRectangle(178, 356, 62, 28, .{ .r = 212, .g = 175, .b = 55, .a = 95 });
     if (start_selected) rl.drawRectangle(342, 356, 98, 28, .{ .r = 212, .g = 175, .b = 55, .a = 95 });
     context.text("DEL", 188, 360, 20, if (del_selected) .gold else .ray_white);
-    context.text("START", 352, 360, 20, if (start_selected) .gold else .ray_white);
+    context.text(context.label(.menu, "START", "START"), 352, 360, 20, if (start_selected) .gold else .ray_white);
 }
 
 fn drawS2Naming(state: title.State, episode_name: []const u8, context: *const ui.Context) void {
@@ -239,7 +239,7 @@ fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *co
     if (use_clouds) {
         drawClouds(m.clouds.?);
     } else {
-        drawWater(m.water.?, state.title_ticks);
+        if (m.water) |water| drawWater(water, state.title_ticks) else rl.clearBackground(.black);
         const logo = m.logo.?;
         rl.drawTexturePro(
             logo,
@@ -273,12 +273,13 @@ fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *co
                 const labels = [_][]const u8{ "Continue game", if (state.opening_context) "New game" else title.start_label, "Quit" };
                 for (labels, 0..) |label, i| {
                     const y = win_y + 20 + @as(i32, @intCast(i)) * 38;
+                    const text = context.label(.menu, label, label);
                     if (state.selection == i) {
                         context.selectedText(">", 198, y, 20, .gold);
-                        context.selectedText(label, 218, y, 20, .gold);
+                        context.selectedText(text, 218, y, 20, .gold);
                     } else {
                         context.text(" ", 198, y, 20, .ray_white);
-                        context.text(label, 218, y, 20, .ray_white);
+                        context.text(text, 218, y, 20, .ray_white);
                     }
                 }
             }
@@ -304,7 +305,7 @@ fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *co
             context.window(70, 184, 500, 164);
             context.text(if (state.opening_context) "Begin the palace opening?" else title.confirmation_label, 108, 202, 22, .ray_white);
             context.text("Your existing saves will be kept.", 138, 240, 16, .light_gray);
-            context.text(if (state.yes) "> Yes     No" else "  Yes   > No", 204, 290, 22, .gold);
+            context.numberText("{s}{s}    {s}{s}", .{ if (state.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!state.yes) "> " else "  ", context.label(.menu, "No", "No") }, 204, 290, 22, .gold);
         },
     }
     if (state.message.len != 0) context.text(state.message, 52, 392, 14, .gold);
@@ -343,12 +344,13 @@ fn drawFallback(state: title.State, episode_name: []const u8, context: *const ui
             const labels = [_][]const u8{ "Continue", if (state.opening_context) "New Game" else title.start_label, "Quit" };
             for (labels, 0..) |label, i| {
                 const y = 208 + @as(i32, @intCast(i)) * 48;
+                const text = context.label(.menu, label, label);
                 if (state.selection == i) {
                     context.selectedText(">", 188, y, 24, .gold);
-                    context.selectedText(label, 208, y, 24, .gold);
+                    context.selectedText(text, 208, y, 24, .gold);
                 } else {
                     context.text(" ", 188, y, 24, .ray_white);
-                    context.text(label, 208, y, 24, .ray_white);
+                    context.text(text, 208, y, 24, .ray_white);
                 }
             }
         },
@@ -369,7 +371,7 @@ fn drawFallback(state: title.State, episode_name: []const u8, context: *const ui
         .episode_confirm => {
             context.text(if (state.opening_context) "Begin the palace opening?" else title.confirmation_label, 98, 202, 24, .ray_white);
             context.text("Your existing saves will be kept.", 134, 244, 18, .light_gray);
-            context.text(if (state.yes) "> Yes     No" else "  Yes   > No", 192, 302, 23, .gold);
+            context.numberText("{s}{s}    {s}{s}", .{ if (state.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!state.yes) "> " else "  ", context.label(.menu, "No", "No") }, 192, 302, 23, .gold);
         },
         .playing => {},
     }

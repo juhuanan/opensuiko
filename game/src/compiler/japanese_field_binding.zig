@@ -429,7 +429,8 @@ pub fn assemble(a: Allocator, exe: ps1.Executables, source_bytes: []const u8, ro
         }
     }
     var result = Locale{ .schema = "suikoden-field-localization/1", .field_sha256 = try a.dupe(u8, &catalog.sha256Hex(source_bytes)), .main_sha256 = exe.profile.main_sha256, .main_lba = exe.main.lba, .boot_lba = exe.boot.lba, .font_file_offset = font_file_offset, .boot_sha256 = exe.profile.boot_sha256, .timing = undefined, .labels = try @import("item_translation.zig").labels(a, exe, null), .rooms = rooms, .font = try glyphs(a, exe.boot.file, font_file_offset) };
-    const at = try catalog.toOffset(catalog.main_base, 0x80173124, exe.main.body.len);
+    const pace_va: u32 = if (exe.profile.id == .japan_original) 0x801765DC else 0x80173124;
+    const at = try catalog.toOffset(catalog.main_base, pace_va, exe.main.body.len);
     for (&result.timing, 0..) |*timing, i| timing.* = .{
         .pressed_pace = exe.main.body[at + 4 * i],
         .normal_pace = exe.main.body[at + 4 * i + 1],

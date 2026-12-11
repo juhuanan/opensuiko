@@ -20,6 +20,7 @@ const Translation = field_events.Translation;
 const Label = @typeInfo(@FieldType(Translation, "labels")).pointer.child;
 const Domain = @FieldType(Label, "domain");
 
+const boot_base: u32 = 0x80010000;
 const overlay_base: u32 = 0x80080000;
 const azukari_path = "DATA/03_SHIRO/AZUKARI.BIN";
 const duel_path = "DATA/12_IKKI/PAN_TEO.BIN";
@@ -74,6 +75,29 @@ fn u16StringSlice(buf: []const u8, off: usize, limit_opt: ?usize) ![]const u8 {
 fn decodePalAt(allocator: std.mem.Allocator, buf: []const u8, base: u32, va: u32) ![]const u8 {
     const off = try catalog.toOffset(base, va, buf.len);
     const raw = try cStringSlice(buf, off);
+    return try text.decodeText(allocator, raw, 0);
+}
+
+fn decodePalBootAt(allocator: std.mem.Allocator, boot_body: []const u8, va: u32) ![]const u8 {
+    const off = try catalog.toOffset(boot_base, va, boot_body.len);
+    const raw = try cStringSlice(boot_body, off);
+    if (text.active_pal_translation == .german) {
+        // German SLES_005.27 uses its own 16-entry 3-byte DTE table at 0x800562BC
+        // (hook at 0x80056334: bytes 0x90..0x9F expand to 2 bytes terminated by 0xFF),
+        // separate from MAIN.EXE's dictionary at 0x80167E08.
+        const dte_off = try catalog.toOffset(boot_base, 0x800562BC, boot_body.len);
+        var expanded: std.ArrayList(u8) = .empty;
+        for (raw) |byte| {
+            if (byte >= 0x90 and byte <= 0x9F) {
+                const entry_off = dte_off + @as(usize, byte - 0x90) * 3;
+                if (entry_off + 3 > boot_body.len or boot_body[entry_off + 2] != 0xFF) return error.InvalidBootDteTable;
+                try expanded.appendSlice(allocator, boot_body[entry_off .. entry_off + 2]);
+            } else {
+                try expanded.append(allocator, byte);
+            }
+        }
+        return try text.decodeText(allocator, expanded.items, 0);
+    }
     return try text.decodeText(allocator, raw, 0);
 }
 
@@ -132,8 +156,39 @@ fn splitSpacePair(s: []const u8) ![2][]const u8 {
     };
 }
 
+fn singleLine(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
+    const trimmed = std.mem.trim(u8, s, " \r\t\n");
+    var out: std.ArrayList(u8) = .empty;
+    var prev_space = false;
+    for (trimmed) |ch| {
+        if (ch == '\n' or ch == '\r' or ch == '\t') {
+            if (!prev_space and out.items.len > 0) try out.append(allocator, ' ');
+            prev_space = true;
+        } else if (ch == ' ') {
+            if (!prev_space) try out.append(allocator, ' ');
+            prev_space = true;
+        } else {
+            try out.append(allocator, ch);
+            prev_space = false;
+        }
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+fn splitCodepoints(comptime count: usize, s: []const u8) ![count][]const u8 {
+    var out: [count][]const u8 = undefined;
+    var view = try std.unicode.Utf8View.init(s);
+    var it = view.iterator();
+    for (0..count) |i| {
+        out[i] = it.nextCodepointSlice() orelse return error.UnexpectedUiLabelLength;
+    }
+    if (it.nextCodepointSlice() != null) return error.UnexpectedUiLabelLength;
+    return out;
+}
+
 fn collectJapanese(
     allocator: std.mem.Allocator,
+    boot_body: []const u8,
     main_body: []const u8,
     azukari: []const u8,
     duel: []const u8,
@@ -141,7 +196,16 @@ fn collectJapanese(
     id: ps1.Id,
 ) ![]const Label {
     const main_delta: u32 = if (id == .japan_original) 0x34FC else 0;
+    const boot_delta: u32 = if (id == .japan_original) 0x3550 else 0;
     var b: Builder = .{ .allocator = allocator };
+
+    // Title menu and name-entry confirm (BOOT).
+    const title_lines = try splitLines(2, try decodeJpAt(allocator, boot_body, boot_base, 0x80040A0C + boot_delta, null));
+    try b.add(.menu, "New game", title_lines[0]);
+    try b.add(.menu, "New Game", title_lines[0]);
+    try b.add(.menu, "Continue game", title_lines[1]);
+    try b.add(.menu, "Continue", title_lines[1]);
+    try b.add(.menu, "START", try decodeJpAt(allocator, boot_body, boot_base, 0x80040534 + boot_delta, null));
 
     // Pause menu: 3 two-column rows ("道具 強さ", "紋章 隊列", "装備 設定").
     const pause_rows = try decodeJpTable(allocator, main_body, catalog.main_base, 0x8016C6F0 + main_delta, 3);
@@ -152,11 +216,14 @@ fn collectJapanese(
     try b.add(.menu, "strength", r0[1]);
     try b.add(.menu, "Strength", r0[1]);
     try b.add(.menu, "rune", r1[0]);
+    try b.add(.menu, "Rune", r1[0]);
     try b.add(.menu, "formation", r1[1]);
     try b.add(.menu, "Formation", r1[1]);
     try b.add(.menu, "equipment", r2[0]);
+    try b.add(.menu, "Equipment", r2[0]);
     try b.add(.menu, "setup", r2[1]);
     try b.add(.menu, "Setup", r2[1]);
+    try b.add(.menu, "Shared items", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016C748 + main_delta, null));
 
     // Item actions: Use, Give, Discard.
     const item_act = try decodeJpTable(allocator, main_body, catalog.main_base, 0x8016C724 + main_delta, 3);
@@ -176,6 +243,38 @@ fn collectJapanese(
     try b.add(.menu, "Shield", equip[2]);
     try b.add(.menu, "Accessory 1", equip[3]);
     try b.add(.menu, "Accessory 2", equip[4]);
+    try b.add(.menu, "None", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016C8E0 + main_delta, null));
+
+    // Six stat abbreviations ("力技守速魔運") + attack kanji + currency unit.
+    const stats6 = try splitCodepoints(6, try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016C8FC + main_delta, null));
+    try b.add(.menu, "PWR", stats6[0]);
+    try b.add(.menu, "SKL", stats6[1]);
+    try b.add(.menu, "DEF", stats6[2]);
+    try b.add(.menu, "SPD", stats6[3]);
+    try b.add(.menu, "MGC", stats6[4]);
+    try b.add(.menu, "LUK", stats6[5]);
+    const atk_str = try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016CF7C + main_delta, null);
+    const atk_view = try std.unicode.Utf8View.init(atk_str);
+    var atk_it = atk_view.iterator();
+    if (atk_it.nextCodepointSlice()) |atk_kanji| try b.add(.menu, "ATK", atk_kanji);
+    try b.add(.menu, "bits", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016DBA8 + main_delta, null));
+
+    // Item overload prompt and actions.
+    const overload = try decodeJpTable(allocator, main_body, catalog.main_base, 0x8016D268 + main_delta, 12);
+    try b.add(.menu, "Overloaded", overload[0]);
+    try b.add(.menu, "Gave up on", overload[2]);
+    try b.add(.menu, "Choose item to discard", overload[3]);
+    try b.add(.menu, "You're already equipped.", overload[4]);
+    try b.add(.menu, "Drop", overload[8]);
+    try b.add(.menu, "Do not drop", overload[9]);
+    try b.add(.menu, "Give up", overload[10]);
+    try b.add(.menu, "Don't give up", overload[11]);
+
+    // Battle outcome / bribe / escape notices.
+    try b.add(.menu, "Obtained", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016DBB0 + main_delta, null));
+    try b.add(.menu, "Escape blocked", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016DC34 + main_delta, null));
+    try b.add(.menu, "Paid", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016DC48 + main_delta, null));
+    try b.add(.menu, "You failed to make a deal", try decodeJpAt(allocator, main_body, catalog.main_base, 0x8016DC64 + main_delta, null));
 
     // Shop actions.
     const shop = try decodeJpTable(allocator, main_body, catalog.main_base, 0x8016CDC8 + main_delta, 3);
@@ -248,6 +347,7 @@ fn palMipsString(allocator: std.mem.Allocator, main_body: []const u8, insn_va: u
 
 fn collectPalLocalized(
     allocator: std.mem.Allocator,
+    boot_body: []const u8,
     main_body: []const u8,
     azukari: []const u8,
     duel: []const u8,
@@ -255,6 +355,15 @@ fn collectPalLocalized(
 ) ![]const Label {
     const shift: u32 = 0x34;
     var b: Builder = .{ .allocator = allocator };
+
+    // Title menu and name-entry confirm (SLES_005.27).
+    const title_lines = try splitLines(2, try decodePalBootAt(allocator, boot_body, 0x80042B48));
+    try b.add(.menu, "New game", title_lines[0]);
+    try b.add(.menu, "New Game", title_lines[0]);
+    try b.add(.menu, "Continue game", title_lines[1]);
+    try b.add(.menu, "Continue", title_lines[1]);
+    const name_footer = try splitLines(3, try decodePalBootAt(allocator, boot_body, 0x80042739));
+    try b.add(.menu, "START", name_footer[2]);
 
     // Pause menu (6 pointers).
     const pause = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016A734 + shift, 6);
@@ -265,6 +374,7 @@ fn collectPalLocalized(
     try b.add(.menu, "formation", pause[3]);
     try b.add(.menu, "Formation", pause[3]);
     try b.add(.menu, "equipment", pause[4]);
+    try b.add(.menu, "Equipment", pause[4]);
     try b.add(.menu, "setup", pause[5]);
     try b.add(.menu, "Setup", pause[5]);
 
@@ -281,6 +391,39 @@ fn collectPalLocalized(
     try b.add(.menu, "Shield", equip[2]);
     try b.add(.menu, "Accessory 1", equip[3]);
     try b.add(.menu, "Accessory 2", equip[4]);
+    try b.add(.menu, "None", try palMipsString(allocator, main_body, 0x800CF4D0));
+    try b.add(.menu, "bits", try palMipsString(allocator, main_body, 0x800D5A84));
+
+    // Stat abbreviations (15-entry pointer table at 0x8017194C + 0x34).
+    const stats = try decodePalTable(allocator, main_body, catalog.main_base, 0x8017194C + shift, 12);
+    try b.add(.menu, "PWR", stats[0]);
+    try b.add(.menu, "SKL", stats[1]);
+    try b.add(.menu, "DEF", stats[2]);
+    try b.add(.menu, "SPD", stats[3]);
+    try b.add(.menu, "MGC", stats[4]);
+    try b.add(.menu, "LUK", stats[5]);
+    try b.add(.menu, "HP", stats[6]);
+    try b.add(.menu, "ATK", stats[8]);
+    try b.add(.menu, "ARM", stats[9]);
+    try b.add(.menu, "LV", stats[10]);
+    try b.add(.menu, "EXP", stats[11]);
+
+    // Item overload prompt and actions.
+    const overload = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016B2F8 + shift, 12);
+    try b.add(.menu, "Overloaded", try singleLine(allocator, overload[0]));
+    try b.add(.menu, "Gave up on", try singleLine(allocator, overload[2]));
+    try b.add(.menu, "Choose item to discard", try singleLine(allocator, overload[3]));
+    try b.add(.menu, "You're already equipped.", try singleLine(allocator, overload[4]));
+    try b.add(.menu, "Drop", try singleLine(allocator, overload[8]));
+    try b.add(.menu, "Do not drop", try singleLine(allocator, overload[9]));
+    try b.add(.menu, "Give up", try singleLine(allocator, overload[10]));
+    try b.add(.menu, "Don't give up", try singleLine(allocator, overload[11]));
+
+    // Battle outcome / bribe / escape notices.
+    try b.add(.menu, "Obtained", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800E9104)));
+    try b.add(.menu, "Escape blocked", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800EE384)));
+    try b.add(.menu, "Paid", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800EE554)));
+    try b.add(.menu, "You failed to make a deal", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800EE528)));
 
     // Shop actions.
     const shop = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016AE8C + shift, 3);
@@ -361,9 +504,9 @@ pub fn compile(
     const war = try readDiscFile(io, allocator, image, entries, war_path);
 
     const labels = if (is_jp)
-        try collectJapanese(allocator, exe.main.body, azukari, duel, war, exe.profile.id)
+        try collectJapanese(allocator, exe.boot.body, exe.main.body, azukari, duel, war, exe.profile.id)
     else
-        try collectPalLocalized(allocator, exe.main.body, azukari, duel, war);
+        try collectPalLocalized(allocator, exe.boot.body, exe.main.body, azukari, duel, war);
 
     const field_sha = try allocator.dupe(u8, &catalog.sha256Hex(field_events_bytes));
     const main_sha = try allocator.dupe(u8, &exe.main.file_sha256);
@@ -451,4 +594,12 @@ test "ui label helpers split pairs, split lines, and deduplicate sorted labels" 
     try std.testing.expectEqualStrings("終わり", sorted[1].text);
     try std.testing.expectEqual(Domain.war, sorted[2].domain);
     try std.testing.expectEqualStrings("突撃", sorted[2].text);
+
+    const collapsed = try singleLine(allocator, " Wähle ein\n Objekt  ");
+    defer allocator.free(collapsed);
+    try std.testing.expectEqualStrings("Wähle ein Objekt", collapsed);
+
+    const stats6 = try splitCodepoints(6, "力技守速魔運");
+    try std.testing.expectEqualStrings("力", stats6[0]);
+    try std.testing.expectEqualStrings("運", stats6[5]);
 }

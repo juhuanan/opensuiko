@@ -267,8 +267,21 @@ pub const MainLayout = struct {
         if (self.id == .japan_1_1 and reference_address >= 0x80110000) {
             return reference_address + 0x6688;
         }
-        if (self.id == .japan_original and reference_address >= 0x80110000) {
-            return reference_address + 0x569C;
+        if (self.id == .japan_original) {
+            return switch (reference_address) {
+                0x800F6314 => 0x800FB780,
+                0x800F6318 => 0x800FB7C0,
+                0x800F6330 => 0x800FB7D8,
+                0x800F896C => 0x800FDDD8,
+                0x800F8B2C => 0x800FDFA0,
+                0x800F8BEC => 0x800FE06C,
+                0x800F8CB4 => 0x800FE12C,
+                0x800F8D44 => 0x800FE1C4,
+                0x800F8F70 => 0x800FE3D0,
+                0x800F9024 => 0x800FE498,
+                0x800F90D4 => 0x800FE54C,
+                else => if (reference_address >= 0x80110000) reference_address + 0x569C else reference_address + self.battle_code_shift,
+            };
         }
         return reference_address + self.battle_code_shift;
     }

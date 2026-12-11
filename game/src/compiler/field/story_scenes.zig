@@ -506,7 +506,8 @@ pub fn graphTemporaryCast(graph: region.FieldGraph, party_ids: []const ?[]const 
         if (cast != null) return null;
         const ids = order.row.operands;
         const places = placement.row.operands;
-        if (ids.len < 3 or ids.len > 7 or ids[0] != ids.len - 1 or ids[1] != 8 or
+        const count_ok = ids[0] == ids.len - 1 or (ids[0] == 5 and ids.len == 5);
+        if (ids.len < 3 or ids.len > 7 or !count_ok or ids[1] != 8 or
             places.len < 5 or places[0] != ids.len - 2 or places.len != 1 + 4 * @as(usize, places[0])) return null;
         var used: [256]bool = @splat(false);
         for (ids[1..]) |id| {

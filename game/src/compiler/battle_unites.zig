@@ -234,7 +234,7 @@ pub fn effectSine(main_body: []const u8, angle_in: i32) i32 {
 
 pub fn effectSineForLayout(main_body: []const u8, angle_in: i32, layout: ps1.MainLayout) i32 {
     var angle = angle_in & 4095;
-    if (layout.id == .north_america_1_0) {
+    if (layout.id == .north_america_1_0 or layout.id == .japan_original) {
         const sign: i32 = if (angle >= 2048) -1 else 1;
         if (angle >= 2048) angle -= 2048;
         const index: usize = @intCast(if (angle < 1024) angle else 2047 - angle);

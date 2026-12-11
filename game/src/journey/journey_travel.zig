@@ -261,6 +261,7 @@ pub fn validateContent(package: field.Package, binding: anytype, program: anytyp
     try validatePackage(package);
     const valid_caller_sha = std.mem.eql(u8, origin.sha256, source.caller_sha256) or
         std.mem.eql(u8, origin.sha256, "a70b0f9bbf63d6639aa9dc6b438b13b9797e44c49434bfdc69ad368ef9632fe1") or
+        std.mem.eql(u8, origin.sha256, "d541880bcef0f085a6ffd1baa8097decf643c98b9a18612796b48fc5ded588ba") or
         std.mem.eql(u8, origin.sha256, "9780206831ca422d569fc38b4e09a048c43493d263fed31288ad85742fcfcbd5") or
         std.mem.eql(u8, origin.sha256, "86ddd60bdd349039857ef217f5939cbb1f939cc5406dca5a72437a932a334375") or
         std.mem.eql(u8, origin.sha256, "fa3ccb588c0f0fc2eab0c0a60f732c0c70503a1ebd694748f04c44521eb8c939");

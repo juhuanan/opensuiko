@@ -73,6 +73,13 @@ pub fn finishHeadquartersPartySelectionFill(state: *journey.State, required: []c
     try std.testing.expect(state.party_selection == null);
     try std.testing.expect(required_added);
     _ = try drainFieldEvent(state, &.{});
+    // Original 1995 Japan (SLPS_000.97) keeps Mathiu's HQ party-menu loop flag
+    // (scenario_0044 & 2) set after option 0 ("Add to party") until option 2
+    // ("Don't change") is selected.
+    if (canonical_field_input.scenarioBitSet(state, 44, 2)) {
+        _ = try state.tickWithFieldEvents(.{}, .{});
+        _ = try drainFieldEvent(state, &.{2});
+    }
 }
 
 pub fn walkToScriptedBattle(allocator: std.mem.Allocator, state: *journey.State, approach_x: i32, approach_y: i32, trigger_x: i32, trigger_y: i32, choices: []const u8, battle_id: []const u8) !void {

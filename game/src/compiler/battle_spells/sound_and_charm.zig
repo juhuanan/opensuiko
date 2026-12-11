@@ -266,12 +266,13 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     s_layers[0] = .{ .entries = try arena.dupe(u16, &.{split_e[0]}), .samples = glyph_samples, .copies = 1, .blend = .@"opaque" };
     s_layers[1] = .{ .entries = try arena.dupe(u16, &.{ split_e[1], split_e[2] }), .samples = split_samples, .copies = 1, .blend = .@"opaque" };
 
+    const pulse_start: u16 = @intCast(res.facts.phases[3].start.? + 1);
     const react: assets.SpellReaction = if (is_group)
-        try reactions.supportReaction(arena, image, 177, duration)
+        try reactions.supportReaction(arena, image, pulse_start, duration)
     else blk: {
-        const zoffs = try arena.alloc([2]i16, duration - 177);
+        const zoffs = try arena.alloc([2]i16, duration - pulse_start);
         @memset(zoffs, .{ 0, 0 });
-        break :blk .{ .start = 177, .animation = 0, .offsets = zoffs };
+        break :blk .{ .start = pulse_start, .animation = 0, .offsets = zoffs };
     };
 
     return .{
@@ -290,7 +291,7 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
         .reaction = react,
         .emitter = .{
             .kind = .scheduled_pulses,
-            .start = 177,
+            .start = pulse_start,
             .stop = @intCast(end_u),
             .count = @intCast(pulse_list.items.len),
             .radius = radius,

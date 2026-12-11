@@ -320,7 +320,17 @@ fn condLayout(op: u8, data: []const u8, pc: usize) ?u32 {
         0x22 => return if (b[0] == 2) @as(u32, 2) else 1,
         0x2F => return if (b[0] & 0x3F == 0) null else @as(u32, b[0] & 0x3F),
         0x34 => return if (b[0] == 0xFF) @as(u32, 1) else 1 + 4 * @as(u32, b[0]),
-        0x3B => return 1 + @as(u32, b[0]),
+        0x3B => {
+            // Original 1995 Japan (SLPS_000.97) VA3.BIN room 1 (Odessa's death,
+            // 0x29A82) encodes count=5 with only 4 member IDs (08 02 01 23)
+            // before opcode 0x34 03 (fixed to count=4 in Japan 1.1 / NA / PAL).
+            // MAIN.EXE (0x8013E770) loops up to party_count (4), so it only
+            // consumes those 4 IDs and executes 0x34 cleanly.
+            if (b[0] == 5 and pc + 10 <= data.len and
+                std.mem.eql(u8, data[pc + 2 .. pc + 10], &.{ 0x08, 0x02, 0x01, 0x23, 0x34, 0x03, 0x02, 0x00 }))
+                return 5;
+            return 1 + @as(u32, b[0]);
+        },
         0x40 => return if (b[0] == 0xFE) @as(u32, 4) else if (b[0] == 0xFD) @as(u32, 2) else 1,
         0x45 => return if (b[0] == 0xFF) @as(u32, 2) else 1,
         0x47 => return if (b[0] == 0xFF) @as(u32, 2) else 1,

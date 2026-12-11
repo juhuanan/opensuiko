@@ -2052,7 +2052,10 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x29, 44, 2 })) or
                         (common_mod.main_layout.id.isJapanese() and row.pc >= 5 and
                             std.mem.eql(u8, data[row.pc - 5 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC }) and
-                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x42, 0x15, 0xFD }))))
+                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x42, 0x15, 0xFD })) or
+                        (common_mod.main_layout.id == .japan_original and row.pc >= 6 and
+                            std.mem.eql(u8, data[row.pc - 6 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x83, 0xFC, 0xFB }) and
+                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x43, 0xFF, 0x2D, 0xFD, 0xFB, 0x29, 44, 2, 0x42, 0x15, 0xFD }))))
                 {
                     try cmds.append(allocator, command(.party_select));
                     continue;

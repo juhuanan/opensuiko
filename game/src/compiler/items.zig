@@ -425,12 +425,13 @@ const buddha_script = [_][3]i16{
 /// The Q12 sine lookup `export_spell_scenes.effect_sine` reads.
 fn effectSine(body: []const u8, layout: Layout, angle_in: u32) !i32 {
     const angle = angle_in & 4095;
-    const negative = if (layout == .north_america_1_0) angle >= 2048 else angle > 2048;
+    const is_1024 = layout == .north_america_1_0 or layout == .japan_original;
+    const negative = if (is_1024) angle >= 2048 else angle > 2048;
     const sign: i32 = if (negative) -1 else 1;
     const half = if (negative) angle - 2048 else angle;
-    // NA 1.0 reflects around sample 1023. NA 1.1 and Europe include
-    // the quarter-turn endpoint at sample 1024.
-    const reflection: u32 = if (layout == .north_america_1_0) 2047 else 2048;
+    // NA 1.0 and Original Japan reflect around sample 1023. NA 1.1, JP 1.1,
+    // and Europe include the quarter-turn endpoint at sample 1024.
+    const reflection: u32 = if (is_1024) 2047 else 2048;
     const index = if (half < 1024) half else reflection - half;
     const offset = try toOffset(main_base, layout.address(sine_table) + 2 * index, body.len);
     const value: i32 = std.mem.readInt(i16, body[offset..][0..2], .little);

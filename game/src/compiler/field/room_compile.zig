@@ -1196,7 +1196,8 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         .allow_substitution = true,
         .default_speed = .normal,
         .configuration = if (common_mod.main_layout.id.isJapanese()) jp_cfg: {
-            const at = try catalog_reader.toOffset(items.main_base, 0x80173124, main_body.len);
+            const pace_va: u32 = common_mod.main_layout.lateData(0x80171884);
+            const at = try catalog_reader.toOffset(items.main_base, pace_va, main_body.len);
             var cfg: [3]@TypeOf((@as(DialogueData, undefined)).configuration[0]) = undefined;
             for (&cfg, 0..) |*slot, i| slot.* = .{
                 .pressed_pace = main_body[at + 4 * i],

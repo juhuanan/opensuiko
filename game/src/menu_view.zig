@@ -157,7 +157,7 @@ fn drawPauseBackdrop(menu: pause.State, game: field.State, room: field.Room, con
         const member = game.progress.party.at(index).*;
         rl.beginScissorMode(x + 4, y + 4, 162, 90);
         context.text(context.memberName(member), x + 10, y + 11, 17, .ray_white);
-        context.numberText("HP {d}/{d}", .{ member.hp, member.max_hp }, x + 10, y + 37, 15, .ray_white);
+        context.numberText("{s} {d}/{d}", .{ context.label(.menu, "HP", "HP"), member.hp, member.max_hp }, x + 10, y + 37, 15, .ray_white);
         rl.drawRectangle(x + 10, y + 61, 148, 5, .{ .r = 4, .g = 8, .b = 34, .a = 255 });
         rl.drawRectangle(x + 10, y + 61, @intCast(@as(u32, member.hp) * 148 / member.max_hp), 5, .green);
         if (member.balloons > 0) context.numberText("{s} B{d}", .{ @tagName(member.status), member.balloons }, x + 10, y + 75, 12, .gold) else context.text(@tagName(member.status), x + 10, y + 75, 12, if (member.status == .healthy) .light_gray else .gold);
@@ -224,7 +224,7 @@ fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Con
     }
     if (menu.phase == .confirm_storage) {
         frame(context, layout.dialog);
-        context.numberText("{s} {s}?", .{ if (menu.storage_withdraw) "Withdraw" else "Deposit", context.label(.item, @tagName(menu.storage_id.?), menu.storage_id.?.name()) }, 80, 172, 17, .ray_white);
+        context.numberText("{s} {s}?", .{ context.label(.menu, if (menu.storage_withdraw) "Withdraw" else "Deposit", if (menu.storage_withdraw) "Withdraw" else "Deposit"), context.label(.item, @tagName(menu.storage_id.?), menu.storage_id.?.name()) }, 80, 172, 17, .ray_white);
         drawYesNo(context, menu.yes, 100, 230, 20, .gold);
     } else if (menu.phase == .storage_notice) {
         context.window(24, 166, 464, 116);
@@ -289,7 +289,7 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
     const combat = menu.combat.?;
     const rules = combat.content.systems.?;
     frame(context, layout.detail_344);
-    context.numberText("Equipment: {s}", .{context.memberName(combat.progress.party.at(menu.member))}, 174, 64, 20, .gold);
+    context.numberText("{s}: {s}", .{ context.label(.menu, "Equipment", "Equipment"), context.memberName(combat.progress.party.at(menu.member)) }, 174, 64, 20, .gold);
     const names = [_][]const u8{ "Head", "Body", "Shield", "Accessory 1", "Accessory 2" };
     if (menu.phase == .equipment) {
         for (std.enums.values(@TypeOf(menu.equipment_slot)), 0..) |slot, i| {
@@ -321,17 +321,17 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
     if (available) preview.characterMut(menu.member).loadout.set(menu.equipment_slot, selected);
     const current = combat.stats(menu.member);
     const next = preview.stats(menu.member);
-    context.numberText("ATK {d} -> {d}   DEF {d} -> {d}", .{ current.attack, next.attack, current.defense, next.defense }, 174, 290, 15, .sky_blue);
-    context.numberText("MGC {d} -> {d}   SPD {d} -> {d}", .{ current.magic, next.magic, current.speed, next.speed }, 174, 315, 15, .sky_blue);
+    context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "ATK", "ATK"), current.attack, next.attack, context.label(.menu, "DEF", "DEF"), current.defense, next.defense }, 174, 290, 15, .sky_blue);
+    context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "MGC", "MGC"), current.magic, next.magic, context.label(.menu, "SPD", "SPD"), current.speed, next.speed }, 174, 315, 15, .sky_blue);
     menuText(context, "Z: equip/remove   X: back", 174, 350, 14, .light_gray);
 }
 
 fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     frame(context, layout.detail_344);
-    context.numberText("Rune: {s}", .{context.memberName(combat.progress.party.at(menu.member))}, 174, 64, 20, .gold);
+    context.numberText("{s}: {s}", .{ context.label(.menu, "Rune", "Rune"), context.memberName(combat.progress.party.at(menu.member)) }, 174, 64, 20, .gold);
     if (combat.rune(menu.member)) |rune| {
-        context.numberText("{s}  MGC {d}", .{ context.label(.rune, rune.id, rune.name), combat.stats(menu.member).magic }, 174, 99, 17, .sky_blue);
+        context.numberText("{s}  {s} {d}", .{ context.label(.rune, rune.id, rune.name), context.label(.menu, "MGC", "MGC"), combat.stats(menu.member).magic }, 174, 99, 17, .sky_blue);
         for (rune.spell_names, rune.spells, 0..) |name, spell, i| {
             const usable = spell != null and combat.content.systems.?.spells[spell.?].allies and combat.content.systems.?.spells[spell.?].field_use and combat.canCast(menu.member, spell.?);
             context.numberText("{s}{s}", .{ if (menu.slot == i) "> " else "  ", name }, 174, 140 + @as(i32, @intCast(i)) * 35, 16, if (usable) .ray_white else .gray);
@@ -346,7 +346,7 @@ fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) vo
         context.window(158, 92, 344, 254);
         const spell = combat.content.systems.?.spells[combat.rune(menu.member).?.spells[menu.slot].?];
         menuText(context, if (spell.group) "All allies" else "Rune target", 174, 108, 20, .gold);
-        for (game.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  HP {d}/{d}", .{ if (spell.group or menu.target == i) "> " else "  ", context.memberName(member), member.hp, member.max_hp }, 174, 144 + @as(i32, @intCast(i)) * 29, 16, .ray_white);
+        for (game.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  {s} {d}/{d}", .{ if (spell.group or menu.target == i) "> " else "  ", context.memberName(member), context.label(.menu, "HP", "HP"), member.hp, member.max_hp }, 174, 144 + @as(i32, @intCast(i)) * 29, 16, .ray_white);
     }
 }
 
@@ -355,7 +355,7 @@ fn drawStrength(menu: pause.State, game: field.State, context: *const ui.Context
     frame(context, layout.item_panel);
     menuText(context, "Strength", 178, 64, 18, .ray_white);
     context.text(context.memberName(member), 178, 100, 22, .gold);
-    context.numberText("HP  {d} / {d}", .{ member.hp, member.max_hp }, 178, 138, 18, .ray_white);
+    context.numberText("{s}  {d} / {d}", .{ context.label(.menu, "HP", "HP"), member.hp, member.max_hp }, 178, 138, 18, .ray_white);
     context.text(@tagName(member.status), 178, 167, 16, .ray_white);
     if (menu.combat) |combat| {
         if (menu.strength_details) {
@@ -368,14 +368,14 @@ fn drawStrength(menu: pause.State, game: field.State, context: *const ui.Context
                 } else context.label(.menu, "None", "None");
                 context.numberText("{s}: {s}", .{ context.label(.menu, labels[i], labels[i]), name }, 178, 195 + @as(i32, @intCast(i)) * 22, 15, .ray_white);
             }
-            context.numberText("Rune: {s}", .{if (combat.rune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else "None"}, 178, 309, 15, .sky_blue);
+            context.numberText("{s}: {s}", .{ context.label(.menu, "Rune", "Rune"), if (combat.rune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else context.label(.menu, "None", "None") }, 178, 309, 15, .sky_blue);
         } else {
             const stats = combat.stats(menu.member);
-            context.numberText("Level {d}    EXP {d}/1000", .{ combat.characterAt(menu.member).level, combat.characterAt(menu.member).experience }, 178, 195, 16, .sky_blue);
-            context.numberText("ATK {d}  DEF {d}  SKL {d}", .{ stats.attack, stats.defense, stats.skill }, 178, 222, 16, .ray_white);
-            context.numberText("SPD {d}  MGC {d}  LUK {d}", .{ stats.speed, stats.magic, stats.luck }, 178, 248, 16, .ray_white);
+            context.numberText("{s} {d}    {s} {d}/1000", .{ context.label(.menu, "LV", "Level"), combat.characterAt(menu.member).level, context.label(.menu, "EXP", "EXP"), combat.characterAt(menu.member).experience }, 178, 195, 16, .sky_blue);
+            context.numberText("{s} {d}  {s} {d}  {s} {d}", .{ context.label(.menu, "ATK", "ATK"), stats.attack, context.label(.menu, "DEF", "DEF"), stats.defense, context.label(.menu, "SKL", "SKL"), stats.skill }, 178, 222, 16, .ray_white);
+            context.numberText("{s} {d}  {s} {d}  {s} {d}", .{ context.label(.menu, "SPD", "SPD"), stats.speed, context.label(.menu, "MGC", "MGC"), stats.magic, context.label(.menu, "LUK", "LUK"), stats.luck }, 178, 248, 16, .ray_white);
             context.numberText("{s} row  /  {s} reach", .{ combat.partyRow(menu.member).label(), combat.weaponRange(menu.member).label() }, 178, 276, 15, .ray_white);
-            context.numberText("{s} LV {d}", .{ combat.weaponName(menu.member), combat.characterAt(menu.member).weapon_level }, 178, 303, 15, .gold);
+            context.numberText("{s} {s} {d}", .{ combat.weaponName(menu.member), context.label(.menu, "LV", "LV"), combat.characterAt(menu.member).weapon_level }, 178, 303, 15, .gold);
             if (combat.characterAt(menu.member).level == 99) menuText(context, "Maximum level", 178, 329, 14, .light_gray) else context.numberText("Next level: {d} EXP", .{1000 - combat.characterAt(menu.member).experience}, 178, 329, 14, .sky_blue);
         }
     } else {
@@ -391,7 +391,7 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
     frame(context, layout.wide);
     menuText(context, if (menu.rune_from_menu) "Rune management" else "Rune master", 48, 72, 22, .gold);
     if (menu.phase == .rune_service) {
-        context.numberText("{s}: {s}", .{ context.memberName(combat.progress.party.at(menu.member)), if (combat.rune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else "No rune" }, 48, 121, 18, .ray_white);
+        context.numberText("{s}: {s}", .{ context.memberName(combat.progress.party.at(menu.member)), if (combat.rune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else context.label(.menu, "None", "No rune") }, 48, 121, 18, .ray_white);
         if (combat.partyProfile(menu.member).rune_locked) menuText(context, "Fixed rune", 48, 150, 15, .gold);
         for ([_][]const u8{ "Attach crystal", "Remove rune", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.service_action == index) "> " else "  ", context.label(.menu, label, label) }, 48, 190 + @as(i32, @intCast(index)) * 32, 18, .ray_white);
         menuText(context, "Prototype service: no fee.", 48, 304, 14, .sky_blue);
@@ -424,13 +424,13 @@ fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.wide);
     context.numberText("Blacksmith - up to level {d}", .{menu.service_limit}, 48, 72, 21, .gold);
     context.numberText("{s}: {s}", .{ context.memberName(combat.progress.party.at(menu.member)), combat.weaponName(menu.member) }, 48, 120, 20, .ray_white);
-    context.numberText("Weapon level {d}   ATK {d}", .{ level, combat.stats(menu.member).attack }, 48, 163, 18, .ray_white);
+    context.numberText("Weapon {s} {d}   {s} {d}", .{ context.label(.menu, "LV", "level"), level, context.label(.menu, "ATK", "ATK"), combat.stats(menu.member).attack }, 48, 163, 18, .ray_white);
     if (combat.sharpenPrice(menu.member, menu.service_limit)) |price| {
         var preview = combat.*;
         preview.characterMut(menu.member).weapon_level += 1;
         const next = preview.stats(menu.member).attack;
-        context.numberText("Level {d} -> {d}   ATK {d} -> {d}", .{ level, level + 1, combat.stats(menu.member).attack, next }, 48, 211, 18, .sky_blue);
-        context.numberText("Price: {d} bits", .{price}, 48, 245, 18, .ray_white);
+        context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "LV", "Level"), level, level + 1, context.label(.menu, "ATK", "ATK"), combat.stats(menu.member).attack, next }, 48, 211, 18, .sky_blue);
+        context.numberText("Price: {d} {s}", .{ price, context.label(.menu, "bits", "bits") }, 48, 245, 18, .ray_white);
         if (menu.phase == .confirm_blacksmith) drawYesNo(context, menu.yes, 48, 294, 20, .ray_white);
     } else |_| menuText(context, "I cannot sharpen this weapon further.", 48, 211, 17, .light_gray);
     if (menu.phase == .blacksmith) menuText(context, "Left/Right: member   Z: sharpen   X: leave", 48, 330, 14, .light_gray);
@@ -453,7 +453,8 @@ fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) vo
     for (stock_start..@min(stock_start + 3, stock.len)) |index| {
         const id = stock[index];
         const item = rules.offerGood(id).?;
-        if (item.uses > 0) context.numberText("{s}{s}  {d} bits / {d} uses", .{ if (index == menu.stock_slot) "> " else "  ", context.label(.item, @tagName(id), item.name), item.price, item.uses }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white) else context.numberText("{s}{s}  {d} bits", .{ if (index == menu.stock_slot) "> " else "  ", context.label(.item, @tagName(id), item.name), item.price }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
+        const currency = context.label(.menu, "bits", "bits");
+        if (item.uses > 0) context.numberText("{s}{s}  {d} {s} / {d} uses", .{ if (index == menu.stock_slot) "> " else "  ", context.label(.item, @tagName(id), item.name), item.price, currency, item.uses }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white) else context.numberText("{s}{s}  {d} {s}", .{ if (index == menu.stock_slot) "> " else "  ", context.label(.item, @tagName(id), item.name), item.price, currency }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
     }
     context.text(context.memberName(member), 28, 204, 20, .gold);
     context.numberText("Inventory {d}/9", .{member.inventory.count()}, 28, 234, 17, .ray_white);
@@ -501,7 +502,7 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
         menuText(context, "Sell this item bundle?", 174, 140, 19, .gold);
         context.text(stackName(context, member.inventory.slots[menu.slot].?), 174, 178, 17, .ray_white);
         const price = (if (menu.shop_allow_equipment) game.progress.shopSalePrice(game.item_rules.?, menu.member, menu.slot) else game.progress.salePrice(game.item_rules.?, menu.member, menu.slot)) catch 0;
-        context.numberText("{d} bits   {s}{s}   {s}{s}", .{ price, if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 174, 237, 18, .ray_white);
+        context.numberText("{d} {s}   {s}{s}   {s}{s}", .{ price, context.label(.menu, "bits", "bits"), if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 174, 237, 18, .ray_white);
     }
     if (menu.phase == .item_action) {
         context.window(158, 92, 344, 254);
@@ -526,7 +527,7 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
         for (game.progress.party.items(), 0..) |target, index| {
             const y = 144 + @as(i32, @intCast(index)) * 29;
             if (index == menu.target) menuText(context, ">", 170, y, 17, .ray_white);
-            context.numberText("{s}  HP {d}/{d}", .{ context.memberName(target), target.hp, target.max_hp }, 190, y, 16, .ray_white);
+            context.numberText("{s}  {s} {d}/{d}", .{ context.memberName(target), context.label(.menu, "HP", "HP"), target.hp, target.max_hp }, 190, y, 16, .ray_white);
         }
     }
 }

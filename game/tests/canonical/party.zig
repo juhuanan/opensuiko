@@ -78,6 +78,13 @@ pub fn finishHeadquartersPartySelection(state: *journey.State, admit: ?[]const u
     }
     try std.testing.expect(state.party_selection == null);
     _ = try drainFieldEvent(state, &.{});
+    // Original 1995 Japan (SLPS_000.97) keeps Mathiu's HQ party-menu loop flag
+    // (scenario_0044 & 2) set after option 0 ("Add to party") until option 2
+    // ("Don't change") is selected.
+    if (canonical_field_input.scenarioBitSet(state, 44, 2)) {
+        _ = try state.tickWithFieldEvents(.{}, .{});
+        _ = try drainFieldEvent(state, &.{2});
+    }
 }
 
 pub fn makeRoomForRecruit(state: *journey.State, eject: ?[]const u8) !void {
