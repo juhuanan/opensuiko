@@ -143,56 +143,7 @@ fn verifySource(a: Area) !void {
 }
 
 fn validateScope(areas: []const Area, scope: []const u8) !void {
-    if (areas.len == 0 or areas.len > 244) return error.S2RosterFieldMismatch;
-    var field_regions: [11]bool = @splat(false);
-    var world_slots: [11]bool = @splat(false);
-    var n_fields: usize = 0;
-    for (areas, 0..) |a, i| {
-        for (areas[0..i]) |p| {
-            if (eq(a.id, p.id) or (a.region == p.region and a.area == p.area)) return error.S2RosterFieldMismatch;
-        }
-        if (a.region == 12) {
-            if (a.area >= world_slots.len or a.id.len != 2 or a.id[0] != 'W' or a.id[1] != 'A' + a.area)
-                return error.S2RosterFieldMismatch;
-            world_slots[a.area] = true;
-        } else {
-            if (a.region >= field_regions.len or a.id.len != 4 or a.id[0] != 'V' or a.id[1] != 'A' + a.region or
-                a.id[2] < '0' or a.id[2] > '9' or a.id[3] < '0' or a.id[3] > '9') return error.S2RosterFieldMismatch;
-            const physical = (a.id[2] - '0') * 10 + (a.id[3] - '0');
-            if (physical == 0 or a.area != physical - 1) return error.S2RosterFieldMismatch;
-            field_regions[a.region] = true;
-            n_fields += 1;
-        }
-    }
-    for (field_regions, world_slots) |field, world| if (field != world) return error.S2RosterFieldMismatch;
-    if (std.ascii.eqlIgnoreCase(scope, "all")) {
-        if (areas.len != 244 or n_fields != 233) return error.S2RosterFieldMismatch;
-        for (world_slots) |present| if (!present) return error.S2RosterFieldMismatch;
-        for (area_sources) |row| {
-            for (areas) |a| {
-                if (eq(a.id, row[0])) break;
-            } else return error.S2RosterFieldMismatch;
-        }
-    } else if (std.ascii.eqlIgnoreCase(scope, "chapter1")) {
-        if (n_fields != 26 or areas.len != 27 or !field_regions[0]) return error.S2RosterFieldMismatch;
-    } else {
-        const requested = if (std.ascii.eqlIgnoreCase(scope, "opening")) "VA01,VA05,VA09" else scope;
-        var it = std.mem.splitScalar(u8, requested, ',');
-        var matched: [244]bool = @splat(false);
-        var count: usize = 0;
-        while (it.next()) |raw| {
-            const id = std.mem.trim(u8, raw, " \t\r\n");
-            if (id.len == 0) continue;
-            for (areas, 0..) |a, i| {
-                if (a.region != 12 and std.ascii.eqlIgnoreCase(id, a.id)) {
-                    if (!matched[i]) count += 1;
-                    matched[i] = true;
-                    break;
-                }
-            } else return error.S2RosterFieldMismatch;
-        }
-        if (count != n_fields) return error.S2RosterFieldMismatch;
-    }
+    @import("s2_campaign_scope").validate(areas, scope) catch return error.S2RosterFieldMismatch;
 }
 
 /// Both producer and reader check the independently measured original pairs

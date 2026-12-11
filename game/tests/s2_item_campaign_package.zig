@@ -119,7 +119,9 @@ test "item catalogue: reject crossed or missing source on a claim; ignore stray 
     defer a.free(no_merchants);
     const no_roster = try std.mem.replaceOwned(u8, a, no_merchants, "roster_sources_sha256", "unclaimed_roster");
     defer a.free(no_roster);
-    const only_item = try std.mem.replaceOwned(u8, a, no_roster, "duel_programs_sha256", "unclaimed_duel");
+    const no_graph = try std.mem.replaceOwned(u8, a, no_roster, "route_graph_sha256", "unclaimed_graph");
+    defer a.free(no_graph);
+    const only_item = try std.mem.replaceOwned(u8, a, no_graph, "duel_programs_sha256", "unclaimed_duel");
     defer a.free(only_item);
     try tmp.dir.writeFile(io, .{ .sub_path = "s2_provenance.zon", .data = only_item });
     try reject(tmp.dir, error.FileNotFound, "services/s2_item_catalogue.zon");

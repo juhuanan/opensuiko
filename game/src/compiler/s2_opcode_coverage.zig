@@ -100,10 +100,14 @@ pub const Manifest = struct {
 pub const ModuleCall = struct { scene: u8, event: u16, script_offset: u32, pc: u32, bytes: u16, sha256: [64]u8 };
 
 pub const RosterCall = ModuleCall;
+/// Original exact-width route/staging starts and lexical control evidence
+/// from this overlay only. A physical source PC is never an execution claim.
+pub const RouteMark = struct { scene: u8, event: u16, script_offset: u32, pc: u32, bytes: u16, branch: bool };
 
 pub const Audit = struct {
     module_calls: std.ArrayList(ModuleCall) = .empty,
     roster_calls: std.ArrayList(RosterCall) = .empty,
+    route_marks: std.ArrayList(RouteMark) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -122,6 +126,7 @@ pub const Audit = struct {
     pub fn deinit(a: *Audit) void {
         a.module_calls.deinit(a.allocator);
         a.roster_calls.deinit(a.allocator);
+        a.route_marks.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -131,6 +136,7 @@ pub const Audit = struct {
     pub fn observe(a: *Audit, scratch: std.mem.Allocator, overlay: anytype, original: anytype, packets: anytype) !void {
         a.module_calls.clearRetainingCapacity();
         a.roster_calls.clearRetainingCapacity();
+        a.route_marks.clearRetainingCapacity();
         if (overlay.scenes.len != original.len) return error.OpcodeSceneMismatch;
         a.loc.overlay += 1;
         a.totals.overlays += 1;
@@ -240,6 +246,18 @@ const Sink = struct {
             const n = 1 + w.exact;
             if (n > s.bytes.len - pc) return error.OpcodeOutsideOwner;
             try s.audit.module_calls.append(s.audit.allocator, .{ .scene = s.scene, .event = @intCast(s.event), .script_offset = @intCast(s.stream_offset), .pc = @intCast(pc), .bytes = @intCast(n), .sha256 = @import("catalog.zig").sha256Hex(s.bytes[pc..][0..n]) });
+        }
+        if (s.ns == .action and w == .exact) {
+            const count = w.exact + 1;
+            if (count > s.bytes.len - pc) return error.OpcodeOutsideOwner;
+            const op = s.bytes[pc];
+            const branch = switch (op) {
+                0x28, 0x29, 0x31, 0x32, 0x33 => true,
+                0xff => count == 2 and s.bytes[pc + 1] != 0xfe,
+                else => false,
+            };
+            if (branch or op == 0x0c or op == 0x0d or op == 0x1f or op == 0x20 or op == 0x23)
+                try s.audit.route_marks.append(s.audit.allocator, .{ .scene = s.scene, .event = @intCast(s.event), .script_offset = @intCast(s.stream_offset), .pc = @intCast(pc), .bytes = @intCast(count), .branch = branch });
         }
         // The walker publishes ascending established starts. A byte that
         // merely looks like 46 in a counted payload cannot satisfy this join.
