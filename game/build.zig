@@ -791,6 +791,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_event_vm.zig",
         "src/compiler/s2_campaign_compiler.zig",
         "src/compiler/s2_campaign_routes.zig",
+        "src/compiler/s2_opcode_coverage.zig",
         "src/compiler/s2_retail_start.zig",
         "src/compiler/s2_field_package.zig",
         "src/compiler/s2_campaign_export.zig",

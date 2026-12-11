@@ -166,18 +166,11 @@ fn slicePredicate(extent: []const u8) ![]const u8 {
         const op = extent[cursor];
         cursor += 1;
         if (op == 0xFF) return extent[0..cursor];
-        const n: usize = switch (op) {
-            0x00 => 0,
-            0x05...0x0D, 0x13...0x16, 0x19 => 1,
-            0x01...0x04, 0x10, 0x12, 0x17, 0x18, 0x1B...0x1E, 0x21...0x23, 0x26, 0x28 => 2,
-            0x0E, 0x0F, 0x24 => 3,
-            0x1F, 0x20 => 4,
-            0x1A, 0x25 => 5,
-            // 8009DA48: only range mode consumes the fourth operand.
-            0x27 => if (cursor == extent.len) return error.TruncatedFieldPredicate else if (extent[cursor] == 0) 4 else 3,
+        const n = switch (@import("s2_opcode_width.zig").predicate(extent[cursor - 1 ..])) {
+            .exact => |size| size,
+            .truncated => return error.TruncatedFieldPredicate,
             else => return error.UnboundFieldPredicateWidth,
         };
-        if (n > extent.len - cursor) return error.TruncatedFieldPredicate;
         cursor += n;
     }
     return error.UnterminatedFieldPredicate;

@@ -1,0 +1,164 @@
+//! Semantic coverage of the clean ec4e6662 Journey S2 event VM.
+//! This does not decode widths, qualify a running site, or authorize a
+//! command. Classify only verified instruction boundaries from the decoder.
+const std = @import("std");
+
+pub const Status = enum {
+    modeled, // the VM/host owns the named operation, not pixel/cycle parity
+    partial, // some real work, but missing routes, timing or dependencies
+    consume_only, // operands may advance the cursor; native effect is absent
+    no_op, // source-matched native no-op that the runtime accepts
+    unsupported, // absent runtime case or deliberate unsupported hold
+};
+
+pub const Native = enum {
+    handler,
+    no_op,
+    always_false,
+    null_slot,
+    action_marker, // FF <label> or FF FE; inspect context, never raw-byte count
+    fork_join, // A32 at the fork's grammar boundary, not a native handler
+    predicate_end, // FF, not the trailing physical padding byte FE
+    outside_dispatch,
+};
+
+pub const Entry = struct {
+    native: Native = .handler,
+    // Structural grammar tokens are not executable handler coverage.
+    status: ?Status,
+};
+
+pub fn action(op: u8) Entry {
+    return switch (op) {
+        0xff => .{ .native = .action_marker, .status = null },
+        0x32 => .{ .native = .fork_join, .status = null },
+        0x06, 0x0e...0x11, 0x13 => .{ .native = .null_slot, .status = .unsupported },
+        0x08 => .{ .native = .no_op, .status = .no_op },
+        0x3b, 0x6e => .{ .native = .no_op, .status = .unsupported }, // default terminates
+        // Actor state, flag banks, fast mode/input lock, tick wait.
+        0x00...0x03, 0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x49, 0x4f, 0x50, 0x61...0x64, 0x7c, 0x7d, 0x83, 0x84 => .{ .status = .modeled },
+        // Movement is an immediate cardinal projection; modal dialogue
+        // uses portable presentation; 29 scans bytes, 31 counts child
+        // delimiters rather than spawning independently owned fibers.
+        // 2A/53 record a typed request; never claim launched combat.
+        0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x23, 0x28...0x2a, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x71 => .{ .status = .partial },
+        // Some have zero operands (15,2C,2D); none are native no-ops.
+        0x07, 0x0b, 0x14...0x16, 0x1f, 0x2c, 0x2d, 0x44, 0x45, 0x48, 0x59, 0x68, 0x70, 0x73 => .{ .status = .consume_only },
+        else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
+    };
+}
+
+pub fn predicate(op: u8) Entry {
+    return switch (op) {
+        0xff => .{ .native = .predicate_end, .status = null },
+        // The portable default happens to reject the event, but does not
+        // explicitly dispatch this unconditionally failing native handler.
+        0x11 => .{ .native = .always_false, .status = .unsupported },
+        0x00...0x04, 0x06, 0x07, 0x09...0x0d, 0x13, 0x14, 0x1b...0x1e, 0x22, 0x23 => .{ .status = .modeled },
+        0x05, 0x17, 0x18 => .{ .status = .partial },
+        else => if (op <= 0x28) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
+    };
+}
+
+pub const Route = enum {
+    // Operand classification only: a real host may still lack the assets,
+    // prior, party, target or other prerequisites for this site.
+    modeled_subset,
+    consume_only,
+    hosted_subset,
+    diagnostic_request,
+    held_request,
+    unsupported_mode,
+    runtime_width_mismatch, // native verified extent differs from the clean handler's read count
+};
+
+/// Optional finer labels for verified operands of mode-dependent PARTIAL
+/// opcodes; null means no classification here, never assumed support.
+/// Inspecting two operand bytes is not a command-length or decode rule.
+pub fn actionRoute(op: u8, operands: []const u8) ?Route {
+    if (operands.len == 0) return null;
+    const first = operands[0];
+    return switch (op) {
+        0x0d, 0x23 => if (first == 5) .hosted_subset else .unsupported_mode,
+        0x65 => if (first == 0 or first == 2) .hosted_subset else .consume_only,
+        // These cases are consume-only, and for these original operand forms
+        // the portable reader would also land at a different next byte.
+        0x48 => if (operands.len != 2 + @as(usize, @intFromBool(first != 0))) .runtime_width_mismatch else null,
+        0x59 => if (operands.len >= 2 and operands.len != 2 + @as(usize, @intFromBool(operands[1] != 5))) .runtime_width_mismatch else null,
+        0x70 => if (operands.len != 8) .runtime_width_mismatch else null,
+        0x47 => statusWriteRoute(first),
+        0x54 => if (operands.len >= 2) statusWriteRoute(operands[1]) else null,
+        0x53 => if (operands.len < 2)
+            null
+        else if (first == 1 and operands[1] != 0 and operands[1] != 0xf0)
+            .diagnostic_request
+        else
+            .held_request,
+        else => null,
+    };
+}
+
+fn statusWriteRoute(mode: u8) Route {
+    return switch (mode) {
+        30...33, 35...40 => .modeled_subset,
+        // Runtime CharacterStatus.write falls through with true, no change.
+        else => .consume_only,
+    };
+}
+
+pub fn predicateRoute(op: u8, operands: []const u8) ?Route {
+    // evalPredicate calls predicateOperandLen (fixed 4 for P27) before its switch.
+    if (op == 0x27 and operands.len == 3) return .runtime_width_mismatch;
+    if ((op != 0x17 and op != 0x18) or operands.len < 2) return null;
+    return switch (operands[1]) {
+        0...5, 7...9 => .modeled_subset,
+        else => .unsupported_mode,
+    };
+}
+
+test "native structural membership is not portable execution coverage" {
+    try std.testing.expectEqual(@as(?Status, null), action(0xff).status);
+    try std.testing.expectEqual(Native.fork_join, action(0x32).native);
+    try std.testing.expectEqual(@as(?Status, null), action(0x32).status);
+    try std.testing.expectEqual(Native.predicate_end, predicate(0xff).native);
+    try std.testing.expectEqual(Native.outside_dispatch, action(0xfe).native);
+    try std.testing.expectEqual(Native.no_op, action(0x3b).native);
+    try std.testing.expectEqual(Status.unsupported, action(0x3b).status.?);
+    try std.testing.expectEqual(Status.no_op, action(0x08).status.?);
+    try std.testing.expectEqual(Native.always_false, predicate(0x11).native);
+    try std.testing.expectEqual(Status.unsupported, predicate(0x11).status.?);
+}
+
+test "clean dispatcher categories do not inherit richer work in progress" {
+    try std.testing.expectEqual(Status.unsupported, action(0x20).status.?);
+    try std.testing.expectEqual(Status.unsupported, action(0x4b).status.?);
+    try std.testing.expectEqual(Status.unsupported, predicate(0x1f).status.?);
+    try std.testing.expectEqual(Status.consume_only, action(0x70).status.?);
+    try std.testing.expectEqual(Status.partial, action(0x2a).status.?);
+    try std.testing.expectEqual(Status.partial, action(0x53).status.?);
+    try std.testing.expectEqual(Status.modeled, action(0x09).status.?);
+}
+
+test "partial route receipts stay mode specific and do not assert a completed effect" {
+    try std.testing.expectEqual(Route.hosted_subset, actionRoute(0x23, &.{5}).?);
+    try std.testing.expectEqual(Route.unsupported_mode, actionRoute(0x0d, &.{1}).?);
+    try std.testing.expectEqual(Route.consume_only, actionRoute(0x65, &.{1}).?);
+    try std.testing.expectEqual(Route.diagnostic_request, actionRoute(0x53, &.{ 1, 7 }).?);
+    try std.testing.expectEqual(Route.held_request, actionRoute(0x53, &.{ 2, 7 }).?);
+    try std.testing.expectEqual(Route.held_request, actionRoute(0x53, &.{ 1, 0xf0 }).?);
+    try std.testing.expectEqual(Route.modeled_subset, actionRoute(0x47, &.{ 31, 1 }).?);
+    try std.testing.expectEqual(Route.modeled_subset, actionRoute(0x54, &.{ 1, 31 }).?);
+    try std.testing.expectEqual(Route.consume_only, actionRoute(0x54, &.{ 1, 34 }).?);
+    try std.testing.expectEqual(Route.unsupported_mode, predicateRoute(0x18, &.{ 1, 6 }).?);
+}
+
+test "portable read-count drift is diagnostic, not a native width or a new runtime handler" {
+    const eq = std.testing.expectEqual;
+    try eq(Route.runtime_width_mismatch, actionRoute(0x59, &.{ 9, 0 }).?);
+    try eq(@as(?Route, null), actionRoute(0x59, &.{ 9, 2, 7 }));
+    try eq(Route.runtime_width_mismatch, actionRoute(0x48, &.{ 2, 9 }).?);
+    try eq(Route.runtime_width_mismatch, actionRoute(0x70, &.{ 2, 4, 5 }).?);
+    try eq(Route.runtime_width_mismatch, predicateRoute(0x27, &.{ 2, 0, 1 }).?);
+    try eq(@as(?Route, null), predicateRoute(0x27, &.{ 0, 0, 1, 2 }));
+    try eq(Status.unsupported, predicate(0x27).status.?);
+}

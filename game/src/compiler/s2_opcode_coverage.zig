@@ -1,0 +1,337 @@
+//! Compiler diagnostics, never a runtime dispatch table. The denominator is
+//! original (overlay, logical scene, event ordinal, stream, byte PC), not the
+//! number of rooms a player can reach. Aliased scripts have distinct owners.
+const std = @import("std");
+const grammar = @import("s2_opcode_width.zig");
+const walk = @import("s2_opcode_walk.zig");
+const support = @import("s2_opcode_support.zig");
+const zon = @import("zon_fmt.zig");
+const identity = @import("identity.zig");
+
+const Namespace = enum { action, predicate };
+const Bucket = enum { modeled, partial, consume_only, unsupported, no_op, structural };
+const buckets = std.enums.values(Bucket);
+const all_namespaces = std.enums.values(Namespace);
+const tsv_name = "s2_opcode_sites.tsv";
+pub const report_name = "s2_opcode_coverage.zon";
+const tsv_header = "overlay\tscene\tevent\tstream\tstream_offset\tpc\topcode_hex\tpacket\twidth\toperand_counts\trejoin_pc\tflow\tmode_evidence\n";
+
+fn bucket(entry: support.Entry) Bucket {
+    return if (entry.status) |status| switch (status) {
+        .modeled => .modeled,
+        .partial => .partial,
+        .consume_only => .consume_only,
+        .unsupported => .unsupported,
+        .no_op => .no_op,
+    } else .structural;
+}
+
+const Location = struct { overlay: usize = 0, scene: usize = 0, event: usize = 0 };
+pub const Counts = struct {
+    bounded_pcs: usize = 0,
+    exact_width: usize = 0,
+    conditional_width: usize = 0,
+    conditional_rejoins: usize = 0,
+    unknown_width: usize = 0,
+    truncated: usize = 0,
+    no_success: usize = 0,
+    affected_overlays: usize = 0,
+    affected_scenes: usize = 0,
+    affected_events: usize = 0,
+};
+const Cell = struct {
+    n: Counts = .{},
+    last: Location = .{},
+
+    fn add(c: *Cell, loc: Location, w: grammar.Width, join: ?usize) void {
+        c.n.bounded_pcs += 1;
+        switch (w) {
+            .exact => c.n.exact_width += 1,
+            .conditional => {
+                c.n.conditional_width += 1;
+                if (join != null) c.n.conditional_rejoins += 1;
+            },
+            .unknown => c.n.unknown_width += 1,
+            .truncated => c.n.truncated += 1,
+            .no_success => c.n.no_success += 1,
+        }
+        if (c.last.overlay != loc.overlay) c.n.affected_overlays += 1;
+        if (c.last.scene != loc.scene) c.n.affected_scenes += 1;
+        if (c.last.event != loc.event) c.n.affected_events += 1;
+        c.last = loc;
+    }
+};
+pub const Split = struct { source: Counts, event_packet: Counts, source_only: Counts };
+const Group = struct {
+    source: Cell = .{},
+    emitted: Cell = .{},
+    withheld: Cell = .{},
+
+    fn add(g: *Group, loc: Location, emitted: bool, w: grammar.Width, join: ?usize) void {
+        g.source.add(loc, w, join);
+        (if (emitted) &g.emitted else &g.withheld).add(loc, w, join);
+    }
+
+    fn split(g: Group) Split {
+        return .{ .source = g.source.n, .event_packet = g.emitted.n, .source_only = g.withheld.n };
+    }
+};
+
+pub const OpcodeRow = struct { stream: Namespace, opcode: u8, native: support.Native, runtime: ?support.Status, counts: Split };
+pub const ClassRow = struct { stream: Namespace, runtime: Bucket, counts: Split };
+pub const Totals = struct { overlays: usize = 0, scenes: usize = 0, emitted_scenes: usize = 0, source_events: usize = 0, emitted_events: usize = 0, withheld_events: usize = 0, analysis_limited_streams: usize = 0 };
+pub const Manifest = struct {
+    schema: []const u8 = "suikoden2-opcode-coverage/1",
+    scope: []const u8,
+    release: []const u8,
+    grammar: enum { slus_009_58, unqualified_release },
+    semantics: []const u8 = "journey-s2-event-runtime/1",
+    measure: []const u8 = "bounded descriptor-local source PCs; not execution, reachability or completed gameplay",
+    conditional_contract: []const u8 = "A21/A4B depend on distinct live party counts and may stall; A41 depends on live actor count and kinds. Only common bounded forward continuations are indexed, never a preferred arm.",
+    event_packet_sha256: []const u8,
+    scene_sources_sha256: []const u8,
+    sites: []const u8 = tsv_name,
+    sites_sha256: []const u8,
+    totals: Totals,
+    classes: []const ClassRow,
+    opcodes: []const OpcodeRow,
+};
+
+pub const Audit = struct {
+    qualified: bool,
+    totals: Totals = .{},
+    loc: Location = .{},
+    by_op: [2][256]Group = @splat(@splat(.{})),
+    by_class: [2][buckets.len]Group = @splat(@splat(.{})),
+    rows: std.Io.Writer.Allocating,
+
+    pub fn init(gpa: std.mem.Allocator, qualified: bool) !Audit {
+        var a = Audit{ .qualified = qualified, .rows = .init(gpa) };
+        errdefer a.deinit();
+        try a.rows.writer.writeAll(tsv_header);
+        return a;
+    }
+
+    pub fn deinit(a: *Audit) void {
+        a.rows.deinit();
+    }
+
+    /// Original streams remain in the short-lived overlay arena here. Compare
+    /// each bound row to the actual normalized packet, not a reconstructed
+    /// room name or an assumed subset. Never decode an unqualified release.
+    pub fn observe(a: *Audit, scratch: std.mem.Allocator, overlay: anytype, original: anytype, packets: anytype) !void {
+        if (overlay.scenes.len != original.len) return error.OpcodeSceneMismatch;
+        a.loc.overlay += 1;
+        a.totals.overlays += 1;
+        var packet_idx: usize = 0;
+        for (original, overlay.scenes) |scene, binding| {
+            if (scene.scene_index != binding.logical or scene.events.len != binding.event_count) return error.OpcodeSceneMismatch;
+            a.loc.scene += 1;
+            a.totals.scenes += 1;
+            const emitted = binding.room_id != null;
+            if (binding.room_id) |id| {
+                if (packet_idx >= packets.len) return error.OpcodeSceneMismatch;
+                const p = packets[packet_idx];
+                if (!eq(p.room_id, id) or !eq(p.area_id, overlay.id) or p.scene_index != binding.logical or p.events.len != scene.events.len or binding.withheld.len != 0)
+                    return error.OpcodeSceneMismatch;
+                a.totals.emitted_scenes += 1;
+            } else if (binding.withheld.len != scene.events.len) return error.OpcodeSceneMismatch;
+            for (scene.events, 0..) |ev, ordinal| {
+                if (ordinal != ev.source_index) return error.OpcodeOrdinalMismatch;
+                if (emitted) {
+                    const actual = packets[packet_idx].events[ordinal];
+                    if (!eq(actual.script_hex, ev.script_hex) or !eq(actual.predicate_hex, ev.predicate_hex) or actual.trigger_mask != ev.trigger_mask) return error.OpcodePacketMismatch;
+                    a.totals.emitted_events += 1;
+                } else {
+                    const held = binding.withheld[ordinal];
+                    if (held.ordinal != ordinal or !eq(held.script_hex, ev.script_hex) or !eq(held.predicate_hex, ev.predicate_hex) or held.trigger_mask != ev.trigger_mask) return error.OpcodePacketMismatch;
+                    a.totals.withheld_events += 1;
+                }
+                a.loc.event += 1;
+                a.totals.source_events += 1;
+                if (!a.qualified) continue;
+                var ev_mem = std.heap.ArenaAllocator.init(scratch);
+                defer ev_mem.deinit();
+                const tmp = ev_mem.allocator();
+                var sink = Sink{ .audit = a, .overlay = overlay.id, .scene = binding.logical, .event = ordinal, .emitted = emitted, .ns = .predicate, .stream_offset = ev.predicate_offset, .bytes = try fromHex(tmp, ev.predicate_hex) };
+                try sink.scan(tmp);
+                sink.ns = .action;
+                sink.stream_offset = ev.script_offset;
+                sink.bytes = try fromHex(tmp, ev.script_hex);
+                try sink.scan(tmp);
+            }
+            if (emitted) packet_idx += 1;
+        }
+        if (packet_idx != packets.len) return error.OpcodeSceneMismatch;
+    }
+
+    pub fn write(a: *Audit, io: std.Io, mem: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, release: []const u8, event_hash: []const u8, scene_hash: []const u8) ![64]u8 {
+        const index = a.rows.written();
+        try dir.writeFile(io, .{ .sub_path = tsv_name, .data = index });
+        var opcodes: std.ArrayList(OpcodeRow) = .empty;
+        var classes: std.ArrayList(ClassRow) = .empty;
+        for (all_namespaces, 0..) |ns, i| {
+            if (!a.qualified) break;
+            for (buckets, a.by_class[i]) |b, g| try classes.append(mem, .{ .stream = ns, .runtime = b, .counts = g.split() });
+            for (a.by_op[i], 0..) |g, op| {
+                // Include every native slot, even if never seen. Out-of-table
+                // bytes appear only at a genuinely established PC.
+                const entry = if (ns == .action) support.action(@intCast(op)) else support.predicate(@intCast(op));
+                if (entry.native == .outside_dispatch and g.source.n.bounded_pcs == 0) continue;
+                try opcodes.append(mem, .{ .stream = ns, .opcode = @intCast(op), .native = entry.native, .runtime = entry.status, .counts = g.split() });
+            }
+        }
+        const bytes = try zon.stringifyAlloc(mem, Manifest{ .scope = scope, .release = release, .grammar = if (a.qualified) .slus_009_58 else .unqualified_release, .event_packet_sha256 = event_hash, .scene_sources_sha256 = scene_hash, .sites_sha256 = &identity.sha256Hex(index), .totals = a.totals, .classes = classes.items, .opcodes = opcodes.items });
+        try dir.writeFile(io, .{ .sub_path = report_name, .data = bytes });
+        return identity.sha256Hex(bytes);
+    }
+};
+
+fn eq(x: []const u8, y: []const u8) bool {
+    return std.mem.eql(u8, x, y);
+}
+
+fn fromHex(a: std.mem.Allocator, hex: []const u8) ![]const u8 {
+    if (hex.len % 2 != 0) return error.InvalidHex;
+    return std.fmt.hexToBytes(try a.alloc(u8, hex.len / 2), hex);
+}
+
+const Sink = struct {
+    audit: *Audit,
+    overlay: []const u8,
+    scene: u8,
+    event: usize,
+    emitted: bool,
+    ns: Namespace,
+    stream_offset: usize,
+    bytes: []const u8,
+
+    fn scan(s: *Sink, scratch: std.mem.Allocator) !void {
+        const result = if (s.ns == .action) walk.actions(scratch, s.bytes, s) else walk.predicates(scratch, s.bytes, s);
+        result catch |err| switch (err) {
+            error.S2OpcodeAnalysisLimit => {
+                // No site was published by the walker on budget/size failure.
+                // Source transport remains intact; distinguish a local limit
+                // from an unknown native opcode or an unsupported effect.
+                s.audit.totals.analysis_limited_streams += 1;
+                const w = if (s.ns == .action) grammar.action(s.bytes, .{}) else grammar.predicate(s.bytes);
+                try s.writeSite(0, w, "held_analysis_limit", null);
+            },
+            else => return err,
+        };
+    }
+
+    pub fn site(s: *Sink, pc: usize, w: grammar.Width, edge: walk.Edge, join: ?usize) !void {
+        return s.writeSite(pc, w, @tagName(edge), join);
+    }
+
+    fn writeSite(s: *Sink, pc: usize, w: grammar.Width, edge: []const u8, join: ?usize) !void {
+        const op = s.bytes[pc];
+        const entry = if (s.ns == .action) support.action(op) else support.predicate(op);
+        const i = @backingInt(s.ns);
+        s.audit.by_op[i][op].add(s.audit.loc, s.emitted, w, join);
+        s.audit.by_class[i][@backingInt(bucket(entry))].add(s.audit.loc, s.emitted, w, join);
+        const out = &s.audit.rows.writer;
+        try out.print("{s}\t{d}\t{d}\t{s}\t{d}\t{d}\t{x:0>2}\t{s}\t{s}\t", .{ s.overlay, s.scene, s.event, @tagName(s.ns), s.stream_offset, pc, op, if (s.emitted) "emitted" else "withheld", @tagName(w) });
+        var route: ?support.Route = null;
+        switch (w) {
+            .exact => |n| {
+                if (n > s.bytes.len - pc - 1) return error.OpcodeOutsideOwner;
+                try out.print("{d}", .{n});
+                const operands = s.bytes[pc + 1 ..][0..n];
+                route = if (s.ns == .action) support.actionRoute(op, operands) else support.predicateRoute(op, operands);
+            },
+            .conditional => |alt| {
+                try out.print("{d}..{d}", .{ alt.first, alt.last });
+                if (alt.extra) |n| try out.print("|{d}", .{n});
+            },
+            else => try out.writeByte('-'),
+        }
+        try out.writeByte('\t');
+        if (join) |j| try out.print("{d}", .{j}) else try out.writeByte('-');
+        try out.print("\t{s}\t{s}\n", .{ edge, if (route) |r| @tagName(r) else "-" });
+    }
+};
+
+test "scene and event coverage is distinct even for shared bodies and partially withheld areas" {
+    var g: Group = .{};
+    g.add(.{ .overlay = 1, .scene = 1, .event = 1 }, true, .{ .exact = 1 }, null);
+    g.add(.{ .overlay = 1, .scene = 1, .event = 1 }, true, .{ .exact = 2 }, null);
+    g.add(.{ .overlay = 1, .scene = 2, .event = 2 }, false, .{ .conditional = .{ .first = 3, .last = 3, .extra = 5 } }, 9);
+    try std.testing.expectEqual(@as(usize, 3), g.source.n.bounded_pcs);
+    try std.testing.expectEqual(@as(usize, 1), g.source.n.affected_overlays);
+    try std.testing.expectEqual(@as(usize, 2), g.source.n.affected_scenes);
+    try std.testing.expectEqual(@as(usize, 1), g.withheld.n.conditional_rejoins);
+    try std.testing.expectEqual(@as(usize, 1), g.emitted.n.affected_events);
+}
+
+test "normal emission compares source and packet, never labels a different row as emitted" {
+    const a = std.testing.allocator;
+    const E = struct { source_index: u16 = 0, ordinal: u16 = 0, trigger_mask: u8 = 1, predicate_hex: []const u8 = "00ff", script_hex: []const u8 = "2101002e49fffffe", predicate_offset: usize = 100, script_offset: usize = 110 };
+    const Src = struct { scene_index: u8, events: []const E };
+    const Binding = struct { logical: u8, event_count: usize, room_id: ?[]const u8, withheld: []const E };
+    const Packet = struct { scene_index: u8, area_id: []const u8, room_id: []const u8, events: []const E };
+    const scenes = [_]Src{ .{ .scene_index = 0, .events = &.{.{}} }, .{ .scene_index = 1, .events = &.{.{}} } };
+    const overlay = .{ .id = "example", .scenes = [_]Binding{ .{ .logical = 0, .event_count = 1, .room_id = "bound", .withheld = &.{} }, .{ .logical = 1, .event_count = 1, .room_id = null, .withheld = &.{.{}} } } };
+    var packet = [_]Packet{.{ .scene_index = 0, .area_id = "example", .room_id = "bound", .events = &.{.{}} }};
+    var audit = try Audit.init(a, true);
+    defer audit.deinit();
+    try audit.observe(a, overlay, &scenes, &packet);
+    try std.testing.expectEqual(@as(usize, 1), audit.totals.emitted_events);
+    try std.testing.expectEqual(@as(usize, 1), audit.totals.withheld_events);
+    const projected = audit.by_op[@backingInt(Namespace.action)][0x21].split();
+    try std.testing.expectEqual(@as(usize, 2), projected.source.conditional_rejoins);
+    try std.testing.expectEqual(@as(usize, 1), projected.event_packet.affected_scenes);
+    try std.testing.expectEqual(@as(usize, 0), audit.by_op[@backingInt(Namespace.action)][0x2e].source.n.bounded_pcs); // branch-exclusive
+    packet[0].events = &.{.{ .script_hex = "49fffffe" }};
+    try std.testing.expectError(error.OpcodePacketMismatch, audit.observe(a, overlay, &scenes, &packet));
+    var foreign = try Audit.init(a, false);
+    defer foreign.deinit();
+    packet[0].events = &.{.{}};
+    try foreign.observe(a, overlay, &scenes, &packet);
+    try std.testing.expectEqual(@as(usize, 2), foreign.totals.source_events);
+    try std.testing.expectEqualStrings(tsv_header, foreign.rows.written());
+}
+
+test "regular whole-disc compiler accounts for source, withheld and runtime-bound opcode families" {
+    const a = std.testing.allocator;
+    const path = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_OPCODE_WHOLE") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(path);
+    const io = std.testing.io;
+    var dir = try std.Io.Dir.cwd().openDir(io, path, .{});
+    defer dir.close(io);
+    const bytes = try dir.readFileAlloc(io, report_name, a, .limited(1024 * 1024));
+    defer a.free(bytes);
+    const parsed = try zon.parseFromSlice(Manifest, a, bytes, .{});
+    defer parsed.deinit();
+    const m = parsed.value;
+    try std.testing.expectEqualStrings("all", m.scope);
+    try std.testing.expectEqualStrings("north_america_1_0", m.release);
+    try std.testing.expect(m.grammar == .slus_009_58);
+    try std.testing.expectEqual(@as(usize, 244), m.totals.overlays);
+    try std.testing.expectEqual(@as(usize, 641), m.totals.scenes);
+    try std.testing.expectEqual(@as(usize, 621), m.totals.emitted_scenes);
+    try std.testing.expectEqual(@as(usize, 21144), m.totals.emitted_events);
+    try std.testing.expectEqual(@as(usize, 708), m.totals.withheld_events);
+    try std.testing.expectEqual(@as(usize, 0), m.totals.analysis_limited_streams);
+    const expect = std.testing.expect;
+    for (m.opcodes) |row| {
+        const n = row.counts.source;
+        try expect(n.bounded_pcs == row.counts.event_packet.bounded_pcs + row.counts.source_only.bounded_pcs);
+        try expect(n.bounded_pcs == n.exact_width + n.conditional_width + n.unknown_width + n.truncated + n.no_success);
+        try expect(n.affected_overlays <= n.affected_scenes and n.affected_scenes <= n.affected_events and n.affected_events <= n.bounded_pcs);
+        if (row.stream == .action and row.opcode == 0x21) try expect(n.conditional_rejoins > 0 and n.conditional_rejoins < n.conditional_width);
+        if (row.stream == .action and row.opcode == 0x41) try expect(n.conditional_width > 0 and n.conditional_rejoins == 0);
+        if (row.stream == .predicate and row.opcode == 0xff) try expect(row.runtime == null and n.bounded_pcs == m.totals.source_events);
+    }
+    try expect(m.opcodes.len == 135 + 41 + 2); // two distinct structural FF markers
+    try expect(m.classes.len == all_namespaces.len * buckets.len);
+    for ([_][]const u8{ tsv_name, "s2_events.zon", "s2_scene_sources.zon" }, [_][]const u8{ m.sites_sha256, m.event_packet_sha256, m.scene_sources_sha256 }) |file, expected| {
+        const data = try dir.readFileAlloc(io, file, a, .limited(64 * 1024 * 1024));
+        defer a.free(data);
+        try std.testing.expectEqualStrings(expected, &identity.sha256Hex(data));
+    }
+}

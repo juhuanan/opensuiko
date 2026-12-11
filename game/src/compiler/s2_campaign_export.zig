@@ -162,6 +162,7 @@ pub const CampaignExportSummary = struct {
     bound_event_ordinals: usize = 0,
     withheld_event_ordinals: usize = 0,
     scene_sources_sha256: []const u8 = "",
+    opcode_coverage_sha256: []const u8 = "",
     bgm_tracks: usize,
     room_zon_sha256: []const u8,
     new_game_zon_sha256: []const u8,
@@ -493,6 +494,8 @@ pub fn exportCampaignPackage(
     var actor_art: [cast_specs.len]ActorArt = undefined;
     for (cast_specs, 0..) |spec, i| actor_art[i] = .{ .char_id = spec.char_id, .name = spec.name, .sprite = cast_sprites[i], .portrait = cast_portraits[i] };
     var actor_programs: @import("s2_combat_feedback.zig").Family = .{};
+    var opcode_audit = try @import("s2_opcode_coverage.zig").Audit.init(gpa, id.id == .north_america_1_0);
+    defer opcode_audit.deinit();
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
     var seen_regions: [11]bool = @splat(false);
     var areas_exported: usize = 0;
@@ -553,6 +556,7 @@ pub fn exportCampaignPackage(
         // that descriptor selects a visual room and is allowed to repeat.
         const Cache = union(enum) { unknown, invalid, ready: Geometry };
         var cache: [256]Cache = @splat(.unknown);
+        const before_rooms = collected.packets.items.len;
         var area_added_any = false;
         for (scenes, evidence.scenes) |scene, *out| {
             if (!registered) {
@@ -582,6 +586,7 @@ pub fn exportCampaignPackage(
             out.* = try sources.row(arena, scene, room_id, null);
             area_added_any = true;
         }
+        try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);
         if (area_added_any) areas_exported += 1;
         try coverage.append(arena, evidence);
     }
@@ -608,6 +613,7 @@ pub fn exportCampaignPackage(
         for (scenes, evidence.scenes) |scene, *out| {
             out.* = try sources.row(arena, scene, null, if (registered) .unbound_world_geometry else .unregistered_area);
         }
+        const before_rooms = collected.packets.items.len;
         if (registered and scenes.len == 1 and scenes[0].room_idx == 0) map: {
             const render = s2_world.renderWorldFromBytes(a, raw) catch |err| {
                 if (err == error.OutOfMemory) return err;
@@ -627,6 +633,7 @@ pub fn exportCampaignPackage(
             evidence.unresolved_west_rows = nav.unresolved_west_rows;
             world_maps_exported += 1;
         }
+        try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);
         try coverage.append(arena, evidence);
     }
 
@@ -1034,6 +1041,8 @@ pub fn exportCampaignPackage(
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_scene_sources.zon", .data = scene_sources });
 
+    const opcode_coverage_sha = try opcode_audit.write(io, arena, out_dir, scope_label, @tagName(id.id), &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources));
+
     // 9. Emit `journey.zon` (`suikoden2-journey/1`) and self-contained binding manifests.
     const journey_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-journey/1",
@@ -1102,6 +1111,7 @@ pub fn exportCampaignPackage(
         .bound_event_ordinals = bound_events,
         .withheld_event_ordinals = scene_counts.withheld_events,
         .scene_sources_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(scene_sources)),
+        .opcode_coverage_sha256 = try out_arena.dupe(u8, &opcode_coverage_sha),
         .bgm_tracks = bgm_tracks.items.len,
         .room_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(room_zon)),
         .new_game_zon_sha256 = try out_arena.dupe(u8, new_game_sha256),
