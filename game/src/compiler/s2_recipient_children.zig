@@ -94,6 +94,38 @@ pub fn acquire(a: std.mem.Allocator, gpa: std.mem.Allocator, io: std.Io, image: 
         try visuals.append(a, .{ .row = @intCast(m.row_offset), .clip = clip });
     }
     result.visuals = try visuals.toOwnedSlice(a);
+    result.resident = try resident(a, body, eb);
     try result.validate();
     return result;
+}
+
+fn signed(b: []const u8, at: usize) !i16 {
+    if (at > b.len or b.len - at < 2) return error.UnboundS2ResidentEffects;
+    return std.mem.readInt(i16, b[at..][0..2], .little);
+}
+fn angles(b: []const u8, at: usize) !child.AngleRange {
+    return .{ .low = try signed(b, at + 2), .high = try signed(b, at) };
+}
+fn resident(a: std.mem.Allocator, b: []const u8, eb: u32) !child.Resident {
+    // Original constructor C75C4..75D8 instantiates the same 32 strip rows,
+    // each with cap ten. Digits are from the resident CF604 sprite owner.
+    if (eb != 0x8006b000 or try cat.vword(b, eb, 0x800c75c8) != 0x2406000a or try cat.vword(b, eb, 0x800cf60c) != 0x8c440dac) return error.UnboundS2ResidentEffects;
+    var out: child.Resident = undefined;
+    for (&out.sprays, 0..) |*s, i| {
+        const at = 0x800ee10c - eb + 12 * i;
+        s.* = .{ .radius = b[at + 1], .ticks = b[at + 3], .scales = .{ try signed(b, at + 4), try signed(b, at + 6) }, .angles = try angles(b, at + 8) };
+        out.fast_strip_end[i] = b[0x800ee148 - eb + 8 * i + 1] != 0;
+    }
+    for (&out.plumes, 0..) |*p, i| {
+        const at = 0x800ee2c8 - eb + 8 * i;
+        p.* = .{ try angles(b, at), try angles(b, at + 4) };
+    }
+    for (&out.digits, 0..) |*d, i| {
+        const sel = try anim.readSequence(b, eb, 0x800f0eb0 - eb, @intCast(i));
+        var clip = sel.sequence;
+        clip.frames = try a.dupe(form.feedback.Frame, clip.frames);
+        d.* = .{ .row = eb + @as(u32, @intCast(sel.row_offset)), .clip = clip };
+    }
+    try out.validate();
+    return out;
 }

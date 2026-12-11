@@ -11,6 +11,8 @@ const vm = @import("battle_actor_program.zig");
 pub const Row = struct {
     identity: union(enum) { party: u8, enemy: forms.EnemyRef },
     flags: u16, // actor work+0; bit 0 is active, bit 1 permits a resident program
+    tint: ?u16 = null, // combatant +120/+122 logical style; not a pixel result
+    object_offset: [2]i16 = .{ 0, 0 },
     depth_inputs: ?attachment.DepthInputs = null, // current render object signed bias and fixed depth, never assumed zero
     program_id: ?u8 = null, // work+33; resident, not a PLAY directory ID
     target_q12: [3]i32 = .{ 0, 0, 0 }, // copied from target's current position on dispatch
@@ -30,6 +32,9 @@ pub const View = struct {
     camera: ?struct { flags: u32, issuer: i32 } = null, // current +436 and +10108, not a visual completion
     child_camera: ?*const attachment.camera.ActorController = null,
     registered_children: ?*const forms.feedback.child.Packet = null, // FST table[12] bound on this view, not merely a packaged resource
+    resident_fx: ?*const forms.feedback.child.Resident = null, // actual resident common sprite owner, separately from BF+3508
+    effect_banks: ?*@import("s2_recipient_primitives.zig").Bank = null,
+    effect_updates: ?bool = null, // enabled C54B8 / number tail, not presumed from actor progress
     party_updates: ?bool = null, // +8612 admits C9CA8 for eligible party rows
 
     // The selected list ticket is the native current issuer (+802). It may

@@ -926,8 +926,8 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
     const ph = battle.s2_contact;
     const ko = battle.s2_ko_playback;
     const ah = battle.actor_host;
-    for ([_]enum { vc, vi, vb, vc_full, vb_full, vb_one, vb_no_depth }{ .vc, .vi, .vb, .vc_full, .vb_full, .vb_one, .vb_no_depth }) |site| {
-        const vb = site == .vb or site == .vb_full or site == .vb_one or site == .vb_no_depth;
+    for ([_]enum { vc, vi, vb, vc_full, vb_full, vb_one, vb_no_depth, vb_tail, vb_digit_wait }{ .vc, .vi, .vb, .vc_full, .vb_full, .vb_one, .vb_no_depth, .vb_tail, .vb_digit_wait }) |site| {
+        const vb = site == .vb or site == .vb_full or site == .vb_one or site == .vb_no_depth or site == .vb_tail or site == .vb_digit_wait;
         const hit = site == .vi or vb;
         const stress = site == .vi;
         const full = site == .vc_full or site == .vb_full;
@@ -1102,9 +1102,9 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
                 try std.testing.expect(view.rows[0].flags & 2 != 0 and driver.depth == null);
                 try std.testing.expectError(error.UnboundS2ChildTransform, driver.resumeChildren(&f.cursor));
                 try std.testing.expectEqualDeep(cursor, f.cursor);
-            } else if (vb) try verifyChildBurst(&driver, &view, &f.cursor, if (full) 0 else if (site == .vb_one) 1 else 3) else try std.testing.expectError(error.S2ContactNotContinuable, driver.resumeChildren(&f.cursor));
+            } else if (site == .vb_tail or site == .vb_digit_wait) try verifyHitTail(&driver, &view, &f.cursor, site == .vb_digit_wait) else if (vb) try verifyChildBurst(&driver, &view, &f.cursor, if (full) 0 else if (site == .vb_one) 1 else 3) else try std.testing.expectError(error.S2ContactNotContinuable, driver.resumeChildren(&f.cursor));
             try std.testing.expectEqual(finalhp, [2]u16{ q.people[0].hp, q.people[1].hp });
-            try std.testing.expect(q.released_contacts == 0 and q.count == node_count and q.phase == .list_exhausted);
+            try std.testing.expect(q.released_contacts == @intFromBool(site == .vb_tail or site == .vb_digit_wait) and q.count == node_count and q.phase == .list_exhausted);
         }
     }
 }
@@ -1314,4 +1314,234 @@ fn verifyMissReturn(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.Vie
     try std.testing.expectError(error.StaleS2ContactHost, p.takeMissRelease());
     try std.testing.expectError(error.S2ActorCallbackOrder, p.callbackPass());
     try std.testing.expectError(error.S2ActorCallbackOrder, p.graphicsTail());
+}
+
+fn verifyHitTail(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.View, rng: anytype, delayed: bool) !void {
+    const ph = battle.s2_contact;
+    const q = v.list;
+    const receipt = p.receipt.?;
+    const working = [2]u16{ q.people[0].hp, q.people[1].hp };
+    const r = p.resource.record;
+    const ri = &v.rows[r.issuer];
+    const rt = &v.rows[r.target];
+    v.registered_children = &q.b.child_bank.?;
+    const birth = try p.resumeChildren(rng);
+    const pc = birth.next_pc;
+    try std.testing.expectEqual(@as(u32, 0x35106), pc);
+    try std.testing.expectEqual(@as(usize, 22), rng.cursor);
+    var b = ph.primitives.Bank.clear(q);
+    v.effect_banks = &b;
+    // Removing the material after the first three children must not trap,
+    // move the parked opcode, take a second draw or undo an accepted child.
+    const attached = q.b.child_bank;
+    const after_children = rng.*;
+    const parked = v.runtime.actors[r.target].machine.?.pc;
+    q.b.child_bank = null;
+    try std.testing.expectError(error.UnboundS2ChildBank, p.resumeHit(rng));
+    try std.testing.expectEqualDeep(after_children, rng.*);
+    try std.testing.expectEqual([3]usize{ 0, 0, 0 }, b.births);
+    try std.testing.expectEqual(working, [2]u16{ q.people[0].hp, q.people[1].hp });
+    try std.testing.expect(p.burst.?.count == 3 and p.effects == null and p.tail == null and q.released_contacts == 0 and v.runtime.actors[r.target].machine.?.pc == parked);
+    q.b.child_bank = attached;
+    try std.testing.expectError(error.UnboundS2ResidentEffects, p.resumeHit(rng));
+    v.resident_fx = &q.b.child_bank.?.resident.?;
+    v.effect_updates = true;
+    v.camera = .{ .issuer = r.issuer, .flags = 0 };
+    var abandoned = rng.*;
+    try std.testing.expectError(error.StaleS2ChildDraws, p.resumeHit(&abandoned));
+    var undo = rng.*;
+    _ = try rng.next();
+    try std.testing.expectError(error.StaleS2ChildDraws, p.resumeHit(rng));
+    rng.* = undo;
+    b.generation += 1;
+    try std.testing.expectError(error.UnboundS2ResidentEffects, p.resumeHit(rng));
+    b.generation -= 1;
+    if (delayed) {
+        // Twelve previously owned ordinary numbers, with authentic remaining
+        // lifetimes. D0554 must refuse; natural expiry admits the next poll.
+        for (&b.numbers, 0..) |*c, i| c.* = .{ .source = 0x1234, .amount = 0, .position = .{ 0, 0, 0 }, .scale = 4096, .remaining = if (i == 7) 2 else 50, .digits = .{ null, null, null, null, &v.resident_fx.?.digits[0] } };
+    }
+    try p.resumeHit(rng);
+    try std.testing.expectError(error.S2ContactNotContinuable, p.resumeHit(rng));
+    try std.testing.expectEqual([3]usize{ 12, 0, @intFromBool(!delayed) }, b.births);
+    const after = rng.*;
+    try std.testing.expect(after.cursor == 46 and p.callback == 35 and rt.amount == 13 and ri.program_id == 1 and rt.program_id == 99 and q.released_contacts == 0);
+    for (b.strips[0..12]) |cell| {
+        const x = cell.?;
+        try std.testing.expect(x.source == pc and x.remaining == 10 and x.trail == 0 and std.meta.eql(x.position, birth.rows[0].position));
+    }
+    try std.testing.expect(b.strips[12] == null);
+    try std.testing.expectEqual([3]i16{ 0, -22, -13 }, b.strips[0].?.outer);
+    try std.testing.expectEqual([3]i16{ 0, -3, -2 }, b.strips[0].?.inner);
+    try std.testing.expectEqual([2]i16{ 0, 4 }, b.strips[0].?.scatter);
+    try std.testing.expectEqual([3]i16{ 0, 31, -39 }, b.strips[11].?.outer);
+    try std.testing.expectEqual([2]i16{ -4, -4 }, b.strips[11].?.scatter);
+    // A refused graphics borrow must not advance either drawable or bank.
+    const shown = p.recipient_clip.?.remaining;
+    const packed_rules = q.b.child_bank.?.resident;
+    q.b.child_bank.?.resident = null;
+    try std.testing.expectError(error.StaleS2EffectOwner, p.graphicsTail());
+    q.b.child_bank.?.resident = packed_rules;
+    try std.testing.expect(p.recipient_clip.?.remaining == shown and b.passes == 0 and rng.cursor == after.cursor);
+    v.effect_updates = false;
+    try std.testing.expectError(error.UnboundS2ResidentEffects, p.graphicsTail());
+    try std.testing.expect(p.recipient_clip.?.remaining == shown and b.passes == 0);
+    v.effect_updates = true;
+    var other_bank = b;
+    v.effect_banks = &other_bank;
+    try std.testing.expectError(error.StaleS2EffectOwner, p.graphicsTail());
+    v.effect_banks = &b;
+    // Independent inclusive profile/angular and scatter samples, same stream
+    // as the already issued list, not a copied tape for live computation.
+    for (b.strips[0..12]) |c| {
+        const a = (@as(u32, try undo.next()) * 4097) >> 15;
+        const spin = (@as(u32, try undo.next()) * 4097) >> 15;
+        try std.testing.expectEqual(@as(i16, @intCast(a)), c.?.angle);
+        try std.testing.expectEqual(@as(u16, @intCast(spin)), c.?.spin);
+    }
+    try std.testing.expectEqualDeep(after, undo);
+    var issued_num: ?usize = null;
+    var first_tint: ?usize = null;
+    var move_done: ?usize = null;
+    const bdy = &v.runtime.actors[r.target];
+    while (p.callback < 260) {
+        if (b.births[2] > 0 and issued_num == null) {
+            issued_num = p.callback;
+            const num = b.numbers[if (delayed) @as(usize, 7) else 0].?;
+            try std.testing.expect(num.source == 0x35118 and num.amount == 13 and num.scale == 4096 and num.remaining == 50 and std.meta.eql(num.position, birth.rows[0].position));
+            try std.testing.expect(num.digits[2] == null and num.digits[3] == &v.resident_fx.?.digits[1] and num.digits[4] == &v.resident_fx.?.digits[3]);
+        }
+        try p.graphicsTail();
+        try std.testing.expectError(error.S2ActorCallbackOrder, p.graphicsTail());
+        if (b.passes == 18) try std.testing.expect(b.strips[0] != null and b.strips[0].?.trail == 2);
+        if (b.passes == 19) try std.testing.expect(b.strips[0] == null);
+        try p.actorPass();
+        if (rt.tint != null and first_tint == null) first_tint = p.callback;
+        if (first_tint != null and bdy.movement == null and move_done == null) move_done = p.callback;
+        if (p.tail.?.issuer_halt != null) break;
+        try std.testing.expect(try p.callbackPass() == null);
+    }
+    const got = (try p.takePairRelease()) orelse return error.MissingS2HitRelease;
+    try std.testing.expectError(error.StaleS2ContactHost, p.takePairRelease());
+    try std.testing.expect(issued_num == if (delayed) @as(usize, 37) else 35);
+    try std.testing.expect(first_tint == if (delayed) @as(usize, 37) else 36);
+    try std.testing.expect(move_done == if (delayed) @as(usize, 68) else 67);
+    try std.testing.expect(got.return_at == 67 and got.issuer_halted_at == 110 and got.target_halted_at == if (delayed) @as(usize, 70) else 69);
+    try std.testing.expect(got.ticket.owner == q and got.ticket.index == p.ticket.index and got.return_source == 0x35070 and got.coordinator_written and v.may_advance_record and q.released_contacts == 1 and q.observed_nodes == 0);
+    try std.testing.expectEqualDeep(after, rng.*);
+    try std.testing.expect(std.meta.eql(receipt, p.receipt.?));
+    try std.testing.expectEqual(working, [2]u16{ q.people[0].hp, q.people[1].hp });
+    try std.testing.expect(rt.tint == null and std.meta.eql(rt.object_offset, [2]i16{ 0, 0 }) and rt.program_id == 0 and v.runtime.actors[r.issuer].highlights == 0 and q.phase == .list_exhausted);
+    std.debug.print("VB17 native ordinary HIT: digit_full={} real P8 op46 {x} twelve rows; 22→{d}:{x}, original displayed 13 number at {any}, tint {any}, motion end {any}, P5 at {d} target halt {d} issuer halt {d}. One pair only, HP {any}.\n", .{ delayed, pc, rng.cursor, rng.bios_state.?, issued_num, first_tint, move_done, got.return_at, got.target_halted_at, got.issuer_halted_at, working });
+}
+
+test "real VD06 plain recipient owns distinct 32-row strip and plume families including full replacement and plume tail draws" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pkg = try dir(a, "SUIKODEN_TEST_S2_PROGRAM_FORMATIONS");
+    defer pkg.close(io);
+    var files = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer files.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var loaded = try battle.load(std.testing.allocator, try pkg.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer loaded.deinit();
+    const original_vd = try files.readFileAlloc(io, "areas/VD06.BIN", a, .limited(1024 * 1024));
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(original_vd, &sha, .{});
+    try std.testing.expectEqualStrings("2f126a2304ed0100327455a9124c5571a07ec1eb22192dde53fa853742dbc3d5", &std.fmt.bytesToHex(sha, .lower));
+    const catalog = loaded.value.s2_ordinary_formations.?;
+    const s = try Sources.read(a, actors);
+    const pow = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, files, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    var f = try FightSample.init(catalog, 3, 5, 1, 26);
+    const seed = f.live[0].ref;
+    try std.testing.expect(seed.ordinal == 4 and seed.formation == 0x38110 and seed.local_id == 2 and seed.profile == 0x3fbe8);
+    const party = [2]forms.PartyTarget{ try armedHuman(&s, pow, 1, 1), try armedHuman(&s, pow, 80, 4) };
+    var q: acts.Actions = .{};
+    try prepareListForVisit(&q, &f, .{ null, null }, party, s.all, fst, false, 403, 0);
+    const e = f.bound.area.enemies[(try f.bound.encounter.at(seed.ordinal)).slots[seed.physical].?.profile];
+    const plan = e.programs.?.recipient_program.?;
+    try std.testing.expectEqual(@as(u32, 0x3fe64), plan.program);
+    const spray = for (plan.steps) |st| {
+        if (st.op == .spray) break st;
+    } else return error.MissingS2Spray;
+    const plume = for (plan.steps) |st| {
+        if (st.op == .plume) break st;
+    } else return error.MissingS2Plume;
+    const pc1 = plan.program + 2 * @as(u32, spray.word);
+    const pc2 = plan.program + 2 * @as(u32, plume.word);
+    const actual = [_]u16{ 48, 16, 0, 1, 64, 32 };
+    for (actual, 0..) |v, i| try std.testing.expectEqual(v, std.mem.readInt(u16, original_vd[pc2 + 2 * i ..][0..2], .little));
+    try std.testing.expect(pc1 == 0x3feba and pc2 == pc1 + 18 and std.mem.readInt(u16, original_vd[pc1..][0..2], .little) == 46);
+    const rules = &q.b.child_bank.?.resident.?;
+    var corrupt = rules.*;
+    corrupt.plumes[0][0].high += 1;
+    try std.testing.expectError(error.UnboundS2ResidentEffects, corrupt.validate());
+    var old = q.b.child_bank.?;
+    old.resident = null;
+    try old.validate();
+    var bank = battle.s2_contact.primitives.Bank.clear(&q);
+    // Clinical material/allocator witness on a separately chosen legal
+    // cursor and controlled world point; not a performed VD06 contact.
+    const pt = [3]i16{ -80, 17, -4 };
+    const before = f.cursor.cursor;
+    var other = f.cursor;
+    try std.testing.expectError(error.StaleS2EffectOwner, bank.plume(rules, pc2, plume.op.plume, pt, &other));
+    try bank.spray(rules, pc1, spray.op.spray, pt, &f.cursor);
+    try bank.plume(rules, pc2, plume.op.plume, pt, &f.cursor);
+    try std.testing.expect(f.cursor.cursor - before == 56 and bank.births[0] == 12 and bank.births[1] == 16 and q.count == 0 and q.released_contacts == 0);
+    for (bank.plumes[0..16]) |x| try std.testing.expect(x.?.source == pc2 and x.?.palette == 1 and x.?.remaining == 32 and std.meta.eql(x.?.position, pt));
+    try std.testing.expect(bank.strips[0].?.source == pc1 and bank.strips[12] == null and bank.plumes[16] == null);
+    // Independently apply the original u15 recurrence and table endpoints.
+    var word = other.bios_state.?;
+    for (0..24) |_| {
+        _ = feedbackOracleDraw(&word);
+    }
+    for (bank.plumes[0..16]) |x| {
+        const a0: i32 = -128 + @as(i32, @intCast((feedbackOracleDraw(&word) * 641) >> 15));
+        const a1: i32 = -512 + @as(i32, @intCast((feedbackOracleDraw(&word) * 1025) >> 15));
+        try std.testing.expectEqual([2]i16{ @intCast(a0), @intCast(a1) }, x.?.angles);
+    }
+    try std.testing.expectEqual(word, f.cursor.bios_state.?);
+    const born = f.cursor.cursor;
+    var extinct: u32 = 0;
+    for (0..16) |i| {
+        if ((feedbackOracleDraw(&word) * 101) >> 15 < 8) extinct |= @as(u32, 1) << @intCast(i);
+    }
+    try bank.particleTail(&f.cursor);
+    var gone: u32 = 0;
+    for (bank.plumes[0..16], 0..) |x, i| {
+        if (x == null) gone |= @as(u32, 1) << @intCast(i) else try std.testing.expect(x.?.remaining == 31);
+    }
+    try std.testing.expect(extinct != 0 and gone == extinct and f.cursor.cursor - born == 16 and word == f.cursor.bios_state.?);
+    // Coherent full-bank fallback: signed strip counter / unsigned plume
+    // counter. Keep all real repeated source operands: never reroll/drop.
+    const st = bank.strips[0].?;
+    const pl = for (bank.plumes) |x| {
+        if (x) |val| break val;
+    } else return error.MissingLivePlume;
+    for (&bank.strips) |*x| {
+        x.* = st;
+        x.*.?.remaining = 0;
+    }
+    bank.strips[9].?.remaining = -1;
+    for (&bank.plumes) |*x| {
+        x.* = pl;
+        x.*.?.remaining = 0;
+    }
+    bank.plumes[11].?.remaining = 4;
+    const end = f.cursor.cursor;
+    const shift = [3]i16{ 1, 2, 3 };
+    try bank.spray(rules, pc1, spray.op.spray, shift, &f.cursor);
+    try bank.plume(rules, pc2, plume.op.plume, shift, &f.cursor);
+    for (bank.strips, 0..) |x, i| try std.testing.expect(x.?.remaining == if (i == 9) @as(i16, 10) else 0);
+    for (bank.plumes, 0..) |x, i| try std.testing.expect(x.?.remaining == if (i == 11) @as(u8, 32) else 0);
+    try std.testing.expect(f.cursor.cursor - end == 56 and q.count == 0 and q.released_contacts == 0);
+    std.debug.print("VD06/1 original ordinal4 P8 {x}: op46×12 + op48×16 = 56 shared draws; first enabled plume tail +16, extinguished 0x{x}; full banks replace rows 9/11, no contact/HP claim.\n", .{ plan.program, extinct });
+}
+fn feedbackOracleDraw(word: *u32) u32 {
+    word.* = word.* *% 0x41c64e6d +% 12345;
+    return (word.* >> 16) & 0x7fff;
 }
