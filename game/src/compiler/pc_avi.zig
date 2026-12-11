@@ -1,10 +1,8 @@
-//! Pure-Zig RIFF AVI demuxer and 8-bit Microsoft Video 1 (`MSVC` / `CRAM`)
-//! decoder + `SJV1` packer for Suikoden PC `DATA/VIDEO/OPENING.AVI` (JP/CN).
-//!
-//! Produces `video/opening.sjv` (frame-indexed PNG stream consumed by
-//! `game/src/movie_player.zig`) and `video/opening.wav` (uncompressed PCM)
-//! with zero external dependencies.
+//! Package the Windows opening AVI as SJV1 video and stereo PCM audio.
+//! Japanese and Chinese editions use the native Microsoft Video 1 decoder.
+//! Korean Cinepak uses FFmpeg and the shared SJV1 frame writer.
 const std = @import("std");
+const avi_frames = @import("avi_frames.zig");
 const audio = @import("audio.zig");
 const pc_iso = @import("pc_iso.zig");
 const rgba_png = @import("rgba_png.zig");
@@ -165,11 +163,11 @@ pub fn packSjv1(allocator: std.mem.Allocator, frames: []const []const u8, width:
     return out;
 }
 
-/// Demux and decode `DATA/VIDEO/OPENING.AVI` (8-bit `MSVC`/`CRAM` + PCM audio)
-/// into `video/opening.sjv`, `video/opening.wav`, and `video/movie.zon`.
+/// Package the selected edition's opening video and PCM audio under `video/`.
 pub fn exportOpeningMovie(io: std.Io, allocator: std.mem.Allocator, iso: *pc_iso.PcIso, out_dir: std.Io.Dir) !MovieExportResult {
     const avi = try iso.read(io, allocator, "DATA/VIDEO/OPENING.AVI");
     defer allocator.free(avi);
+    if (iso.info.release == .korea_pc) return exportKoreanMovie(io, allocator, out_dir, avi);
     if (avi.len < 64 or !std.mem.eql(u8, avi[0..4], "RIFF") or !std.mem.eql(u8, avi[8..12], "AVI ")) {
         return error.InvalidAviHeader;
     }
@@ -255,23 +253,7 @@ pub fn exportOpeningMovie(io: std.Io, allocator: std.mem.Allocator, iso: *pc_iso
     const sjv_sha = pc_iso.sha256Hex(sjv);
     const wav_sha = pc_iso.sha256Hex(wav.items);
 
-    const manifest = try zon.stringifyAlloc(allocator, .{
-        .schema = "suikoden-pc-movie/1",
-        .release = @tagName(iso.info.release),
-        .source = "DATA/VIDEO/OPENING.AVI",
-        .video_path = "video/opening.sjv",
-        .video_width = width,
-        .video_height = height,
-        .video_fps = fps,
-        .video_frames = png_frames.items.len,
-        .video_sha256 = &sjv_sha,
-        .audio_path = "video/opening.wav",
-        .audio_rate = audio_rate,
-        .audio_sha256 = &wav_sha,
-    });
-    try out_dir.writeFile(io, .{ .sub_path = "video/movie.zon", .data = manifest });
-
-    return .{
+    return writeManifest(io, allocator, iso.info.release, out_dir, .{
         .width = width,
         .height = height,
         .fps = fps,
@@ -279,7 +261,64 @@ pub fn exportOpeningMovie(io: std.Io, allocator: std.mem.Allocator, iso: *pc_iso
         .audio_rate = audio_rate,
         .sjv_sha256 = sjv_sha,
         .wav_sha256 = wav_sha,
-    };
+    });
+}
+
+fn writeManifest(io: std.Io, allocator: std.mem.Allocator, release: pc_iso.ReleaseId, out_dir: std.Io.Dir, movie: MovieExportResult) !MovieExportResult {
+    const manifest = try zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden-pc-movie/1",
+        .release = @tagName(release),
+        .source = "DATA/VIDEO/OPENING.AVI",
+        .video_path = "video/opening.sjv",
+        .video_width = movie.width,
+        .video_height = movie.height,
+        .video_fps = movie.fps,
+        .video_frames = movie.frames,
+        .video_sha256 = &movie.sjv_sha256,
+        .audio_path = "video/opening.wav",
+        .audio_rate = movie.audio_rate,
+        .audio_sha256 = &movie.wav_sha256,
+    });
+    defer allocator.free(manifest);
+    try out_dir.writeFile(io, .{ .sub_path = "video/movie.zon", .data = manifest });
+
+    return movie;
+}
+
+// The Korean disc uses a different edit and codec from the Japanese and Chinese discs.
+fn exportKoreanMovie(io: std.Io, allocator: std.mem.Allocator, out_dir: std.Io.Dir, avi: []const u8) !MovieExportResult {
+    const digest = pc_iso.sha256Hex(avi);
+    if (!std.mem.eql(u8, &digest, "4c8e230b0adc24c9a6f6bdba3edde4b7f2a136715f7bb54eb99118f79b2f3add")) return error.UnrecognizedKoreanOpening;
+    try out_dir.createDir(io, ".cinepak", .default_dir);
+    defer out_dir.deleteTree(io, ".cinepak") catch |err| std.log.warn("Cinepak scratch cleanup failed: {t}", .{err});
+    var scratch = try out_dir.openDir(io, ".cinepak", .{ .iterate = true });
+    defer scratch.close(io);
+    try scratch.writeFile(io, .{ .sub_path = "opening.avi", .data = avi });
+    try avi_frames.runFfmpeg(allocator, io, scratch, &.{
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror",     "-i",   "opening.avi",
+        "-map",   "0:v:0",    "-fps_mode", "cfr",   "%04d.png",    "-map", "0:a:0",
+        "-c:a",   "copy",     "-f",        "s16le", "opening.pcm",
+    });
+    const pcm = try scratch.readFileAlloc(io, "opening.pcm", allocator, .limited(16 * 1024 * 1024));
+    defer allocator.free(pcm);
+    if (pcm.len != 2441662 * 4) return error.UnexpectedKoreanOpeningAudioLength;
+    var wav: std.ArrayList(u8) = .empty;
+    defer wav.deinit(allocator);
+    try audio.writeWav(allocator, &wav, 22050, pcm);
+    const sjv_sha = try avi_frames.writeSjv(io, allocator, scratch, scratch, "opening.sjv", 320, 240, 15, 1661);
+    try scratch.writeFile(io, .{ .sub_path = "opening.wav", .data = wav.items });
+    try out_dir.createDirPath(io, "video");
+    try scratch.rename("opening.sjv", out_dir, "video/opening.sjv", io);
+    try scratch.rename("opening.wav", out_dir, "video/opening.wav", io);
+    return writeManifest(io, allocator, .korea_pc, out_dir, .{
+        .width = 320,
+        .height = 240,
+        .fps = 15,
+        .frames = 1661,
+        .audio_rate = 22050,
+        .sjv_sha256 = sjv_sha,
+        .wav_sha256 = pc_iso.sha256Hex(wav.items),
+    });
 }
 
 fn handleMoviChunk(

@@ -8,6 +8,7 @@
 //! writes an engine-compatible `SJV1` frame archive (`video/opening.sjv`),
 //! `video/opening.wav`, and `video/video.zon`.
 const std = @import("std");
+const frames = @import("avi_frames.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const saturn_release = @import("saturn_release.zig");
@@ -36,94 +37,6 @@ pub fn parseSjvHeader(bytes: []const u8) !SjvHeader {
     return .{ .width = width, .height = height, .fps = fps, .frame_count = count };
 }
 
-fn checkedPng(bytes: []const u8) !void {
-    if (bytes.len < 33 or !std.mem.eql(u8, bytes[0..16], "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") or
-        std.mem.readInt(u32, bytes[16..20], .big) != output_width or
-        std.mem.readInt(u32, bytes[20..24], .big) != output_height or
-        !std.mem.endsWith(u8, bytes, "\x00\x00\x00\x00IEND\xae\x42\x60\x82"))
-        return error.InvalidSaturnVideoPngFrame;
-}
-
-fn runFfmpeg(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, args: []const []const u8) !void {
-    const result = try std.process.run(allocator, io, .{
-        .argv = args,
-        .cwd = .{ .dir = dir },
-        .stdout_limit = .limited(64 * 1024),
-        .stderr_limit = .limited(64 * 1024),
-    });
-    defer allocator.free(result.stdout);
-    defer allocator.free(result.stderr);
-    if (result.term != .exited or result.term.exited != 0) {
-        std.log.err("ffmpeg failed: {s}", .{result.stderr});
-        return error.SaturnVideoCodecFailed;
-    }
-}
-
-fn frameName(buf: []u8, i: usize) ![]const u8 {
-    return std.fmt.bufPrint(buf, "{d:0>4}.png", .{i});
-}
-
-fn writeSjv(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    scratch: std.Io.Dir,
-    out_dir: std.Io.Dir,
-    out_name: []const u8,
-    count: u32,
-) ![64]u8 {
-    const sizes = try allocator.alloc(u32, count);
-    defer allocator.free(sizes);
-    var name_buf: [32]u8 = undefined;
-    for (sizes, 1..) |*sz, i| {
-        const file = try scratch.openFile(io, try frameName(&name_buf, i), .{});
-        defer file.close(io);
-        const len = try file.length(io);
-        if (len == 0 or len > 2 * 1024 * 1024) return error.InvalidSaturnVideoFrameSize;
-        sz.* = @intCast(len);
-    }
-
-    var hdr: std.ArrayList(u8) = .empty;
-    defer hdr.deinit(allocator);
-    try hdr.appendSlice(allocator, "SJV1");
-    var tmp4: [4]u8 = undefined;
-    var tmp2: [2]u8 = undefined;
-    std.mem.writeInt(u16, &tmp2, output_width, .little);
-    try hdr.appendSlice(allocator, &tmp2);
-    std.mem.writeInt(u16, &tmp2, output_height, .little);
-    try hdr.appendSlice(allocator, &tmp2);
-    std.mem.writeInt(u16, &tmp2, output_fps, .little);
-    try hdr.appendSlice(allocator, &tmp2);
-    std.mem.writeInt(u32, &tmp4, count, .little);
-    try hdr.appendSlice(allocator, &tmp4);
-
-    var offset: u32 = 14 + 8 * count;
-    for (sizes) |sz| {
-        std.mem.writeInt(u32, &tmp4, offset, .little);
-        try hdr.appendSlice(allocator, &tmp4);
-        std.mem.writeInt(u32, &tmp4, sz, .little);
-        try hdr.appendSlice(allocator, &tmp4);
-        offset = std.math.add(u32, offset, sz) catch return error.SjvFileTooLarge;
-    }
-
-    const file = try out_dir.createFile(io, out_name, .{ .truncate = true });
-    defer file.close(io);
-    var sha = std.crypto.hash.sha2.Sha256.init(.{});
-    sha.update(hdr.items);
-    try file.writeStreamingAll(io, hdr.items);
-
-    for (sizes, 1..) |sz, i| {
-        const bytes = try scratch.readFileAlloc(io, try frameName(&name_buf, i), allocator, .limited(2 * 1024 * 1024));
-        defer allocator.free(bytes);
-        if (bytes.len != sz) return error.InvalidSaturnVideoFrameSize;
-        try checkedPng(bytes);
-        sha.update(bytes);
-        try file.writeStreamingAll(io, bytes);
-    }
-    var digest: [32]u8 = undefined;
-    sha.final(&digest);
-    return std.fmt.bytesToHex(digest, .lower);
-}
-
 pub const ExportedVideo = struct {
     width: u16,
     height: u16,
@@ -150,14 +63,14 @@ pub fn exportOpeningVideo(
     const source_sha = catalog.sha256Hex(avi);
 
     // Stage temporary AVI + decoded PNG frames inside a private scratch subdir, then clean up.
-    try out_dir.createDirPath(io, ".tmp_tm_genso");
+    try out_dir.createDir(io, ".tmp_tm_genso", .default_dir);
     defer out_dir.deleteTree(io, ".tmp_tm_genso") catch {};
     var scratch = try out_dir.openDir(io, ".tmp_tm_genso", .{ .iterate = true });
     defer scratch.close(io);
 
     try scratch.writeFile(io, .{ .sub_path = "tm_genso.avi", .data = avi });
 
-    try runFfmpeg(allocator, io, scratch, &.{
+    try frames.runFfmpeg(allocator, io, scratch, &.{
         "ffmpeg",
         "-y",
         "-loglevel",
@@ -169,7 +82,7 @@ pub fn exportOpeningVideo(
         "scale=320:160:flags=bilinear,pad=320:240:0:40:black",
         "%04d.png",
     });
-    try runFfmpeg(allocator, io, scratch, &.{
+    try frames.runFfmpeg(allocator, io, scratch, &.{
         "ffmpeg",
         "-y",
         "-loglevel",
@@ -182,15 +95,8 @@ pub fn exportOpeningVideo(
         "opening.wav",
     });
 
-    // Count decoded PNG frames.
-    var iter = scratch.iterate();
-    var count: u32 = 0;
-    while (try iter.next(io)) |entry| {
-        if (std.mem.endsWith(u8, entry.name, ".png")) count += 1;
-    }
-    if (count != expected_frames) return error.UnexpectedSaturnVideoFrameCount;
-
-    const video_sha = try writeSjv(io, allocator, scratch, out_dir, "opening.sjv", count);
+    const count = expected_frames;
+    const video_sha = try frames.writeSjv(io, allocator, scratch, out_dir, "opening.sjv", output_width, output_height, output_fps, count);
 
     const wav = try scratch.readFileAlloc(io, "opening.wav", allocator, .limited(64 * 1024 * 1024));
     defer allocator.free(wav);

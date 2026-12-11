@@ -162,11 +162,12 @@ fn cmdInspect(init: std.process.Init, arena: std.mem.Allocator, disc_path: []con
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
     const entries = try catalog.readCatalog(ctx.io, arena, &image);
-    const id = try s2_release.identify(ctx.io, arena, &image, entries);
+    const id = try s2_release.inspect(ctx.io, arena, &image, entries);
 
     const out = try zon.stringifyAlloc(arena, .{
         .schema = "suikoden2-disc-inspect/1",
         .release = @tagName(id.id),
+        .extraction_layout_verified = id.hasExtractionLayout(),
         .boot_path = id.boot_path,
         .boot_lba = id.boot_lba,
         .boot_size = id.boot_size,

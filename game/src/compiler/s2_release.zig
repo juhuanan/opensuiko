@@ -1,11 +1,11 @@
 //! Identify and verify a PlayStation Suikoden II disc image from `SYSTEM.CNF`
-//! and its boot executable (`SLUS_009.58`). Mirrors `ps1_release.zig` and
+//! and its boot executable. Mirrors `ps1_release.zig` and
 //! `saturn_release.zig`.
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 
-pub const Id = enum { north_america_1_0 };
+pub const Id = enum { north_america_1_0, europe_english, france, germany, spain, italy, japan_rev_1 };
 
 pub const Profile = struct {
     id: Id,
@@ -25,7 +25,57 @@ pub const north_america_1_0_profile: Profile = .{
     .boot_body_sha256 = "e3737e85901443458a4eb395899ee4ea209aa6713b2a2b88b28ea7159aca67e0",
 };
 
-const profiles = [_]Profile{north_america_1_0_profile};
+const profiles = [_]Profile{
+    north_america_1_0_profile,
+    .{
+        .id = .europe_english,
+        .boot_path = "SLES_024.42",
+        .boot_load_addr = 0x8006B000,
+        .boot_size = 653312,
+        .boot_sha256 = "b7628dac67c5d64ec8a4aea5cbb4fe655c7974db9cae3f5a483226f08096b874",
+        .boot_body_sha256 = "5cc95940f4e7e99ec91f44a4ff3f7113df4435bce4a48df8750d83f4688f0840",
+    },
+    .{
+        .id = .france,
+        .boot_path = "SLES_024.43",
+        .boot_load_addr = 0x8006B000,
+        .boot_size = 653312,
+        .boot_sha256 = "125b0d15d872182dc142cfac158ef4020b69eeacef92526c1b4b3b93af6f37a4",
+        .boot_body_sha256 = "ef927db0792e0eb8bc2ff0ebb540ded182ff4224f10320bf7bfb599b3f3a62d9",
+    },
+    .{
+        .id = .germany,
+        .boot_path = "SLES_024.44",
+        .boot_load_addr = 0x8006B000,
+        .boot_size = 653312,
+        .boot_sha256 = "5645d2ea123ddb015c4dcb491657671ec52fe0cfc2bb2bba1c1498e4400dab52",
+        .boot_body_sha256 = "14db84db3cb4002bb470cba4fe1cdc18d2f6414123f7dc2f2f05992404e8d346",
+    },
+    .{
+        .id = .spain,
+        .boot_path = "SLES_024.45",
+        .boot_load_addr = 0x8006B000,
+        .boot_size = 653312,
+        .boot_sha256 = "7185fea38d2871c982cbde7e92c2a062d0f0b22982053cd34ceb2a017e99a96d",
+        .boot_body_sha256 = "9b3d0e8c77ea40e1436f2fa97a965ceb5c453d4eb8e5314bf8c00a938fbdf2f8",
+    },
+    .{
+        .id = .italy,
+        .boot_path = "SLES_024.46",
+        .boot_load_addr = 0x8006B000,
+        .boot_size = 653312,
+        .boot_sha256 = "feeb4e5febc08a02e95671a191b5d66c4436834dcdd008e9e390f929a7a48132",
+        .boot_body_sha256 = "bde05c63a85276342c1cb259b32017d323d21f7f23c8c996dcb829dc5cb21df2",
+    },
+    .{
+        .id = .japan_rev_1,
+        .boot_path = "SLPM_861.68",
+        .boot_load_addr = 0x8006B000,
+        .boot_size = 653312,
+        .boot_sha256 = "dee37e64f3b7ecf98cc5400dcb97d8981bf59b71d8ff0c2c984e704d2bd4f87b",
+        .boot_body_sha256 = "64ca578263c910d9de87aeea59b08700f98f50b882f256433bc013da358cd881",
+    },
+};
 
 pub const Identified = struct {
     id: Id,
@@ -35,6 +85,10 @@ pub const Identified = struct {
     boot_size: u64,
     boot_sha256: [64]u8,
     file_count: usize,
+
+    pub fn hasExtractionLayout(self: Identified) bool {
+        return self.id == .north_america_1_0;
+    }
 };
 
 pub fn identify(
@@ -43,7 +97,19 @@ pub fn identify(
     image: *disc.Image,
     entries: []const catalog.CatalogEntry,
 ) !Identified {
+    const release = try inspect(io, allocator, image, entries);
+    if (!release.hasExtractionLayout()) return error.UnqualifiedSuikoden2Layout;
+    return release;
+}
+
+pub fn inspect(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+) !Identified {
     const cnf_entry = try catalog.findEntry(entries, "SYSTEM.CNF");
+    if (cnf_entry.size > disc.logical_payload_bytes) return error.InvalidSystemCnf;
     const cnf_bytes = try image.extract(io, allocator, cnf_entry.lba, cnf_entry.size);
     defer allocator.free(cnf_bytes);
 
@@ -128,4 +194,12 @@ test "matchProfile accepts pinned NA v1.0 digest and rejects mismatches" {
         error.UnknownSuikoden2Release,
         matchProfile("SLUS_009.58", north_america_1_0_profile.boot_size, bad_digest),
     );
+}
+
+test "regional releases require their own boot size, serial and digest" {
+    for (profiles) |p| {
+        try std.testing.expectEqual(p.id, (try matchProfile(p.boot_path, p.boot_size, p.boot_sha256.*)).id);
+        try std.testing.expectError(error.UnknownSuikoden2Release, matchProfile(p.boot_path, p.boot_size + 1, p.boot_sha256.*));
+        try std.testing.expectError(error.UnknownSuikoden2Release, matchProfile("UNKNOWN", p.boot_size, p.boot_sha256.*));
+    }
 }
