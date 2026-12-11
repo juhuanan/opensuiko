@@ -1124,6 +1124,7 @@ pub fn exportCampaignPackage(
         .camera_pans = if (native_start != null and opcode_audit.qualified) opcode_audit.camera_pans.items else null,
         .actor_effects = if (native_start != null and opcode_audit.qualified) effect_rows else null,
         .effect_art = effect_art,
+        .actor_motion = if (native_start != null and opcode_audit.qualified) @as(?@import("s2_program_args").actor_paths.Commands, .resident_direct_v1) else null,
         .actor_paths = if (native_start != null and opcode_audit.qualified) opcode_audit.actor_paths.items else null,
         .level_floors = if (native_start != null and opcode_audit.qualified) opcode_audit.level_floors.items else null,
     });

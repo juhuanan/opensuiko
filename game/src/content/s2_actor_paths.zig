@@ -7,7 +7,26 @@ const eq = std.mem.eql;
 pub const ground = @import("s2_actor_ground.zig");
 pub const Ground = ground.Ground;
 
-pub const MotionSeed = struct { kind: u8, speed: u8, facing: ?u8 = null };
+pub const MotionSeed = struct {
+    kind: u8,
+    speed: u8,
+    facing: ?u8 = null,
+    /// Original ordinary type-1 row+8 (live +14). Null for unknown/nonordinary
+    /// rows, including initial activation bytes outside the simple 0/1 domain.
+    direct_flags: ?u16 = null,
+};
+// Earlier /1 event packets carry only place/face/path/fork. A qualified
+// producer opts in to the additional opcodes on that same ordered site list.
+pub const Commands = enum { resident_direct_v1 };
+pub const Absolute = struct { hx: u8, hy: u8, axis: u8 };
+pub const Relative = struct {
+    anchor: u8,
+    x_sign: u8,
+    x_cells: u8,
+    y_sign: u8,
+    y_cells: u8,
+    axis: u8,
+};
 pub const Child = isa.ForkLayout.Child;
 pub const Fork = struct { join_pc: u32, children: []const Child };
 pub const Step = struct {
@@ -54,14 +73,25 @@ pub const Site = struct {
     body: union(enum) {
         place: struct { hx: u8, hy: u8 },
         face: u8,
+        speed: u8,
+        absolute: Absolute,
+        relative: Relative,
         path: Path,
         fork: Fork,
     },
 
+    pub fn isCommand(s: Site) bool {
+        return switch (s.body) {
+            .absolute, .relative, .speed => true,
+            else => false,
+        };
+    }
     pub fn after(s: Site) usize {
         return switch (s.body) {
             .place => @as(usize, s.pc) + 4,
-            .face => @as(usize, s.pc) + 3,
+            .face, .speed => @as(usize, s.pc) + 3,
+            .absolute => @as(usize, s.pc) + 5,
+            .relative => @as(usize, s.pc) + 8,
             .path => |p| p.after_pc,
             .fork => |f| @as(usize, f.join_pc) + 1,
         };
@@ -81,6 +111,13 @@ pub const Site = struct {
                 const actor = s.slot orelse return false;
                 return byte(script, pc) == 3 and byte(script, pc + 1) == actor and byte(script, pc + 2) == dir;
             },
+            .speed => |v| return s.slot != null and byte(script, pc) == 0x2b and
+                byte(script, pc + 1) == s.slot and byte(script, pc + 2) == v,
+            .absolute => |v| return s.slot != null and byte(script, pc) == 4 and byte(script, pc + 1) == s.slot and
+                byte(script, pc + 2) == v.hx and byte(script, pc + 3) == v.hy and byte(script, pc + 4) == v.axis,
+            .relative => |v| return s.slot != null and byte(script, pc) == 0x30 and byte(script, pc + 1) == s.slot and
+                byte(script, pc + 2) == v.anchor and byte(script, pc + 3) == v.x_sign and byte(script, pc + 4) == v.x_cells and
+                byte(script, pc + 5) == v.y_sign and byte(script, pc + 6) == v.y_cells and byte(script, pc + 7) == v.axis,
             .path => |p| {
                 const actor = s.slot orelse return false;
                 if (s.after() - pc != p.pairs_hex.len / 2 + 3 or p.pairs_hex.len % 4 != 0) return false;
@@ -106,6 +143,9 @@ pub const Site = struct {
         return switch (s.body) {
             .place => |v| std.meta.eql(v, other.body.place),
             .face => |v| v == other.body.face,
+            .speed => |v| v == other.body.speed,
+            .absolute => |v| std.meta.eql(v, other.body.absolute),
+            .relative => |v| std.meta.eql(v, other.body.relative),
             .path => |v| v.after_pc == other.body.path.after_pc and eq(u8, v.pairs_hex, other.body.path.pairs_hex),
             .fork => |v| sameFork(v, other.body.fork),
         };
@@ -147,6 +187,17 @@ pub fn lower(a: std.mem.Allocator, room: []const u8, event: u16, hex: []const u8
         3 => if (w.exact == 2) {
             row.body = .{ .face = raw[pc + 2] };
         } else return null,
+        // A2B writes a literal byte; A04/A30 capture a target then share
+        // 800A57EC. Do not bake a room actor, a speed, or a route at compile time.
+        0x2b => if (w.exact == 2) {
+            row.body = .{ .speed = raw[pc + 2] };
+        } else return null,
+        4 => if (w.exact == 4) {
+            row.body = .{ .absolute = .{ .hx = raw[pc + 2], .hy = raw[pc + 3], .axis = raw[pc + 4] } };
+        } else return null,
+        0x30 => if (w.exact == 7) {
+            row.body = .{ .relative = .{ .anchor = raw[pc + 2], .x_sign = raw[pc + 3], .x_cells = raw[pc + 4], .y_sign = raw[pc + 5], .y_cells = raw[pc + 6], .axis = raw[pc + 7] } };
+        } else return null,
         // 800A6E84, 800A66E4 and 8006BC28: aligned pairs ending at 1E.
         // Keep raw forms, including explicit waits and speed changes.
         5 => if (w.exact % 2 == 0 and raw[rhs - 1] == 0x1e) {
@@ -157,6 +208,16 @@ pub fn lower(a: std.mem.Allocator, room: []const u8, event: u16, hex: []const u8
     return row;
 }
 
+/// The strictly rebound array contains each physical (room,event,PC) once.
+/// This verifies the leased row without repeating the whole-disc lookup.
+pub fn owns(rows: []const Site, row: *const Site) bool {
+    const start = @intFromPtr(rows.ptr);
+    const addr = @intFromPtr(row);
+    if (addr < start) return false;
+    const offset = addr - start;
+    return offset % @sizeOf(Site) == 0 and offset / @sizeOf(Site) < rows.len;
+}
+
 pub fn lookup(rows: []const Site, room: []const u8, event: u16, pc: usize) ?*const Site {
     for (rows) |*r| if (r.event == event and r.pc == pc and eq(u8, r.room_id, room)) return r;
     return null;
@@ -165,6 +226,7 @@ pub fn lookup(rows: []const Site, room: []const u8, event: u16, pc: usize) ?*con
 const Rebind = struct {
     a: std.mem.Allocator,
     rest: []const Site,
+    commands: ?Commands,
     room: []const u8,
     event: u16,
     hex: []const u8,
@@ -172,13 +234,16 @@ const Rebind = struct {
 
     pub fn site(s: *Rebind, pc: usize, w: isa.width.Width, edge: isa.Edge, _: ?usize) !void {
         const row = (try lower(s.a, s.room, s.event, s.hex, s.raw, pc, w, edge)) orelse return;
+        if (row.isCommand() and s.commands == null) return;
         if (s.rest.len == 0 or !row.same(s.rest[0]) or !row.matches(s.hex, s.room, s.event, pc)) return error.S2ActorPathMismatch;
         s.rest = s.rest[1..];
     }
 };
-fn possible(hex: []const u8) bool {
+fn possible(hex: []const u8, commands: ?Commands) bool {
     var i: usize = 0;
     while (i + 1 < hex.len) : (i += 2) {
+        if (commands != null and (std.mem.eql(u8, hex[i..][0..2], "04") or
+            std.ascii.eqlIgnoreCase(hex[i..][0..2], "2b") or std.mem.eql(u8, hex[i..][0..2], "30"))) return true;
         switch (hex[i]) {
             '0' => if (hex[i + 1] == '2' or hex[i + 1] == '3' or hex[i + 1] == '5') return true,
             '3' => if (hex[i + 1] == '1') return true,
@@ -189,16 +254,20 @@ fn possible(hex: []const u8) bool {
 }
 
 pub fn verify(a: std.mem.Allocator, rooms: anytype, rows: []const Site) !void {
+    return verifyCommands(a, rooms, rows, null);
+}
+
+pub fn verifyCommands(a: std.mem.Allocator, rooms: anytype, rows: []const Site, commands: ?Commands) !void {
     var rest = rows;
     for (rooms) |r| for (r.events, 0..) |e, ordinal| {
         const hex = e.script_hex;
-        if (!possible(hex)) continue;
+        if (!possible(hex, commands)) continue;
         if (hex.len % 2 != 0 or ordinal > std.math.maxInt(u16)) return error.S2ActorPathMismatch;
         var mem = std.heap.ArenaAllocator.init(a);
         defer mem.deinit();
         const tmp = mem.allocator();
         const raw = std.fmt.hexToBytes(try tmp.alloc(u8, hex.len / 2), hex) catch return error.S2ActorPathMismatch;
-        var sink = Rebind{ .a = tmp, .rest = rest, .room = r.room_id, .event = @intCast(ordinal), .hex = hex, .raw = raw };
+        var sink = Rebind{ .a = tmp, .commands = commands, .rest = rest, .room = r.room_id, .event = @intCast(ordinal), .hex = hex, .raw = raw };
         isa.actions(tmp, raw, &sink) catch |err| switch (err) {
             error.S2OpcodeAnalysisLimit => {}, // no starts delivered in this case
             else => return err,
@@ -241,4 +310,29 @@ test "placement or facing bytes inside a movement pair are not opcode roots" {
     try t.expect(!only.body.path.cardinalOnly()); // an authentic speed token, not a fake cardinal
     try t.expectEqual(Step{ .command = 2, .argument = 0x1e }, only.body.path.step(1).?);
     try t.expect(!only.matches(script, "r", 1, 0));
+}
+
+test "bounded direct actor orders rebind the same script, parameters, and version" {
+    const t = std.testing;
+    const R = struct { room_id: []const u8, events: []const struct { script_hex: []const u8 } };
+    // An operand 04 or 2B is not a new PC. Final A30 is truncated.
+    const data = "2b080404082b080930080903010002080509042b1e3008";
+    const rooms = [_]R{.{ .room_id = "r", .events = &.{.{ .script_hex = data }} }};
+    const old: Site = .{ .room_id = "r", .event = 0, .pc = 16, .slot = 9, .body = .{ .path = .{ .pairs_hex = "042b", .after_pc = 21 } } };
+    const rows = [_]Site{
+        .{ .room_id = "r", .event = 0, .pc = 0, .slot = 8, .body = .{ .speed = 4 } },
+        .{ .room_id = "r", .event = 0, .pc = 3, .slot = 8, .body = .{ .absolute = .{ .hx = 43, .hy = 8, .axis = 9 } } },
+        .{ .room_id = "r", .event = 0, .pc = 8, .slot = 8, .body = .{ .relative = .{ .anchor = 9, .x_sign = 3, .x_cells = 1, .y_sign = 0, .y_cells = 2, .axis = 8 } } },
+        old,
+    };
+    try verifyCommands(t.allocator, &rooms, &rows, .resident_direct_v1);
+    try verify(t.allocator, &rooms, &.{old});
+    try t.expectError(error.S2ActorPathMismatch, verify(t.allocator, &rooms, &rows));
+    try t.expectError(error.S2ActorPathMismatch, verifyCommands(t.allocator, &rooms, rows[1..], .resident_direct_v1));
+    var bad = rows;
+    bad[2].body.relative.x_sign = 2;
+    try t.expectError(error.S2ActorPathMismatch, verifyCommands(t.allocator, &rooms, &bad, .resident_direct_v1));
+    bad = rows;
+    bad[2].body.relative.anchor = 8;
+    try t.expect(!bad[2].matches(data, "r", 0, 8));
 }

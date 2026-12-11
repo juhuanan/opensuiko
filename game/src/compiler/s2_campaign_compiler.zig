@@ -66,7 +66,14 @@ pub const AreaRegistryEntry = struct {
     bgm_id: u16 = 0,
 };
 
-pub const ActorMotionSeed = struct { kind: u8, speed: u8, facing: ?u8 = null };
+pub const ActorMotionSeed = struct {
+    kind: u8,
+    speed: u8,
+    facing: ?u8 = null,
+    /// Original ordinary type-1 row+8 (live +14). Null for unknown/nonordinary
+    /// rows, including initial activation bytes outside the simple 0/1 domain.
+    direct_flags: ?u16 = null,
+};
 
 pub const ExtractedActor = struct {
     slot: u8,
@@ -504,6 +511,7 @@ fn extractScenes(arena: std.mem.Allocator, data: []const u8, base: u32, compact:
                     .native_motion = .{
                         .kind = data[ao],
                         .speed = data[ao + 2],
+                        .direct_flags = if (field and data[ao] == 1 and data[ao + 1] <= 1) std.mem.readInt(u16, data[ao + 8 ..][0..2], .little) else null,
                         .facing = if (data[ao] == 1 and data[ao + 4] < 4) data[ao + 4] else null,
                     },
                 });
@@ -708,6 +716,7 @@ test "native room events retain independent logical descriptors and long opaque 
     buf[4750] = 1;
     buf[4750 + 1] = 0; // visibility is not the native actor kind
     buf[4750 + 2] = 6;
+    std.mem.writeInt(u16, buf[4758..4760], 0x1234, .little);
     buf[4750 + 4] = 3; // true native prior, distinct from legacy presentation facing
     @memcpy(buf[108..112], &[_]u8{ 0x27, 2, 8, 3 });
     buf[112] = 0xFF;
@@ -727,7 +736,7 @@ test "native room events retain independent logical descriptors and long opaque 
     try std.testing.expectEqual(@as(u8, 200), scenes[0].room_idx);
     try std.testing.expectEqual(@as(u8, 8), scenes[0].actors[0].slot);
     try std.testing.expect(!scenes[0].actors[0].visible);
-    try std.testing.expectEqual(ActorMotionSeed{ .kind = 1, .speed = 6, .facing = 3 }, scenes[0].actors[0].native_motion.?);
+    try std.testing.expectEqual(ActorMotionSeed{ .kind = 1, .speed = 6, .facing = 3, .direct_flags = 0x1234 }, scenes[0].actors[0].native_motion.?);
     try std.testing.expectEqual(scenes[0].room_idx, scenes[1].room_idx);
     try std.testing.expectEqual(@as(?u16, 0x4321), scenes[0].encounter_gate);
     try std.testing.expectEqual(@as(?u16, 0), scenes[1].encounter_gate);

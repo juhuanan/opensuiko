@@ -1,4 +1,4 @@
-//! The native A05 worker borrows a scene actor or Journey's real player.
+//! The native A04/A05/A30 workers borrow a scene actor or Journey's real player.
 //! Per-fiber command/timer work is separate from each actor's public pose.
 const std = @import("std");
 const field = @import("field");
@@ -89,11 +89,63 @@ const Vertical = struct {
     }
 };
 
+/// Stable destination held by the live calling fiber, never a copied actor,
+/// target actor lease, room exit, or a second source of position.
+pub const Goal = struct {
+    point: field.Point,
+    y_first: bool,
+
+    pub fn absolute(v: paths.Absolute) Goal {
+        return .{ .point = .{ .x = @as(i32, v.hx) * 8, .y = @as(i32, v.hy) * 8 }, .y_first = v.axis == 9 };
+    }
+    pub fn relative(v: paths.Relative, x: i32, y: i32) !Goal {
+        const px = std.math.cast(i16, x) orelse return error.UnboundS2ActorAnchor;
+        const py = std.math.cast(i16, y) orelse return error.UnboundS2ActorAnchor;
+        const dx = @as(i16, v.x_cells) * 8;
+        const dy = @as(i16, v.y_cells) * 8;
+        return .{ .point = .{ .x = px +% (if (v.x_sign == 3) dx else -dx), .y = py +% (if (v.y_sign == 0) dy else -dy) }, .y_first = v.axis == 9 };
+    }
+};
+
 pub const Path = struct {
     site: *const paths.Site,
     visit: u64,
     cursor: usize = 0,
+    goal: ?Goal = null,
     phase: union(enum) { command, walking: Cell, waiting: u16, jumping: Vertical, retired } = .command,
+
+    /// 800A57EC: only observe the goal after the preceding field tail has
+    /// exhausted the current actor timer. Both direct opcodes use exactly
+    /// the same one-cell gait as A05. Equal first axis needs no extra poll.
+    pub fn pumpDirect(p: *Path, t: Target, room: *const field.Room, ground: ?paths.Ground) !bool {
+        const goal = p.goal orelse return error.UnboundS2ActorPath;
+        if ((p.site.body != .absolute and p.site.body != .relative) or p.site.slot != t.slot or
+            (t.slot == 0) != (t.hero != null)) return error.UnboundS2ActorPath;
+        switch (p.phase) {
+            .retired => return false,
+            .walking => |c| if (c.updates != 0) return false,
+            .command => {},
+            else => return error.UnboundS2ActorPath,
+        }
+        const x = t.x.*;
+        const y = t.y.*;
+        const to = goal.point;
+        if (x == to.x and y == to.y) {
+            t.walking(false);
+            p.phase = .retired;
+            return true;
+        }
+        // Unaligned native positions can overshoot forever. Never snap,
+        // pathfind with S1, or walk the known prefix of an impossible target.
+        if (@mod(x, 8) != 0 or @mod(y, 8) != 0 or @mod(to.x, 8) != 0 or @mod(to.y, 8) != 0)
+            return error.UnboundS2ActorGround;
+        const vertical = x == to.x or (goal.y_first and y != to.y);
+        const direction: field.Direction = if (vertical) (if (y < to.y) .down else .up) else (if (x < to.x) .right else .left);
+        var c = Cell{ .direction = direction, .cells = 1 };
+        try c.arm(t, room, ground); // sample the live speed, not the issue-time byte
+        p.phase = .{ .walking = c };
+        return false;
+    }
 
     /// A05 owns one source PC through its worker and only retires at aligned
     /// 1E. Check the whole grammar before the very first live mutation.
@@ -251,4 +303,16 @@ test "successive source half-cells rearm before the following field pass; zero c
     try t.expect(!try p.pump(who, &room, g)); // zero left
     try t.expectEqual(field.Direction.left, d);
     try t.expect(try p.pump(who, &room, g));
+}
+
+test "direct actor relative captures signed high halves, wraps at 16 bits, and never invents a coordinate" {
+    const t = std.testing;
+    const rel = paths.Relative{ .anchor = 9, .x_sign = 3, .x_cells = 1, .y_sign = 77, .y_cells = 2, .axis = 9 };
+    const point = try Goal.relative(rel, 32760, -32760);
+    try t.expectEqual(field.Point{ .x = -32768, .y = 32760 }, point.point);
+    try t.expect(point.y_first);
+    try t.expectError(error.UnboundS2ActorAnchor, Goal.relative(rel, 32768, 0));
+    const other = try Goal.relative(.{ .anchor = 8, .x_sign = 99, .x_cells = 2, .y_sign = 0, .y_cells = 3, .axis = 1 }, 100, 48);
+    try t.expectEqual(field.Point{ .x = 84, .y = 72 }, other.point);
+    try t.expect(!other.y_first);
 }

@@ -501,6 +501,8 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     const Sha = std.crypto.hash.sha2.Sha256;
     var h = Sha.init(.{});
     var actors_h = Sha.init(.{});
+    var orders_h = Sha.init(.{});
+    var orders: [3]usize = @splat(0);
     var effects_h = Sha.init(.{});
     var levels_h = Sha.init(.{});
     var levels_world: usize = 0;
@@ -573,11 +575,33 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
             }
             for (actor_new) |site| {
                 try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
+                if (site.isCommand()) {
+                    const index: usize = switch (site.body) {
+                        .absolute => 0,
+                        .speed => 1,
+                        .relative => 2,
+                        else => unreachable,
+                    };
+                    orders[index] += 1;
+                    orders_h.update(r.area_id);
+                    orders_h.update(&.{0});
+                    orders_h.update(r.room_id);
+                    orders_h.update(&.{0});
+                    var owner: [7]u8 = undefined;
+                    owner[0] = r.scene_index;
+                    std.mem.writeInt(u16, owner[1..3], site.event, .little);
+                    std.mem.writeInt(u32, owner[3..7], site.pc, .little);
+                    orders_h.update(&owner);
+                    orders_h.update(&script_sha);
+                    orders_h.update(raw[site.pc..site.after()]);
+                    continue;
+                }
                 const kind: usize = switch (site.body) {
                     .place => 0,
                     .face => 1,
                     .path => 2,
                     .fork => 3,
+                    else => unreachable,
                 };
                 actor_kinds[kind] += 1;
                 if (site.slot == 0) actor_slot_zero[kind] += 1;
@@ -651,7 +675,11 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     // Independently walked original owner/event/PC, full source script hash,
     // and full A48 span. Earlier pan/path reference stamps stay unchanged.
     try t.expectEqualStrings("d2c0a04bea0268bb42c8dfbc36b2365a02c75e345f423268b248482a42776fa7", &std.fmt.bytesToHex(effects_h.finalResult(), .lower));
-    try t.expectEqual(@as(usize, 26933), audit.actor_paths.items.len);
+    // Same physical scene/event/PC, whole-script SHA and operand bytes as
+    // the independent resident-overlay oracle. Old table remains unchanged.
+    try t.expectEqual([3]usize{ 1076, 1146, 1094 }, orders);
+    try t.expectEqualStrings("8c8c6825288adaab9c09e88797be5c4b71db660f0a9706363006f1678ae4ceaf", &std.fmt.bytesToHex(orders_h.finalResult(), .lower));
+    try t.expectEqual(@as(usize, 26933 + 3316), audit.actor_paths.items.len);
     try t.expectEqual([4]usize{ 5249, 10274, 9746, 1664 }, actor_kinds);
     try t.expectEqual([3]usize{ 186, 1750, 2054 }, actor_slot_zero);
     // Original retained raw script/control witness, not a digest of expected

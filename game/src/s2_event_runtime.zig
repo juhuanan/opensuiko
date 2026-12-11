@@ -113,6 +113,9 @@ pub const Packet = struct {
     actor_effects: ?[]const program.effects.Site = null,
     effect_art: ?program.effect_art.Material = null,
     actor_paths: ?[]const paths.Site = null,
+    /// Null is the old four-operation path contract, not an empty extended
+    /// list. Both are checked against their original bounded script starts.
+    actor_motion: ?paths.Commands = null,
     level_floors: ?[]const program.levels.Site = null,
 
     pub fn validate(self: Packet) !void {
@@ -125,6 +128,7 @@ pub const Packet = struct {
                     std.mem.eql(u8, origin.area_id, other.area_id))) return error.InvalidS2PartyFaceArea;
             }
         };
+        if (self.actor_motion != null and self.actor_paths == null) return error.S2ActorPathMismatch;
         if (self.effect_art != null and (self.actor_effects == null or self.actor_effects.?.len == 0)) return error.S2ActorEffectMismatch;
         if (self.actor_effects) |rows| {
             if (self.actor_paths == null or (rows.len != 0 and self.effect_art == null)) return error.S2ActorEffectMismatch;
@@ -140,6 +144,13 @@ pub const Packet = struct {
                 if (a.native_motion) |m| {
                     if (self.actor_paths == null or a.slot < 8) return error.InvalidS2ActorSource;
                     if (m.facing) |dir| if (m.kind != 1 or dir > 3) return error.InvalidS2ActorSource;
+                    if (m.direct_flags) |flags| {
+                        if (self.actor_motion == null or m.kind != 1 or room.region >= 11) return error.InvalidS2ActorSource;
+                        if (room.random_source) |*src| if (src.candidate(a.slot)) |raw| {
+                            if (raw.flags != flags or raw.initial_active > 1 or (raw.initial_active == 1) != a.visible)
+                                return error.InvalidS2ActorSource;
+                        };
+                    }
                 }
                 seen[a.slot] = true;
             }
@@ -226,12 +237,15 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
     } else if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.camera_pans) |rows| try program.pan.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.actor_effects) |rows| try program.effects.verify(allocator, parsed.value.rooms, rows);
-    if (parsed.value.actor_paths) |rows| try paths.verify(allocator, parsed.value.rooms, rows);
+    if (parsed.value.actor_paths) |rows| try paths.verifyCommands(allocator, parsed.value.rooms, rows, parsed.value.actor_motion);
     if (parsed.value.level_floors) |rows| try program.levels.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
 
 pub const LiveActor = struct {
+    // Source flags, not live program state. Used only with the visit's
+    // separate proof that no unobserved resident writer ran.
+    direct_flags: ?u16 = null,
     kind: ?u8 = null,
     script_speed: ?u8 = null,
     present: bool = false,
@@ -740,6 +754,9 @@ pub const Checkpoint = struct {
     // older save is unknown: never repopulate native actor speed from BOOT.
     hero_speed: ?u8 = null,
     reserved_single: bool = false,
+    /// Only a settled port checkpoint from the direct-worker contract can
+    /// retain a known motion prior. An older file is unknown, never idle.
+    direct_quiet: bool = false,
     /// Port-only settled follow sample; absent means an older save has no
     /// camera evidence. No live pan, manual camera or original card is saved.
     camera_follow: ?CameraScroll = null,
@@ -768,12 +785,15 @@ pub const Checkpoint = struct {
         const room = packet.findRoom(room_id);
         if (self.has_room_events != (room != null)) return error.InvalidSave;
         if ((self.hero_speed != null or self.reserved_single) and (packet.actor_paths == null or room == null)) return error.InvalidSave;
+        if (self.direct_quiet and (packet.actor_motion == null or room == null or room.?.region >= 11)) return error.InvalidSave;
         var typed: [max_actors]bool = @splat(false);
         var expected: [max_actors]?u16 = @splat(null);
         if (room) |r| for (r.actors) |a| {
             if (a.slot >= max_actors or expected[a.slot] != null) return error.InvalidSave;
             expected[a.slot] = a.char_id;
-            typed[a.slot] = if (a.native_motion) |m| m.kind == 1 else false;
+            // A2B does not test actor kind. The qualified writer can create
+            // a known +3 even for a drawable which never accepts a walk.
+            typed[a.slot] = if (a.native_motion) |m| m.kind == 1 or packet.actor_motion != null else false;
         };
         for (&self.actors, expected, typed) |a, e, character| {
             if (a) |actor| {
@@ -828,6 +848,9 @@ pub const State = struct {
     portable_stages: bool = false, // installed by a qualified package host, not a save flag
     unsaved_stage: bool = false, // typed bank state has no disk/legacy representation
     current_room: ?*const RoomEvents = null,
+    // A dropped/unowned resident program may change scene positions, timers
+    // or actor+10. A later direct worker cannot assume those are still idle.
+    direct_quiet: bool = false,
     hero_speed: ?u8 = null,
     reserved_single: bool = false,
     actor_hold: ?anyerror = null,
@@ -965,6 +988,7 @@ pub const State = struct {
             if (self.name_table != null and self.packet.facesFor(self.current_room.?) != null)
                 self.face_override = 0xff;
             if (self.effectMaterial() != null) self.effect_hero_visible = true;
+            self.direct_quiet = self.packet.actor_motion != null and self.current_room.?.region < 11;
             self.hero_speed = 4;
             self.reserved_single = true;
         };
@@ -994,6 +1018,7 @@ pub const State = struct {
         self.effects = @splat(.{});
         self.effect_hero_visible = null;
         self.actor_hold = null;
+        self.direct_quiet = false;
         self.hero_speed = null;
         self.reserved_single = false;
         self.party_hold = null;
@@ -1021,6 +1046,7 @@ pub const State = struct {
                 .x = init_actor.x,
                 .y = init_actor.y,
                 .facing = if (init_actor.native_motion) |m| (if (m.facing) |d| psxToDir(d) else init_actor.facing) else init_actor.facing,
+                .direct_flags = if (init_actor.native_motion) |m| m.direct_flags else null,
                 .kind = if (init_actor.native_motion) |m| m.kind else null,
                 .script_speed = if (init_actor.native_motion) |m| (if (m.kind == 1) m.speed else null) else null,
                 .sprite = init_actor.sprite,
@@ -1043,7 +1069,7 @@ pub const State = struct {
         for (&self.actors, &actors) |a, *out| if (a.present) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
+        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
@@ -1055,6 +1081,7 @@ pub const State = struct {
         // physical occupancy witness even when restoring into the same room.
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
         self.effect_hero_visible = if (self.effectMaterial() != null) saved.effect_hero_visible else null;
+        self.direct_quiet = saved.direct_quiet;
         self.hero_speed = saved.hero_speed;
         self.reserved_single = saved.reserved_single;
         if (saved.camera_follow) |scroll| self.camera = .{ .mode = .follow, .position = scroll };
@@ -1451,7 +1478,8 @@ pub const State = struct {
         switch (op) {
             // Resident actor operations don't index the child's FFFF event
             // descriptor. Only source-bound spans, never an arbitrary tail.
-            2, 3, 5, 0x31 => {
+            2, 3, 4, 5, 0x2b, 0x30, 0x31 => {
+                if ((op == 4 or op == 0x2b or op == 0x30) and self.packet.actor_motion == null) return error.UnboundS2ForkChildOpcode;
                 const rows = self.packet.actor_paths orelse return error.UnboundS2ActorPath;
                 const op_site = program.actor_paths.lookup(rows, room.room_id, f.child_of.?, f.pc) orelse return error.UnboundS2ActorPath;
                 if (!op_site.matches(f.script_hex, room.room_id, f.child_of.?, f.pc) or op_site.after() > end)
@@ -1739,16 +1767,55 @@ pub const State = struct {
         return .{ .slot = slot, .x = &a.x, .y = &a.y, .facing = &a.facing, .speed = &a.script_speed, .visible = a.visible };
     }
 
+    /// A2B only stores one byte. Unlike a mover it neither acquires the
+    /// position/timer lease nor changes a cell which has already been armed.
+    fn writeActorSpeed(self: *State, slot: u8, value: u8) !void {
+        if (slot == 0) {
+            self.hero_speed = value;
+        } else if (slot < 8) {
+            if (!self.reserved_single) return error.UnboundS2ReservedActor;
+        } else {
+            if (slot >= self.actors.len or !self.actors[slot].present or self.actors[slot].kind == null) return error.UnboundS2SceneActor;
+            self.actors[slot].script_speed = value;
+        }
+    }
+
+    fn checkDirectActor(self: *const State, slot: u8) !void {
+        if (!self.direct_quiet) return error.UnboundS2DirectActorPrior;
+        if (slot == 0) return;
+        if (slot < 8 or slot >= max_actors) return error.UnboundS2DirectActorPrior;
+        // 97880..97A98: a nonzero countdown runs before dispatch to idle
+        // mode 0, 1 or 2. Even mode zero can start a new timer if +14&1.
+        // Admit only source-backed, nonautonomous ordinary geometry flags.
+        const flags = self.actors[slot].direct_flags orelse return error.UnboundS2DirectActorPrior;
+        if (flags != 0 and flags != 2) return error.UnboundS2DirectActorPrior;
+    }
+
     fn scriptedActor(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) !bool {
         const f = &self.fibers[fiber_idx];
         const eid = f.child_of orelse f.event_index;
         if (eid >= room.events.len or !std.mem.eql(u8, f.script_hex, room.events[eid].script_hex)) return error.UnboundS2ActorSite;
-        const site = if (f.actor_path) |p| (if (p.visit == self.room_visit) p.site else return error.UnboundS2ActorSite) else paths.lookup(self.packet.actor_paths.?, room.room_id, eid, f.pc) orelse return error.UnboundS2ActorSite;
+        const rows = self.packet.actor_paths orelse return error.UnboundS2ActorSite;
+        const site = if (f.actor_path) |p| held: {
+            if (p.visit != self.room_visit) return error.UnboundS2ActorSite;
+            // A live lease must still point INTO the one strictly rebound table.
+            // Avoid searching every room's rows again on each 1/16-pixel tick.
+            if (p.goal != null and !paths.owns(rows, p.site)) return error.UnboundS2ActorSite;
+            break :held p.site;
+        } else paths.lookup(rows, room.room_id, eid, f.pc) orelse return error.UnboundS2ActorSite;
+        if (site.isCommand() and (self.current_room != room or self.packet.actor_motion == null or
+            room.events[eid].script_hex.ptr != f.script_hex.ptr)) return error.UnboundS2ActorSite;
         if (!site.matches(f.script_hex, room.room_id, eid, f.pc)) return error.UnboundS2ActorSite;
         if (site.body == .fork) return self.stepNativeFork(room, fiber_idx, site);
         const port = input.actor_port orelse return error.UnboundS2ActorHost;
         const field_room = port.current(room) orelse return error.UnboundS2ActorRoom;
         const slot = site.slot orelse return error.UnboundS2ActorSite;
+        if (site.body == .speed) {
+            try self.writeActorSpeed(slot, site.body.speed);
+            f.pc = site.after();
+            return true;
+        }
+        if ((site.body == .absolute or site.body == .relative) and !self.direct_quiet) return error.UnboundS2DirectActorPrior;
         const target = (try self.actorTarget(port, slot)) orelse {
             f.pc = site.after(); // 800A4D78/4F00/6F04: a known inactive reserved slot.
             return true;
@@ -1782,6 +1849,26 @@ pub const State = struct {
                 if (d > 3) return error.UnboundS2ActorFacing;
                 target.facing.* = psxToDir(d);
             },
+            .absolute, .relative => {
+                if (f.fast_mode) return error.UnboundS2DirectActorCadence;
+                try self.checkDirectActor(slot);
+                if (f.actor_path == null) {
+                    // 800A5E20 / 800A61CC: allocation/target capture only.
+                    // The reference is a physical actor, not a character ID;
+                    // the native A30 does NOT skip an absent reference row.
+                    const goal = if (site.body == .absolute) motion.Goal.absolute(site.body.absolute) else goal: {
+                        const rel = site.body.relative;
+                        const anchor = (try self.actorTarget(port, rel.anchor)) orelse return error.UnboundS2ActorAnchor;
+                        try self.checkDirectActor(rel.anchor);
+                        break :goal try motion.Goal.relative(rel, anchor.x.*, anchor.y.*);
+                    };
+                    f.actor_path = .{ .visit = self.room_visit, .site = site, .goal = goal };
+                    return false;
+                }
+                if (!try f.actor_path.?.pumpDirect(target, field_room, room.actor_ground)) return false;
+                f.actor_path = null;
+            },
+            .speed => unreachable,
             .path => {
                 if (f.actor_path == null) f.actor_path = .{ .visit = self.room_visit, .site = site };
                 if (!try f.actor_path.?.pump(target, field_room, room.actor_ground)) return false;
@@ -1917,7 +2004,7 @@ pub const State = struct {
         for (&self.fibers) |*f| {
             if (!f.active or f.actor_hold != null) continue;
             if (f.actor_path) |*p| {
-                if (p.visit != self.room_visit) continue;
+                if (p.visit != self.room_visit or (p.goal != null and !self.direct_quiet)) continue;
                 const who = (self.actorTarget(port, p.site.slot.?) catch continue) orelse continue;
                 p.after(who);
             }
@@ -1951,6 +2038,9 @@ pub const State = struct {
             // Source-bound transform, movement, fork or camera work.
             0, 1 => self.knownFieldSlot(b1),
             2, 3, 5, 0x31, 0x32 => self.packet.actor_paths != null,
+            0x2b => self.packet.actor_motion != null and self.knownFieldSlot(b1),
+            4, 0x30 => self.packet.actor_motion != null and self.direct_quiet and self.knownFieldSlot(b1) and
+                (op != 0x30 or self.knownFieldSlot(b2)),
             8, 9, 0x0a, 0x0c, 0x12, 0x24, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x49, 0x4f, 0x50, 0x61...0x64, 0x7c, 0x7d, 0x83, 0x84 => true,
             0x0b => if (b1) |m| m >= 1 and m <= 4 else false, // native fade families, not a rest
             0x17...0x1a => true, // field dialogue lookup/display
@@ -2041,7 +2131,15 @@ pub const State = struct {
         }
         if (self.packet.actor_paths != null) {
             switch (op) {
-                2, 3, 5, 0x31 => {
+                2, 3, 4, 5, 0x2b, 0x30, 0x31 => |actor_op| actor: {
+                    if ((actor_op == 4 or actor_op == 0x2b or actor_op == 0x30) and self.packet.actor_motion == null) {
+                        // Preserve the old unsupported dispatch; it could not
+                        // certify a speed after encountering the real writer.
+                        if (actor_op == 0x2b) if (f.peekByte(f.pc)) |slot| {
+                            if (slot == 0) self.hero_speed = null else if (slot < max_actors) self.actors[slot].script_speed = null;
+                        };
+                        break :actor;
+                    }
                     f.pc = opcode_pc;
                     if (f.actor_hold != null) return false;
                     return self.scriptedActor(room, fiber_idx, input) catch |err| {
@@ -2056,11 +2154,6 @@ pub const State = struct {
                     f.actor_hold = error.UnboundS2ActorJoin;
                     self.actor_hold = f.actor_hold;
                     return false;
-                },
-                // An unhandled A2B is another real writer of actor+3.
-                // Its legacy unsupported dispatch does not certify a speed.
-                0x2b => if (f.peekByte(f.pc)) |target| {
-                    if (target == 0) self.hero_speed = null else if (target < max_actors) self.actors[target].script_speed = null;
                 },
                 0x21, 0x22, 0x40, 0x41, 0x4b => self.reserved_single = false,
                 else => {},
@@ -2587,6 +2680,9 @@ pub const State = struct {
                     0x21, 0x22, 0x40, 0x41 => {},
                     else => self.invalidatePartyOrigin(),
                 }
+                // Do not give a later direct worker a fabricated zero timer or
+                // old high XY halves after a discarded actor/overlay callback.
+                self.direct_quiet = false;
                 // Unknown or area-specific auxiliary opcode: terminate this fiber cleanly
                 // rather than desyncing or stalling the frame loop.
                 f.active = false;
@@ -3178,4 +3274,124 @@ test "foreign A70 or A86 writer revokes caller even if the bytes match; new room
         }
         try t.expect(vm.party_args == null and !vm.partyArgsOwned(&call, stamp, 0));
     }
+}
+
+test "direct actor lease resamples speed at the next half-cell and does not consume a hidden tail" {
+    const t = std.testing;
+    const id = "field";
+    const fr: field.Room = .{ .id = id, .title = id, .width = 32, .height = 32, .walkable = "1111111111111111", .draws = &.{}, .npcs = &.{}, .exits = &.{} };
+    const pkg: field.Package = .{ .schema = field.Package.current_schema, .atlas = "", .cell_size = 8, .start_room = id, .start_x = 8, .start_y = 8, .step_ticks = 8, .interaction_offsets = @splat(.{ .x = 0, .y = 0 }), .rooms = &.{fr}, .player_clips = &.{} };
+    var hero = field.State.init(pkg, .{ .money = 0, .party = .{} });
+    const input: TickInput = .{ .actor_port = .{ .hero = &hero, .package = pkg }, .hero_x = 8, .hero_y = 8, .hero_facing = .down };
+    const scripts = [_][]const u8{ "0408030108fffe", "2b0807fffe", "2b09affffe", "3008010301010008fffe", "6a0908fffe", "0401020108fffe", "0409020108fffe" };
+    var events: [scripts.len]EventEntry = undefined;
+    for (&events, scripts) |*ev, script| ev.* = .{ .trigger_mask = 0, .predicate_hex = "00ff", .script_hex = script };
+    const sites = [_]paths.Site{
+        .{ .room_id = id, .event = 0, .pc = 0, .slot = 8, .body = .{ .absolute = .{ .hx = 3, .hy = 1, .axis = 8 } } },
+        .{ .room_id = id, .event = 1, .pc = 0, .slot = 8, .body = .{ .speed = 7 } },
+        .{ .room_id = id, .event = 2, .pc = 0, .slot = 9, .body = .{ .speed = 0xaf } },
+        .{ .room_id = id, .event = 3, .pc = 0, .slot = 8, .body = .{ .relative = .{ .anchor = 1, .x_sign = 3, .x_cells = 1, .y_sign = 1, .y_cells = 0, .axis = 8 } } },
+        .{ .room_id = id, .event = 5, .pc = 0, .slot = 1, .body = .{ .absolute = .{ .hx = 2, .hy = 1, .axis = 8 } } },
+        .{ .room_id = id, .event = 6, .pc = 0, .slot = 9, .body = .{ .absolute = .{ .hx = 2, .hy = 1, .axis = 8 } } },
+    };
+    var r: RoomEvents = .{ .room_id = id, .area_id = "VA00", .region = 0, .area = 0, .scene_index = 0, .actor_ground = .{ .width = 32, .height = 32, .anchors = "ffff" }, .actors = &.{
+        .{ .slot = 8, .char_id = 4, .name = "", .x = 8, .y = 8, .visible = true, .native_motion = .{ .kind = 1, .speed = 4, .direct_flags = 2 } },
+        .{ .slot = 9, .char_id = 5, .name = "", .x = 8, .y = 8, .native_motion = .{ .kind = 2, .speed = 2 } },
+    }, .events = &events };
+    var packet: Packet = .{ .schema = schema_id, .rooms = @as(*const [1]RoomEvents, @ptrCast(&r)), .actor_paths = &sites, .actor_motion = .resident_direct_v1 };
+    var vm = State.init(&packet);
+    vm.enterRoomAt(id, input);
+    const room = vm.current_room.?;
+    const first = &vm.fibers[0];
+    first.* = .{ .active = true, .event_index = 0, .script_hex = scripts[0] };
+    try t.expect(!try vm.scriptedActor(room, 0, input));
+    vm.afterScriptedActors(input);
+    try t.expect(first.pc == 0 and vm.actors[8].x == 8); // capture is not a cell
+    try t.expect(!try vm.scriptedActor(room, 0, input));
+    vm.afterScriptedActors(input);
+    try t.expect(vm.actors[8].x == 9 and vm.actors[8].facing == .right);
+    vm.fibers[1] = .{ .active = true, .event_index = 1, .script_hex = scripts[1] };
+    try t.expect(try vm.scriptedActor(room, 1, input)); // legal during another issuer's current cell
+    try t.expect(vm.fibers[1].pc == 3 and vm.actors[8].script_speed == 7);
+    vm.fibers[1].active = false;
+    vm.actors[8].visible = false;
+    for (0..4) |_| {
+        try t.expect(!try vm.scriptedActor(room, 0, input));
+        vm.afterScriptedActors(input);
+    }
+    try t.expect(vm.actors[8].x == 9 and first.pc == 0);
+    vm.actors[8].visible = true;
+    for (10..17) |x| {
+        try t.expect(!try vm.scriptedActor(room, 0, input));
+        vm.afterScriptedActors(input);
+        try t.expectEqual(@as(i32, @intCast(x)), vm.actors[8].x);
+    }
+    try t.expect(!try vm.scriptedActor(room, 0, input));
+    vm.afterScriptedActors(input);
+    try t.expect(vm.actors[8].x == 24 and first.pc == 0 and first.actor_path != null);
+    try t.expectError(error.GameBusy, vm.checkpoint(id));
+    try t.expect(try vm.scriptedActor(room, 0, input));
+    try t.expect(first.pc == 5 and first.actor_path == null and hero.x == 8);
+    first.active = false;
+
+    // Native A2B writes *any* actual physical row, not just character
+    // movers. Accept a noncharacter's byte without starting its A05 gait.
+    vm.fibers[1] = .{ .active = true, .event_index = 2, .script_hex = scripts[2] };
+    try t.expect(try vm.scriptedActor(room, 1, input));
+    vm.fibers[1].active = false;
+    const saved = try vm.checkpoint(id);
+    try t.expect(saved.actors[8].?.script_speed == 7 and saved.actors[9].?.script_speed == 0xaf);
+    try vm.restoreCheckpoint(id, &saved);
+    try t.expect(vm.actors[9].script_speed == 0xaf and vm.actors[8].x == 24 and vm.direct_quiet);
+    packet.actor_motion = null;
+    try t.expectError(error.InvalidSave, saved.validate(&packet, id));
+    packet.actor_motion = .resident_direct_v1;
+
+    // A known-empty reserved *mover* may skip; A30 still dereferences an
+    // empty *reference*. It cannot silently borrow the hero's current pose.
+    vm.fibers[0] = .{ .active = true, .event_index = 3, .script_hex = scripts[3] };
+    try t.expectError(error.UnboundS2ActorAnchor, vm.scriptedActor(room, 0, input));
+    try t.expect(first.pc == 0 and first.actor_path == null and vm.actors[8].x == 24);
+    vm.reserved_single = false;
+    try t.expectError(error.UnboundS2ReservedActor, vm.scriptedActor(room, 0, input));
+    var forged = scripts[0][0..7].* ++ "108fffe".*;
+    first.* = .{ .active = true, .event_index = 0, .script_hex = &forged };
+    try t.expectError(error.UnboundS2ActorSite, vm.scriptedActor(room, 0, input));
+    first.* = .{ .active = true, .event_index = 0, .script_hex = scripts[0], .fast_mode = true };
+    try t.expectError(error.UnboundS2DirectActorCadence, vm.scriptedActor(room, 0, input));
+    try t.expect(first.pc == 0 and first.actor_path == null);
+    first.fast_mode = false;
+    vm.actors[8].direct_flags = 3; // mode 0 + flag 1 can move without a random draw
+    try t.expectError(error.UnboundS2DirectActorPrior, vm.scriptedActor(room, 0, input));
+    vm.actors[8].direct_flags = null;
+    try t.expectError(error.UnboundS2DirectActorPrior, vm.scriptedActor(room, 0, input));
+    var old = saved;
+    old.direct_quiet = false;
+    try vm.restoreCheckpoint(id, &old);
+    first.* = .{ .active = true, .event_index = 0, .script_hex = scripts[0] };
+    try t.expectError(error.UnboundS2DirectActorPrior, vm.scriptedActor(room, 0, input));
+    try t.expect(first.pc == 0 and first.actor_path == null and vm.actors[8].x == 24);
+
+    try vm.restoreCheckpoint(id, &saved);
+    // Both a known absent reserved mover and a genuine non-kind1 mover
+    // return synchronously even in a fast block, without leasing a timer.
+    for (5..7) |e| {
+        first.* = .{ .active = true, .event_index = @intCast(e), .script_hex = scripts[e], .fast_mode = true };
+        try t.expect(try vm.scriptedActor(room, 0, input));
+        try t.expect(first.pc == 5 and first.actor_path == null);
+    }
+    first.* = .{ .active = true, .event_index = 0, .script_hex = scripts[0] };
+    try t.expect(!try vm.scriptedActor(room, 0, input)); // goal captured
+    var copied = sites[0];
+    first.actor_path.?.site = &copied;
+    try t.expectError(error.UnboundS2ActorSite, vm.scriptedActor(room, 0, input));
+    first.actor_path.?.site = &sites[0];
+    // A6A moves another actor's XY directly. Since that owner is not
+    // implemented, later steps may not advance against the scene's old pose.
+    vm.fibers[1] = .{ .active = true, .event_index = 4, .script_hex = scripts[4] };
+    try t.expect(!vm.execOpcode(room, 1, input));
+    try t.expect(!vm.direct_quiet and !vm.fibers[1].active);
+    vm.afterScriptedActors(input);
+    try t.expectError(error.UnboundS2DirectActorPrior, vm.scriptedActor(room, 0, input));
+    try t.expect(first.pc == 0 and vm.actors[8].x == 24);
 }

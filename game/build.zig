@@ -820,6 +820,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_tests, "src/s2_actor_effect_lifecycle.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/s2_actor_effect_pose.zig", &.{"s2_program_args"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_camera_pan.zig", &.{"s2_field_isa"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2_direct_motion_source_test.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_actor_paths.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_program_calls.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
@@ -868,6 +869,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_slice_tests, "tests/s2_scene_source_package.zig", &.{ "journey_content", "journey_boot", "s2_event_runtime", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_staged_route_package.zig", &.{ "s2_campaign_graph", "journey_content" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_actor_effect_package.zig", &.{ "journey_boot", "journey_content" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_field_motion_package.zig", &.{ "journey_boot", "journey_content", "journey" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_journey_module_stage.zig", &.{ "journey_boot", "journey_content", "journey" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_stage_program_package.zig", &.{ "s2_campaign_graph", "journey_content", "s2_event_runtime" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_program_args_package.zig", &.{ "s2_event_runtime", "s2_program_args", "journey_content" }, true);
