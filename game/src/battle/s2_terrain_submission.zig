@@ -6,7 +6,7 @@ const scene_material = @import("s2_resident_material.zig");
 const camera = @import("s2_ground_projection.zig");
 const frames = @import("s2_loss_frame.zig");
 const top = forms.backdrop.topology;
-pub const Point = struct { xy: [2]i16, sz: u16, uv: [2]u8 };
+pub const Point = struct { vertex: u16 = 0, xy: [2]i16, sz: u16, uv: [2]u8 };
 pub const Packet = struct {
     cell: u16,
     issued: u16,
@@ -84,7 +84,7 @@ pub const Plan = struct {
                 var sum_sz: u32 = 0;
                 for (0..n) |i| {
                     const w = vertices[p.vertices[i]];
-                    points[i] = .{ .xy = w.xy, .sz = w.sz, .uv = p.uv[i] };
+                    points[i] = .{ .vertex = p.vertices[i], .xy = w.xy, .sz = w.sz, .uv = p.uv[i] };
                     sum_sz += w.sz;
                 }
                 const b = bucket(p.kind, sum_sz);

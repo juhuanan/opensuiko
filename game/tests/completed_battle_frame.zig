@@ -516,3 +516,161 @@ test "native primary terrain projection rejects previous material-only packages 
     };
     try std.testing.expectEqual(@as(usize, 2), count);
 }
+
+const LitTerrainProbe = struct {
+    dir: std.Io.Dir,
+    count: u8 = 0,
+    images: [2][32]u8 = undefined,
+
+    fn inspect(raw: *anyopaque, q: *Resident, h: *const Resident.loss_phase.Handoff, request: frames.Request) anyerror!void {
+        const self: *LitTerrainProbe = @ptrCast(@alignCast(raw));
+        const a = std.testing.allocator;
+        const vb = q.source.b.area.region == 1;
+        const before = q.draws.*;
+        const scene = try material.describe(h, q, request);
+        var assets = try material.Assets.load(&scene, io, self.dir, a);
+        defer assets.deinit();
+        var primary = try fv.Primary.load(a, h, q, request, &assets);
+        defer primary.deinit();
+        var secondary = try fv.Secondary.load(a, &primary, h, q, request, &assets);
+        defer secondary.deinit();
+        // These two controlled renderer runs start with the original cold
+        // graphics initialization. No accepted draw with a missing prior.
+        var prior: material.terrain_light.Prior = .{};
+        try std.testing.expectError(error.UnboundS2PreviousLight, fv.AreaLit.load(a, &primary, h, q, request, &assets, &prior));
+        prior = material.terrain_light.Prior.afterGraphicsReset();
+        var lit = try fv.AreaLit.load(a, &primary, h, q, request, &assets, &prior);
+        defer lit.deinit();
+        try std.testing.expectEqual(if (vb) @as(u32, 0x29644) else 0x37e80, lit.source.source.descriptor);
+        try std.testing.expectEqual(@as([3]u8, @splat(120)), lit.source.secondaryTint());
+        var normals = Sha.init(.{});
+        var packets = Sha.init(.{});
+        var nonflat: u16 = 0;
+        var varying: u16 = 0;
+        for (lit.source.normals) |n| {
+            if (!std.meta.eql(n, [3]i16{ 0, 0, 4096 })) nonflat += 1;
+            for (n) |coord| ProjectedProbe.updateInt(&normals, i16, coord);
+        }
+        for (primary.plan.packets) |p| {
+            var varied = false;
+            for (p.points[0..p.kind.count()]) |v| {
+                const color = lit.source.colors[v.vertex];
+                packets.update(&color);
+                if (!std.meta.eql(color, lit.source.colors[p.points[0].vertex])) varied = true;
+            }
+            if (varied) varying += 1;
+        }
+        try std.testing.expectEqual(if (vb) @as(u16, 146) else 57, nonflat);
+        try std.testing.expectEqual(if (vb) @as(u16, 79) else 18, varying);
+        const nh = std.fmt.bytesToHex(normals.finalResult(), .lower);
+        const ch = std.fmt.bytesToHex(packets.finalResult(), .lower);
+        try std.testing.expectEqualStrings(if (vb) "fdbf0d327f9695ecbb737b2de834d8eb9fd93c5c90c1b363c8b3fed9d46a5011" else "4b7c9d645e0692ea3e2a3090e5184316b01ad8e242d27e0ca8b4a061d289202b", &nh);
+        try std.testing.expectEqualStrings(if (vb) "d58bbe72c452d900da6a41030ac9a2f1c225719a3ce56b43fcc7a78a5df84be4" else "c5351bfa919f1b6af271edbfe5975e2a6da4ec8b2d185919385f1e00bace50f4", &ch);
+        const oldprior = prior;
+        prior.third.?.column[0] = 1;
+        try std.testing.expectError(error.StaleS2TerrainLighting, lit.source.ensureLive(&primary.plan, h, q, request, &assets));
+        prior = oldprior;
+        var stale = request;
+        stale.generation += 1;
+        try std.testing.expectError(error.StaleS2MaterialPublication, lit.source.ensureLive(&primary.plan, h, q, stale, &assets));
+        const target = try platform.loadPointCanvas(320, 240);
+        defer rl.unloadRenderTexture(target);
+        rl.beginTextureMode(target);
+        {
+            defer rl.endTextureMode();
+            rl.clearBackground(.blank);
+            try lit.draw(&primary, null, h, q, request, &assets);
+        }
+        var fg = try rl.loadImageFromTexture(target.texture);
+        defer rl.unloadImage(fg);
+        rl.imageFlipVertical(&fg);
+        const fg_px: [*]const [4]u8 = @ptrCast(fg.data);
+        // Geometrically interior original samples, with original palette words
+        // and independent software projection/shade. Includes sloped VB17.
+        const samples = if (vb) [_][3]u16{ .{ 56, 123, 0x214a }, .{ 46, 144, 0x258c }, .{ 116, 117, 0x216b } } else [_][3]u16{ .{ 241, 51, 0x18a4 }, .{ 216, 57, 0x0c63 }, .{ 111, 54, 0x18c6 } };
+        for (samples) |s| try std.testing.expectEqual(MaterialProbe.rgba(s[2]), fg_px[@as(usize, s[1]) * 320 + s[0]]);
+        rl.beginTextureMode(target);
+        {
+            defer rl.endTextureMode();
+            rl.clearBackground(.blank);
+            try lit.draw(&primary, &secondary, h, q, request, &assets);
+        }
+        var composed = try rl.loadImageFromTexture(target.texture);
+        defer rl.unloadImage(composed);
+        rl.imageFlipVertical(&composed);
+        const px: [*]const [4]u8 = @ptrCast(composed.data);
+        var covered: u32 = 0;
+        var ground_pixels: u32 = 0;
+        for (0..240) |y| for (0..320) |x| {
+            const i = y * 320 + x;
+            var want: [4]u8 = @splat(0);
+            if (fg_px[i][3] != 0) {
+                ground_pixels += 1;
+                want = fg_px[i];
+            } else if (y < 35) {
+                const u = x % 256;
+                const v = y + 93;
+                const word = (try assets.ground.cellTexel(.secondary, (v / 32) * 8 + u / 32, @intCast(u % 32), @intCast(v % 32))) orelse return error.MissingOriginalTile;
+                if (word != 0) {
+                    var combined: u16 = 0;
+                    for ([_]u4{ 0, 5, 10 }) |shift| combined |= ((((word >> shift) & 31) * 120) >> 7) << shift;
+                    want = MaterialProbe.rgba(combined);
+                    want[3] = 255; // opaque even if quantized RGB is black
+                }
+            }
+            try std.testing.expectEqual(want, px[i]);
+            if (px[i][3] != 0) covered += 1;
+        };
+        try std.testing.expectEqual(if (vb) @as(u32, 40176) else 60536, ground_pixels);
+        Sha.hash(std.mem.sliceAsBytes(px[0 .. 320 * 240]), &self.images[self.count], .{});
+        std.debug.print("S2 ordinary area light {s}: {d} normals, {d} nonflat; {d}/{d} varied-color primitives; {d} ground and {d} composed opaque pixels, RGBA {s}. Stage setup, not a final frame.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", lit.source.normals.len, nonflat, varying, primary.plan.packets.len, ground_pixels, covered, std.fmt.bytesToHex(self.images[self.count], .lower) });
+        try std.testing.expect(before.cursor == q.draws.cursor and before.bios_state == q.draws.bios_state and h.phase == .frame_capture and q.stage == .loss_cleanup);
+        self.count += 1;
+    }
+};
+test "ordinary source lighting modulates two real primary meshes and their own secondary bands" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const path = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_LIT_TERRAIN") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer a.free(path);
+    var d = try std.Io.Dir.cwd().openDir(io, path, .{});
+    defer d.close(io);
+    var dir = try d.openDir(io, "battle", .{});
+    defer dir.close(io);
+    const ctx = try CGL.start();
+    defer CGL.stop(ctx);
+    var probe = LitTerrainProbe{ .dir = dir };
+    try @import("s2_ordinary_enemy_contact.zig").observeLossCapture(.{ .context = &probe, .materials = LitTerrainProbe.inspect });
+    try std.testing.expect(probe.count == 2 and !std.mem.eql(u8, &probe.images[0], &probe.images[1]));
+}
+test "ordinary source lighting refuses older valid projected material with no normal constructor" {
+    const a = std.testing.allocator;
+    const path = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_PREVIOUS_LIGHT") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer a.free(path);
+    var d = try std.Io.Dir.cwd().openDir(io, path, .{});
+    defer d.close(io);
+    var dir = try d.openDir(io, "battle", .{});
+    defer dir.close(io);
+    const bytes = try dir.readFileAlloc(io, "trial.zon", a, .limited(8 * 1024 * 1024));
+    defer a.free(bytes);
+    var parsed = try battle.load(a, bytes);
+    defer parsed.deinit();
+    const cat = parsed.value.s2_ordinary_formations orelse return error.NoOldFormations;
+    var count: usize = 0;
+    for (cat.areas) |area| for (area.grounds) |*g| {
+        const m = if (g.material) |*v| v else continue;
+        const ready = try wf.backdrop.Ready.load(m, io, dir, a);
+        defer a.free(ready.bytes);
+        try std.testing.expect(m.native_topology != null);
+        try std.testing.expectError(error.UnboundS2TerrainLighting, ready.areaLight());
+        _ = try ready.workRect(0);
+        count += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 2), count);
+}

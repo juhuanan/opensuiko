@@ -3,6 +3,7 @@
 //! completed draw-page submission or an authorization to dispose a battle.
 const std = @import("std");
 const forms = @import("s2_ordinary_formations");
+pub const terrain_light = @import("s2_terrain_lighting.zig");
 pub const primary = @import("s2_terrain_submission.zig");
 const light = @import("s2_loss_lighting.zig");
 const frames = @import("s2_loss_frame.zig");

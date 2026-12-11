@@ -222,6 +222,7 @@ fn project(arena: std.mem.Allocator, data: []const u8, base: u32, region: u8, ar
         .native_cells = native_cells,
         .native_topology = native_topology,
         .native_secondary = native_secondary,
+        .native_light = if (native_topology != null and native_cells != null) @import("s2_battle_light.zig").read(data, base, bg, native_cells.?.initializer_code) catch null else null,
     };
     _ = try wire.Ready.open(&m, bytes.items);
     return m;

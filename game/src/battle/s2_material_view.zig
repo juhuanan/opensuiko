@@ -149,7 +149,7 @@ pub const Primary = struct {
         return .{ .plan = plan, .textures = try bindings.toOwnedSlice(a), .allocator = a };
     }
     const Point = form.primary.Point;
-    fn emit(a: Point, b: Point, c: Point) void {
+    fn emit(a: Point, b: Point, c: Point, shading: ?*const form.terrain_light.Shading) void {
         // Preserve the native polygon's triangles, while orienting the same
         // three points for this host's GL front-face convention. Drawenv
         // center is (160,120) on the currently selected 320x240 local page.
@@ -157,6 +157,10 @@ pub const Primary = struct {
         if (signed_area == 0) return;
         const order = if (signed_area > 0) [3]Point{ a, c, b } else [3]Point{ a, b, c };
         for (order) |v| {
+            if (shading) |light| {
+                const rgb = light.colors[v.vertex];
+                rl.gl.rlColor4ub(rgb[0], rgb[1], rgb[2], 255);
+            }
             const u: f32 = @floatFromInt(v.uv[0]);
             const t: f32 = @floatFromInt(v.uv[1]);
             rl.gl.rlTexCoord2f((u + 0.5) / 128, (t + 0.5) / 128);
@@ -165,6 +169,9 @@ pub const Primary = struct {
     }
     pub fn drawUnlit(p: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
         try p.plan.ensureLive(h, q, request, assets);
+        try p.drawPolygons(null);
+    }
+    fn drawPolygons(p: *const Primary, shading: ?*const form.terrain_light.Shading) !void {
         defer rl.gl.rlSetTexture(0);
         for (p.plan.packets) |row| {
             const texture = for (p.textures) |b| {
@@ -172,9 +179,9 @@ pub const Primary = struct {
             } else return error.UnboundS2BackdropSample;
             rl.gl.rlSetTexture(texture);
             rl.gl.rlBegin(4);
-            rl.gl.rlColor4ub(255, 255, 255, 255); // expressly material-only
-            emit(row.points[0], row.points[1], row.points[2]);
-            if (row.kind == .gt4) emit(row.points[1], row.points[2], row.points[3]);
+            if (shading == null) rl.gl.rlColor4ub(255, 255, 255, 255);
+            emit(row.points[0], row.points[1], row.points[2], shading);
+            if (row.kind == .gt4) emit(row.points[1], row.points[2], row.points[3], shading);
             rl.gl.rlEnd();
         }
     }
@@ -207,16 +214,71 @@ pub const Secondary = struct {
         return result;
     }
     pub fn drawUnlit(s: *const Secondary, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
+        try s.drawWithColor(primary, h, q, request, assets, .white);
+    }
+    fn drawWithColor(s: *const Secondary, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets, color: rl.Color) !void {
         if (s.owner != primary) return error.StaleS2MaterialPublication;
         var g = try primary.plan.secondaryGeometry(h, q, request, assets);
         if (!std.meta.eql(g, s.geometry)) return error.StaleS2MaterialPublication;
         while (g.next()) |p| {
             const t = s.tiles[p.cell] orelse return error.UnboundS2BackdropSample;
-            rl.drawTextureRec(t.handle, .{ .x = @floatFromInt(p.local_uv[0]), .y = @floatFromInt(p.local_uv[1]), .width = @floatFromInt(p.width), .height = @floatFromInt(p.height) }, .{ .x = @floatFromInt(p.xy[0]), .y = @floatFromInt(p.xy[1]) }, .white);
+            rl.drawTextureRec(t.handle, .{ .x = @floatFromInt(p.local_uv[0]), .y = @floatFromInt(p.local_uv[1]), .width = @floatFromInt(p.width), .height = @floatFromInt(p.height) }, .{ .x = @floatFromInt(p.xy[0]), .y = @floatFromInt(p.xy[1]) }, color);
         }
     }
     pub fn deinit(s: *Secondary) void {
         for (s.tiles) |t| if (t) |loaded| loaded.deinit();
+        s.* = undefined;
+    }
+};
+
+// This program uses the shared existing texture bindings and the exact same
+// native packet vertices. The ordinary 320x240 mode sets DTD=0. Interpolate
+// original RGB8 first, modulate each ORIGINAL 5-bit texel, saturate at 31,
+// then expand the result to the port's RGBA surface. Tinting expanded RGBA8
+// by an arbitrary factor (or interpolating after quantization) is different.
+const modulate_555 =
+    \\#version 330
+    \\in vec2 fragTexCoord;
+    \\in vec4 fragColor;
+    \\uniform sampler2D texture0;
+    \\out vec4 finalColor;
+    \\void main(){
+    \\  vec4 src = texture(texture0,fragTexCoord);
+    \\  if(src.a<0.5) discard;
+    \\  ivec3 native5 = ivec3(floor(src.rgb*31.0 + 0.5));
+    \\  ivec3 light8 = ivec3(floor(clamp(fragColor.rgb*255.0,0.0,255.0) + 0.0001));
+    \\  ivec3 output5 = min(ivec3(31), (native5*light8)>>7);
+    \\  finalColor=vec4(vec3(output5*255/31)/255.0,1.0);
+    \\}
+;
+
+pub const AreaLit = struct {
+    source: form.terrain_light.Shading,
+    shader: rl.Shader,
+
+    pub fn load(a: std.mem.Allocator, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets, prior: *const form.terrain_light.Prior) !AreaLit {
+        var source = try form.terrain_light.Shading.fromAreaSetup(a, &primary.plan, h, q, request, assets, prior);
+        errdefer source.deinit();
+        const shader = try rl.loadShaderFromMemory(null, modulate_555);
+        if (shader.id == 0 or shader.id == rl.gl.rlGetShaderIdDefault()) return error.UnboundS2TerrainShader;
+        return .{ .source = source, .shader = shader };
+    }
+    /// Offscreen material submission only. The real draw-enable bytes, other
+    /// effects/props, posthook and capture are not inferred from this call.
+    pub fn draw(s: *const AreaLit, primary: *const Primary, secondary: ?*const Secondary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
+        try s.source.ensureLive(&primary.plan, h, q, request, assets);
+        if (secondary) |bg| if (bg.owner != primary) return error.StaleS2MaterialPublication;
+        rl.beginShaderMode(s.shader);
+        defer rl.endShaderMode();
+        if (secondary) |bg| {
+            const c = s.source.secondaryTint();
+            try bg.drawWithColor(primary, h, q, request, assets, .{ .r = c[0], .g = c[1], .b = c[2], .a = 255 });
+        }
+        try primary.drawPolygons(&s.source);
+    }
+    pub fn deinit(s: *AreaLit) void {
+        rl.unloadShader(s.shader);
+        s.source.deinit();
         s.* = undefined;
     }
 };

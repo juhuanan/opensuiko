@@ -83,6 +83,15 @@ pub const Geometry = struct {
     }
 };
 
+/// D3710 applies the live gain; the area wrapper masks low color bits.
+/// No enable, geometry or ordering-table state is implied by the color.
+pub fn setupTint(rgb: [3]u8, raw_gain: i16) [3]u8 {
+    const gain: u16 = @intCast(std.math.clamp(raw_gain, 128, 1024));
+    var tint: [3]u8 = undefined;
+    for (&tint, rgb) |*d, c| d.* = @as(u8, @intCast((@as(u32, c) * gain) >> 10)) & 0xf8;
+    return tint;
+}
+
 pub const Plan = struct {
     ot_bucket: i32,
     tint: [3]u8,
@@ -92,14 +101,11 @@ pub const Plan = struct {
         if (!i.enabled) return null;
         const bias = std.math.add(i32, 510, i.ot_bias) catch return error.UnboundS2SecondaryProjection;
         if (bias < 0) return error.UnboundS2SecondaryProjection;
-        var result = Plan{
+        return .{
             .ot_bucket = bias,
-            .tint = undefined,
+            .tint = setupTint(i.source_rgb, i.gain),
             .geometry = Geometry.fromProjection(i.yaw, i.projected_y, i.draw_offset),
         };
-        const gain: u16 = @intCast(std.math.clamp(i.gain, 128, 1024));
-        for (&result.tint, i.source_rgb) |*dst, rgb| dst.* = @as(u8, @intCast((@as(u32, rgb) * gain) >> 10)) & 0xf8;
-        return result;
     }
 
     pub fn next(p: *Plan) ?Piece {
