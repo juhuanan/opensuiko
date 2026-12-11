@@ -5,6 +5,7 @@ const s2_event_runtime = @import("s2_event_runtime");
 const battle = @import("battle");
 const journey = @import("journey");
 const journey_battle = @import("journey_battle");
+const s2_catalogue = @import("s2_item_catalogue");
 const shared_catalogue = @import("item_ledger").catalogue;
 const policies = @import("campaign_policies_data");
 const localization = @import("journey_localization.zig");
@@ -71,7 +72,9 @@ pub const Bundle = struct {
     combat: battle.Content,
     data: journey.Data,
     items: field.items.Rules,
-    shared_item_catalogue: shared_catalogue.Packet,
+    // Original S1 UID catalogue; never used to address a native S2 bank.
+    shared_item_catalogue: ?shared_catalogue.Packet,
+    s2_item_catalogue: ?*const s2_catalogue.Packet = null,
     inn: field.inn.Rules,
     ui: ?ui_font.Font = null,
     field_locale: ?localization.Locale = null,
@@ -147,7 +150,7 @@ pub const Bundle = struct {
         package_value: field.Package,
         data_value: journey.Data,
         combat_value: battle.Content,
-        shared_items_value: shared_catalogue.Packet,
+        shared_items_value: ?shared_catalogue.Packet,
         ui: ?ui_font.Font,
         ui_path: []const u8,
         diagnostic: *Diagnostic,
@@ -225,7 +228,8 @@ pub const Bundle = struct {
                 if (command.kind == .shared_inventory_edit) {
                     const edit = command.inventory.?;
                     for ([_]?[]const u8{ edit.give, edit.take }) |name| if (name) |id| {
-                        _ = shared_catalogue.sharedKey(shared_items_value, id) catch |err| return diagnostic.record(file_path, err);
+                        const catalogue = shared_items_value orelse return diagnostic.record(file_path, error.MissingSharedItemCatalogue);
+                        _ = shared_catalogue.sharedKey(catalogue, id) catch |err| return diagnostic.record(file_path, err);
                     };
                 }
             };
@@ -397,11 +401,17 @@ pub const Bundle = struct {
             (field.items.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err))
         else
             (field.items.load(content_allocator, field.items.zon) catch |err| return diagnostic.record("embedded items.zon", err));
-        const shared_items_file = try readOptionalArtifact(content_allocator, io, directory, "item_shared_ledger", 512 * 1024, diagnostic, format);
-        const shared_items = if (shared_items_file) |file|
-            (shared_catalogue.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err))
+        const s2_origin: S2OriginEvidence = if (data.value.isSuikoden2())
+            try readS2Origin(backing, io, directory, journey_file.bytes, data.value.new_game_sha256, diagnostic)
         else
-            (shared_catalogue.load(content_allocator, policies.item_ledger.zon) catch |err| return diagnostic.record("embedded item_shared_ledger.zon", err));
+            .{};
+        // Retain the old S1 ledger/embedding path for S1 and for older or
+        // preview bundles. A native catalogue and S1 UIDs are not substitutes.
+        const shared_items: ?shared_catalogue.Packet = if (s2_origin.item_stamp == null) shared: {
+            const file = try readOptionalArtifact(content_allocator, io, directory, "item_shared_ledger", 512 * 1024, diagnostic, format);
+            if (file) |f| break :shared (shared_catalogue.load(content_allocator, f.bytes) catch |err| return diagnostic.record(f.path, err)).value;
+            break :shared (shared_catalogue.load(content_allocator, policies.item_ledger.zon) catch |err| return diagnostic.record("embedded item_shared_ledger.zon", err)).value;
+        } else null;
         const inn_file = try readOptionalArtifact(content_allocator, io, directory, "inn", 64 * 1024, diagnostic, format);
         const inn_rules = if (inn_file) |file|
             (zon_load.parseWire(field.inn.Rules, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err)).value
@@ -447,7 +457,7 @@ pub const Bundle = struct {
             const rooms = BattleRooms.openWithScratch(content_allocator, backing, file.bytes, package.value) catch |err| return diagnostic.record(file.path, err);
             var locale_path: []const u8 = undefined;
             field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui, &locale_path) catch |err| return diagnostic.record(locale_path, err);
-            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, data.value, combat.value, shared_items.value, ui, ui_path, diagnostic, format);
+            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, data.value, combat.value, shared_items, ui, ui_path, diagnostic, format);
             break :rooms rooms;
         } else null;
         var dice_host: ?*optional_games.Host = null;
@@ -490,12 +500,8 @@ pub const Bundle = struct {
             ptr.* = parsed.value;
             break :blk ptr;
         } else null;
-        const s2_origin: S2OriginEvidence = if (data.value.isSuikoden2())
-            try readS2Origin(backing, io, directory, journey_file.bytes, data.value.new_game_sha256, diagnostic)
-        else
-            .{};
-        const disc = if (s2_origin.war_stamp != null or s2_origin.duel_stamp != null)
-            try readS2ProgramDisc(backing, io, directory, diagnostic, format, if (s2_origin.war_stamp != null) error.S2WarDiscSourceMismatch else error.S2DuelDiscSourceMismatch)
+        const disc = if (s2_origin.war_stamp != null or s2_origin.duel_stamp != null or s2_origin.item_stamp != null)
+            try readS2ProgramDisc(backing, io, directory, diagnostic, format, if (s2_origin.war_stamp != null) error.S2WarDiscSourceMismatch else if (s2_origin.duel_stamp != null) error.S2DuelDiscSourceMismatch else error.S2ItemDiscSourceMismatch)
         else
             null;
         const s2_war_plans = if (s2_origin.war_stamp) |stamp|
@@ -506,9 +512,13 @@ pub const Bundle = struct {
             try loadS2DuelPrograms(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?)
         else
             null;
+        const native_items = if (s2_origin.item_stamp) |stamp|
+            try loadS2ItemCatalogue(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?)
+        else
+            null;
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
@@ -565,7 +575,7 @@ pub fn matchesRetailTitleOrigin(allocator: std.mem.Allocator, provenance: []cons
     return std.mem.eql(u8, value.journey_zon_sha256, &hex);
 }
 
-const S2OriginEvidence = struct { retail: bool = false, war_stamp: ?journey.war.s2.Hash = null, duel_stamp: ?[]const u8 = null };
+const S2OriginEvidence = struct { retail: bool = false, war_stamp: ?journey.war.s2.Hash = null, duel_stamp: ?[]const u8 = null, item_stamp: ?[]const u8 = null };
 
 fn readS2Origin(
     allocator: std.mem.Allocator,
@@ -584,7 +594,7 @@ fn readS2Origin(
     if (!try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) return .{};
     // Only a matching retail package can opt in. A well-formed legacy
     // receipt has no field, not a claim that its placeholder is a scenario.
-    const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null };
+    const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null, item_catalogue_sha256: ?[]const u8 = null };
     const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
     defer claim.deinit();
     var out = S2OriginEvidence{ .retail = true };
@@ -596,6 +606,10 @@ fn readS2Origin(
     if (claim.value.duel_programs_sha256) |stamp| {
         if (!std.mem.eql(u8, stamp, journey.duel.s2.retail_content)) return diagnostic.record(path, error.S2DuelProvenanceMismatch);
         out.duel_stamp = journey.duel.s2.retail_content;
+    }
+    if (claim.value.item_catalogue_sha256) |stamp| {
+        if (!std.mem.eql(u8, stamp, s2_catalogue.retail_stamp)) return diagnostic.record(path, error.S2ItemProvenanceMismatch);
+        out.item_stamp = s2_catalogue.retail_stamp;
     }
     return out;
 }
@@ -677,6 +691,27 @@ fn loadS2DuelPrograms(
         .s1 => return diagnostic.record(resource.path, error.WrongDuelPackageKind),
     };
     return retain;
+}
+
+fn loadS2ItemCatalogue(
+    backing: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    io: std.Io,
+    directory: std.Io.Dir,
+    diagnostic: *Diagnostic,
+    comptime format: ArtifactFormat,
+    stamp: []const u8,
+    executable: [64]u8,
+) !*const s2_catalogue.Packet {
+    const file = try readArtifact(backing, io, directory, "services/s2_item_catalogue", s2_catalogue.max_bytes, diagnostic, format);
+    defer backing.free(file.bytes);
+    const p = s2_catalogue.load(arena, file.bytes, &executable, stamp) catch |err| {
+        if (err == error.S2ItemDiscSourceMismatch) return diagnostic.record("disc-source.zon", err);
+        return diagnostic.record(file.path, err);
+    };
+    const out = try arena.create(s2_catalogue.Packet);
+    out.* = p.value;
+    return out;
 }
 
 fn readRaw(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, path: []const u8, limit: usize) ![]u8 {

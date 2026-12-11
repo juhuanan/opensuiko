@@ -62,6 +62,18 @@ pub fn auxCommand(raw: []const u8) bool {
     return raw.len >= 2 and raw[0] == 5 and (raw[1] == 0xf0 or raw[1] == 0xf1);
 }
 
+/// Use for physical, fixed-width name fields. Unknown bytes stay unbound;
+/// diagnostic <xx> escapes and dialogue commands are not display names.
+pub fn decodeFixedName(allocator: std.mem.Allocator, field: []const u8) !?[]u8 {
+    const n = std.mem.indexOfScalar(u8, field, 0) orelse return error.UnterminatedS2Name;
+    for (field[0..n]) |c| {
+        if ((c >= 0x11 and c <= 0x2a) or (c >= 0x3b and c <= 0x54) or
+            (c >= 0x98 and c <= 0xa1) or punctByte(c) != null or iconTag(c) != null) continue;
+        return null;
+    }
+    return try decodeAlloc(allocator, field[0..n], .{});
+}
+
 /// Decode a Suikoden II single-byte string into a UTF-8/ASCII buffer.
 pub fn decodeAlloc(allocator: std.mem.Allocator, raw: []const u8, options: Options) ![]u8 {
     var out: std.ArrayList(u8) = .empty;

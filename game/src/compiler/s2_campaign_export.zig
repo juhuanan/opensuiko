@@ -166,6 +166,7 @@ pub const CampaignExportSummary = struct {
     // Semantic digest of the verified S2 deployment plans, not S1 war art or live state.
     war_deployment_sha256: ?[]const u8 = null,
     duel_programs_sha256: ?[]const u8 = null,
+    item_catalogue_sha256: ?[]const u8 = null,
     bgm_tracks: usize,
     room_zon_sha256: []const u8,
     new_game_zon_sha256: []const u8,
@@ -1072,6 +1073,9 @@ pub fn exportCampaignPackage(
 
     var services_dir = try out_dir.createDirPathOpen(io, "services", .{});
     defer services_dir.close(io);
+    const item_stamp = try @import("s2_item_catalogue.zig").writeCampaign(io, gpa, image, slus_bytes, entries, services_dir, native_start != null);
+    // Required compatibility inputs for the shared package-content build.
+    // These do not describe a native S2 merchant, offer or inn.
     try services_dir.writeFile(io, .{ .sub_path = "inn.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-inn/1",
         .room = "va01_inn_unused",
@@ -1117,6 +1121,7 @@ pub fn exportCampaignPackage(
         .opcode_coverage_sha256 = try out_arena.dupe(u8, &opcode_coverage_sha),
         .war_deployment_sha256 = if (war_stamp) |v| try out_arena.dupe(u8, &v) else null,
         .duel_programs_sha256 = duel_stamp,
+        .item_catalogue_sha256 = item_stamp,
         .bgm_tracks = bgm_tracks.items.len,
         .room_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(room_zon)),
         .new_game_zon_sha256 = try out_arena.dupe(u8, new_game_sha256),
