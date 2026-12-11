@@ -6,6 +6,7 @@ pub const Value = struct {
     effects: u8 = 8,
     fullscreen: bool = false,
     vsync: bool = true,
+    widescreen: bool = false,
     pub fn validate(self: Value) !void {
         if (!std.mem.eql(u8, self.schema, "suikoden-settings/1")) return error.UnsupportedSettings;
         if (self.music > 10 or self.effects > 10) return error.InvalidVolume;
@@ -16,6 +17,7 @@ pub const Value = struct {
             1 => self.effects = if (increase) @min(10, self.effects +| 1) else self.effects -| 1,
             2 => self.fullscreen = !self.fullscreen,
             3 => self.vsync = !self.vsync,
+            4 => self.widescreen = !self.widescreen,
             else => {},
         }
     }

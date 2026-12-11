@@ -785,6 +785,21 @@ pub fn build(b: *std.Build) !void {
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
 
+    _ = r.addHostTool("compile-psp", "Inspect, verify, and extract PSP Genso Suikoden I & II assets", "suikoden-psp-compiler", "src/compiler/psp_main.zig", &.{});
+    const psp_tests = b.step("test-psp", "Run pure-Zig PSP Genso Suikoden I & II decoder and asset extractor tests");
+    r.addTests(psp_tests, &.{
+        "src/compiler/psp_iso.zig",
+        "src/compiler/psp_text.zig",
+        "src/compiler/psp_graphics.zig",
+        "src/compiler/psp_audio.zig",
+        "src/compiler/psp_mwo3.zig",
+        "src/compiler/psp_rooms.zig",
+        "src/viewport.zig",
+        "src/clear_data.zig",
+        "src/gallery.zig",
+    }, &.{}, false);
+    compiler_tests.dependOn(psp_tests);
+
     _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_level_growth", "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{

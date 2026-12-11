@@ -263,11 +263,20 @@ fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
 fn drawSetup(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Setup", 174, 65, 22, .gold);
-    const names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync" };
+    const names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect" };
     for (names, 0..) |label, i| {
-        const y: i32 = 116 + @as(i32, @intCast(i)) * 46;
+        const y: i32 = 112 + @as(i32, @intCast(i)) * 38;
         context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", context.label(.menu, label, label) }, 174, y, 18, .ray_white);
-        if (i < 2) context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 18, .sky_blue) else context.text(if (i == 2) (if (menu.preferences.fullscreen) "Full screen" else "Windowed") else (if (menu.preferences.vsync) "On" else "Off"), 366, y, 16, .sky_blue);
+        if (i < 2) {
+            context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 18, .sky_blue);
+        } else {
+            const val: []const u8 = switch (i) {
+                2 => if (menu.preferences.fullscreen) "Full screen" else "Windowed",
+                3 => if (menu.preferences.vsync) "On" else "Off",
+                else => if (menu.preferences.widescreen) "16:9" else "4:3",
+            };
+            context.text(val, 366, y, 16, .sky_blue);
+        }
     }
     menuText(context, "Left / right: change", 174, 324, 16, .ray_white);
     menuText(context, "Changes save separately from your journey.", 174, 350, 12, .light_gray);
