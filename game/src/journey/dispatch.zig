@@ -335,6 +335,45 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
                 .warehouse => .storage,
                 .save_point, .inn => .save_point,
             };
+            state.menu.s2_shop_len = 0;
+            state.menu.s2_shop_title = switch (svc.kind) {
+                .armor_shop => "Armor Shop",
+                .rune_master => "Rune Shop",
+                else => "Item Shop",
+            };
+            if (svc.kind == .item_shop or svc.kind == .armor_shop) {
+                if (state.s2_item_catalogue) |cat| {
+                    if (resource) |r| if (r.shelf) |shelf| {
+                        for (shelf.primary) |key| {
+                            if (state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
+                            if (cat.named(key.category, key.index)) |row| {
+                                state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
+                                    .category = key.category,
+                                    .index = key.index,
+                                    .name = row.name.?,
+                                    .price = row.base_potch,
+                                };
+                                state.menu.s2_shop_len += 1;
+                            }
+                        }
+                    };
+                    if (state.menu.s2_shop_len == 0) {
+                        const cat_idx: u8 = if (svc.kind == .armor_shop) 1 else 0;
+                        for (cat.banks[cat_idx].rows) |row| {
+                            if (row.label != .named or row.base_potch == 0) continue;
+                            if (state.menu.s2_shop_len >= 6 or state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
+                            state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
+                                .category = cat_idx,
+                                .index = row.index,
+                                .name = row.name.?,
+                                .price = row.base_potch,
+                            };
+                            state.menu.s2_shop_len += 1;
+                        }
+                    }
+                }
+                state.menu.stock_slot = 0;
+            }
             const service_id: u8 = if (svc.kind == .blacksmith)
                 if (resource) |r| @max(@as(u8, 1), @min(@as(u8, 16), r.index +| 5)) else @as(u8, 16)
             else

@@ -222,6 +222,7 @@ pub const State = struct {
     s2_random: random_custody.Custody = .{},
     s2_bgm_override: ?u16 = null,
     s2_live_battles: bool = false,
+    s2_encounter_steps: u16 = 0,
     s2_active_battle: ?S2ActiveBattle = null,
     s2_duel_programs: ?*const duel.s2.Packet = null,
     s2_war_plans: ?*const war.s2.Packet = null,

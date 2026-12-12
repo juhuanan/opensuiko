@@ -447,6 +447,28 @@ fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
 
 fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) void {
     frame(context, layout.full);
+    if (menu.s2_shop_len > 0) {
+        menuText(context, menu.s2_shop_title, 24, 64, 22, .gold);
+        if (menu.phase == .shop) {
+            for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.shop_choice == index) "> " else "  ", context.label(.menu, label, label) }, 28, 112 + @as(i32, @intCast(index)) * 36, 20, .ray_white);
+            context.numberText("Bag {d}/32   Potch: {d}", .{ menu.s2_bag_len, game.progress.money }, 28, 246, 17, .ray_white);
+            menuText(context, "Z: choose    X: back", 28, 344, 14, .light_gray);
+            return;
+        }
+        const offers = menu.s2ShopOffers();
+        const stock_start = menu.stock_slot -| 2;
+        for (stock_start..@min(stock_start + 4, offers.len)) |index| {
+            const offer = offers[index];
+            context.numberText("{s}{s}  {d} Potch", .{ if (index == menu.stock_slot) "> " else "  ", offer.name, offer.price }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
+        }
+        context.numberText("Bag {d}/32   Potch: {d}", .{ menu.s2_bag_len, game.progress.money }, 28, 234, 17, .gold);
+        if (menu.phase == .confirm_buy) {
+            const offer = offers[menu.stock_slot];
+            context.numberText("Buy {s} ({d} Potch)?", .{ offer.name, offer.price }, 28, 269, 17, .ray_white);
+            drawYesNo(context, menu.yes, 40, 311, 20, .ray_white);
+        } else menuText(context, "Up/Down: item   Z: buy   X: back", 28, 307, 14, .light_gray);
+        return;
+    }
     menuText(context, "Item Shop", 24, 64, 22, .gold);
     if (menu.phase == .shop) {
         for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.shop_choice == index) "> " else "  ", context.label(.menu, label, label) }, 28, 112 + @as(i32, @intCast(index)) * 36, 20, .ray_white);
@@ -485,6 +507,30 @@ fn drawSharedItems(shared_items: []const ?[]const u8, context: *const ui.Context
 
 fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]const u8, context: *const ui.Context) void {
     frame(context, layout.detail_344);
+    if (menu.s2_shop_len > 0 and (menu.phase == .sell_items or menu.phase == .confirm_sell)) {
+        const bag = menu.s2BagItems();
+        context.numberText("Party Bag   {d}/32", .{bag.len}, 174, 64, 18, .gold);
+        if (bag.len == 0) menuText(context, "No items", 180, 110, 18, .light_gray);
+        const start = menu.slot -| 4;
+        for (start..@min(start + 8, bag.len)) |index| {
+            const y = 102 + @as(i32, @intCast(index - start)) * 25;
+            if (index == menu.slot) menuText(context, ">", 170, y, 17, .ray_white);
+            context.numberText("{s}  {d} Potch", .{ bag[index].name, @max(@as(u32, 1), bag[index].price / 2) }, 190, y, 15, .ray_white);
+        }
+        menuText(context, "Up/Down: item   Z: sell", 174, 351, 14, .light_gray);
+        if (menu.phase == .sell_items and bag.len > 0) {
+            const offer = @max(@as(u32, 1), bag[menu.slot].price / 2);
+            context.numberText("Offer: {d} Potch", .{offer}, 174, 323, 15, .gold);
+        }
+        if (menu.phase == .confirm_sell and bag.len > 0) {
+            context.window(158, 122, 344, 180);
+            menuText(context, "Sell this item?", 174, 140, 19, .gold);
+            context.text(bag[menu.slot].name, 174, 178, 17, .ray_white);
+            const offer = @max(@as(u32, 1), bag[menu.slot].price / 2);
+            context.numberText("{d} Potch   {s}{s}   {s}{s}", .{ offer, if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 174, 237, 18, .ray_white);
+        }
+        return;
+    }
     const member = game.progress.party.at(menu.member).*;
     context.numberText("{s}    {d}/9", .{ context.memberName(member), member.inventory.count() }, 174, 64, 18, .gold);
     if (member.inventory.count() == 0) menuText(context, "No items", 180, 110, 18, .light_gray);

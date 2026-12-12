@@ -71,12 +71,16 @@ pub fn handleCancel(state: *pause.State) void {
         .character_notice => state.character_page,
         else => .root,
     };
-    if (state.phase == .closed) resetTransientServiceFlags(state);
+    if (state.phase == .closed) {
+        state.s2_shop_len = 0;
+        resetTransientServiceFlags(state);
+    }
     if (state.phase == .rune) runes.selectFieldSpell(state);
 }
 
 pub fn closeAll(state: *pause.State) void {
     state.phase = .closed;
+    state.s2_shop_len = 0;
     state.field_facility = null;
     state.tablet_view = null;
     state.jukebox_playing = null;

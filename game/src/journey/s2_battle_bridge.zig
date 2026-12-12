@@ -149,6 +149,62 @@ pub fn begin(
     return true;
 }
 
+pub fn tickFieldEncounter(state: *journey.State, moved: bool) !bool {
+    if (!moved or !state.s2_live_battles or state.mode != .field or state.menu.phase != .closed or state.field_state.dialogue != null) return false;
+    if (state.s2_active_battle != null or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return false;
+    const vm = &(state.s2_vm orelse return false);
+    if (vm.hasActiveModal() or vm.pending_battle != null) return false;
+    const room = vm.current_room orelse return false;
+    const catalog = state.combat.content.s2_ordinary_formations orelse return false;
+
+    const threshold: u16 = if (room.encounter_gate) |gate| blk: {
+        if (gate == 0) break :blk if (room.region == 12) @as(u16, 48) else return false;
+        break :blk @max(@as(u16, 16), gate);
+    } else if (room.region == 12) 48 else return false;
+
+    var area_opt: ?*const @TypeOf(catalog.areas[0]) = null;
+    for (catalog.areas) |*a| {
+        if (a.region == room.region and a.area == room.area and a.encounters.len > 0) {
+            area_opt = a;
+            break;
+        }
+    }
+    if (area_opt == null and room.region == 12) {
+        for (catalog.areas) |*a| {
+            if (a.region == room.area and a.encounters.len > 0) {
+                area_opt = a;
+                break;
+            }
+        }
+        if (area_opt == null) {
+            for (catalog.areas) |*a| {
+                if (a.encounters.len > 0) {
+                    area_opt = a;
+                    break;
+                }
+            }
+        }
+    }
+    const area = area_opt orelse return false;
+
+    state.s2_encounter_steps +|= 1;
+    if (state.s2_encounter_steps < threshold) return false;
+    state.s2_encounter_steps = 0;
+
+    const enc = area.encounters[@as(usize, state.combat.roll()) % area.encounters.len];
+    var req: s2_event_runtime.PendingBattle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = area.region,
+        .area = area.area,
+        .scene = room.scene_index,
+        .event = 0,
+        .pc = 0,
+        .mode = 1,
+        .selector = enc.selector,
+    } };
+    return try begin(state, vm, &req);
+}
+
 pub fn promoteBackRowIfFrontCleared(state: *journey.State) void {
     const stored = &(state.s2_active_battle orelse return);
     if (stored.fallback_only or stored.enemy_count == 0) return;

@@ -7,6 +7,7 @@ const field_events = @import("field_events");
 const pause = @import("pause_menu");
 const journey = @import("journey.zig");
 const events_host = @import("events_host.zig");
+const s2_battle_bridge = @import("s2_battle_bridge.zig");
 
 pub fn handleReadyFieldEncounter(state: *journey.State) bool {
     return battle_flow.beginReadyFieldEncounter(state) catch |err| {
@@ -44,6 +45,7 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     state.enterEncounterRoom();
     try events_host.initializeRoomVisit(state);
     state.s2_bgm_override = null;
+    state.s2_encounter_steps = 0;
     if (state.s2_vm) |*vm| vm.enterRoomAt(new_id, .{
         .entry_view = state.s2FollowView(),
         .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
@@ -265,6 +267,8 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input) !pause.Ef
     if (entered_room == null and movement_encounters) {
         state.field_encounter_clock.updates +|= @intFromBool(moved);
         if (field_update.movement_attempted and state.menu.phase == .closed and state.field_state.dialogue == null) state.field_encounter_clock.ready = true;
+    } else if (entered_room == null and moved and state.data.isSuikoden2()) {
+        if (try s2_battle_bridge.tickFieldEncounter(state, moved)) return effect;
     }
     applyFieldInteractions(state, field_update.dialogue_closed, input.field.action);
     if (state.suppressed_trigger) |i| if (!state.containsLegacyTrigger(state.data.encounters[i])) {

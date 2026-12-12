@@ -43,6 +43,7 @@ pub const TickResult = struct {
 };
 
 pub const Effect = enum { none, save, load, inspect_saves, settings_changed, party_give, party_discard, party_equip, weapon_piece, blinking_mirror, new_game };
+pub const S2ShopOffer = struct { category: u8 = 0, index: u8 = 0, name: []const u8 = "", price: u32 = 0 };
 pub const Input = struct { field: field.Input = .{}, menu: bool = false, left: bool = false, right: bool = false, text: []const u8 = "", erase: bool = false, party_transactions: bool = false, weapon_pieces: bool = false, has_shared_items: bool = false, travel_tools: bool = false };
 
 pub fn enabled(command: Command) bool {
@@ -80,6 +81,11 @@ pub const State = struct {
     shop_stock_buf: [8]field.items.Id = undefined,
     shop_stock_len: u8 = 0,
     shop_allow_equipment: bool = false,
+    s2_shop_buf: [24]S2ShopOffer = @splat(.{}),
+    s2_shop_len: u8 = 0,
+    s2_shop_title: []const u8 = "Item Shop",
+    s2_bag_buf: [32]S2ShopOffer = @splat(.{}),
+    s2_bag_len: u8 = 0,
     appraisal_from_service: bool = false,
     field_facility: ?field.game_state.event_runtime.FieldService = null,
     tablet_view: ?tablet.View = null,
@@ -103,6 +109,14 @@ pub const State = struct {
 
     pub fn shopStock(self: *const State, rules: field.items.Rules) []const field.items.Id {
         return if (self.shop_stock_len > 0) self.shop_stock_buf[0..self.shop_stock_len] else rules.stock;
+    }
+
+    pub fn s2ShopOffers(self: *const State) []const S2ShopOffer {
+        return self.s2_shop_buf[0..self.s2_shop_len];
+    }
+
+    pub fn s2BagItems(self: *const State) []const S2ShopOffer {
+        return self.s2_bag_buf[0..self.s2_bag_len];
     }
 
     pub fn jukeboxTrack(self: *const State) ?[]const u8 {

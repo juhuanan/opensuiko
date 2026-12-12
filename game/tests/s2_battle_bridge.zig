@@ -324,6 +324,157 @@ test "s2 A60 inn service enforces potch cost and heals party, and A60 shop opens
     try std.testing.expectEqual(expected_money, s.field_state.progress.money);
 }
 
+test "s2 field random encounters trigger while walking world map and stay silent in safe camp" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    // 1. Safe town/camp room (`va01_room_0`, encounter_gate = 0) never fires random encounters.
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    for (0..80) |step| {
+        const Dir = @TypeOf(s.field_state.facing);
+        const dir: Dir = if ((step / 8) % 2 == 0) .right else .left;
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .direction = dir } } });
+        try std.testing.expectEqual(journey.Mode.field, s.mode);
+    }
+
+    // 2. Enter world map (`s2_world_a`) and walk until a disc-derived S2 random encounter triggers.
+    const world_idx = s.package.roomIndex("s2_world_a") orelse return error.MissingS2WorldMap;
+    const world_room = s.package.rooms[world_idx];
+    var spawn_x: i32 = 0;
+    var spawn_y: i32 = 0;
+    var found_walk = false;
+    var y: i32 = 0;
+    while (y < world_room.height and !found_walk) : (y += 8) {
+        var x: i32 = 0;
+        while (x + 16 < world_room.width) : (x += 8) {
+            if (world_room.canStand(x, y) and world_room.canStand(x + 8, y) and world_room.canStand(x + 16, y)) {
+                spawn_x = x;
+                spawn_y = y;
+                found_walk = true;
+                break;
+            }
+        }
+    }
+    try std.testing.expect(found_walk);
+    s.field_state.enterRoom(world_idx, .{ .x = spawn_x, .y = spawn_y });
+    try s.initializeRoomVisit();
+    vm.enterRoom("s2_world_a");
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+
+    var walk_ticks: usize = 0;
+    while (s.mode == .field and walk_ticks < 2000) : (walk_ticks += 1) {
+        const Dir = @TypeOf(s.field_state.facing);
+        const dir: Dir = if (s.field_state.x <= spawn_x)
+            .right
+        else if (s.field_state.x >= spawn_x + 16)
+            .left
+        else if ((walk_ticks / 16) % 2 == 0)
+            .right
+        else
+            .left;
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .direction = dir } } });
+    }
+    try std.testing.expectEqual(journey.Mode.battle, s.mode);
+    try std.testing.expect(s.s2_active_battle != null);
+    try std.testing.expect(s.combat.enemyCount() >= 1);
+    try std.testing.expect(s.combat.enemy(0).name.len > 0);
+
+    // Clear the encounter and return cleanly to exploration.
+    s.combat.progress.party.at(0).max_hp = 9999;
+    s.combat.progress.party.at(0).hp = 9999;
+    s.combat.characterMut(0).stats.attack = 999;
+    s.combat.characterMut(0).stats.defense = 999;
+    var battle_ticks: usize = 0;
+    while (s.mode == .battle and battle_ticks < 16000) : (battle_ticks += 1) {
+        const confirm = switch (s.combat.phase) {
+            .battle_menu, .command, .target, .confirm_round, .victory, .loot => true,
+            else => false,
+        };
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
+    }
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.s2_active_battle == null);
+}
+
+test "s2 A60 shop populates real disc item catalogue prices, buys into bag, and sells back" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+
+    s.field_state.progress.money = 1000;
+    s.syncProgressFromField();
+    while (s.field_state.progress.party.at(0).inventory.count() > 0) {
+        const idx = s.field_state.progress.party.at(0).inventory.count() - 1;
+        s.field_state.progress.party.at(0).inventory.slots[idx] = null;
+    }
+
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_service = null;
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 0,
+        .pc = 0,
+        .trigger_mask = 1,
+        .script_hex = "6007000000000000fffe",
+    };
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expect(s.menu.s2_shop_len >= 2);
+    try std.testing.expectEqualStrings("Medicine", s.menu.s2ShopOffers()[0].name);
+    try std.testing.expectEqual(@as(u32, 100), s.menu.s2ShopOffers()[0].price);
+
+    // Choose Buy -> select Medicine (slot 0) -> toggle Yes -> Confirm.
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .buy_member), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .confirm_buy), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u32, 900), s.field_state.progress.money);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+    try std.testing.expectEqual(@as(usize, 1), s.field_state.progress.party.at(0).inventory.count());
+
+    // Dismiss notice -> move down to Sell -> confirm bag slot 0 -> toggle Yes -> Confirm.
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .sell_items), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .confirm_sell), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u32, 950), s.field_state.progress.money);
+    try std.testing.expectEqual(@as(u8, 0), s.menu.s2_bag_len);
+}
+
 test "s2 startup logo plane decodes to exact US retail Konami logo RGBA digest" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
