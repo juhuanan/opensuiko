@@ -102,6 +102,9 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "compile-s2")) {
         return cmdExtract(init, arena, iso_path, out_path, .s2_all, extra_args);
     }
+    if (std.mem.eql(u8, cmd, "compile-s2-package")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_package, extra_args);
+    }
     if (std.mem.eql(u8, cmd, "extract-all")) {
         return cmdExtract(init, arena, iso_path, out_path, .all, extra_args);
     }
@@ -110,7 +113,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() error{InvalidArguments} {
     std.log.err(
-        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|compile-s2|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
+        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|compile-s2|compile-s2-package|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
         .{},
     );
     return error.InvalidArguments;
@@ -290,6 +293,7 @@ const Mode = enum {
     s2_characters,
     s2_snapshots,
     s2_all,
+    s2_package,
     all,
 };
 
@@ -371,6 +375,20 @@ fn cmdExtract(
         try w.print(
             "s2: packs={d} screens={d} embedded_pngs={d} windows={d} font={d} glyphs ({d} BMP) players={d} field={d} battle={d} player_portraits={d} ending_portraits={d} snapshots={d} text={d} files ({d} lines)\n",
             .{ s.screens.packs_processed, s.screens.screens_written, s.screens.embedded_pngs_written, s.screens.windows_written, s.font.glyph_count, s.font.mapped_codepoints, s.characters.players_processed, s.characters.field_sheets_written, s.characters.battle_sheets_written, s.characters.player_portraits_written, s.characters.ending_portraits_written, s.snapshots.snapshots_written, s.text_files_written, s.text_lines },
+        );
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_package) {
+        const s = try psp_package.compileS2Package(init.io, arena, &iso, out_dir, .{
+            .with_movies = hasFlag(extra, "--with-movies"),
+            .with_omake_bgm = hasFlag(extra, "--with-omake-bgm"),
+            .transcode_bgm_wav = hasFlag(extra, "--wav"),
+            .decode_movie_frames = hasFlag(extra, "--decode-frames"),
+        });
+        try w.print(
+            "s2-package: packs={d} screens={d} pngs={d} windows={d} font={d} players={d} field={d} battle={d} portraits={d}/{d} text={d} bgm={d} sfx={d} movies={d} snapshots={d}\n",
+            .{ s.packs_processed, s.screens_written, s.embedded_pngs_written, s.windows_written, s.font_glyphs, s.players_processed, s.field_sheets_written, s.battle_sheets_written, s.player_portraits_written, s.ending_portraits_written, s.text_files_written, s.bgm_tracks_written, s.sfx_wavs_written, s.movies_written, s.event_snapshots },
         );
         try w.flush();
         return;

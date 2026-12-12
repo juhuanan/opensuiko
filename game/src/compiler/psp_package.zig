@@ -9,6 +9,7 @@ const psp_graphics = @import("psp_graphics.zig");
 const psp_iso = @import("psp_iso.zig");
 const psp_mwo3 = @import("psp_mwo3.zig");
 const psp_rooms = @import("psp_rooms.zig");
+const psp_s2_graphics = @import("psp_s2_graphics.zig");
 const psp_text = @import("psp_text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -145,6 +146,99 @@ pub fn compilePackage(
         .title = iso.info.sfo.title,
         .viewport = .{ .width = 480, .height = 272, .widescreen = true },
         .movement_directions = 8,
+        .summary = summary,
+    });
+    defer allocator.free(top_manifest);
+    const top_path = try std.fmt.allocPrint(allocator, "{s}/manifest.zon", .{out_dir});
+    defer allocator.free(top_path);
+    try cwd.writeFile(io, .{ .sub_path = top_path, .data = top_manifest });
+
+    return summary;
+}
+
+pub const S2CompileOptions = struct {
+    with_movies: bool = false,
+    with_omake_bgm: bool = false,
+    transcode_bgm_wav: bool = false,
+    decode_movie_frames: bool = false,
+};
+
+pub const S2PackageSummary = struct {
+    packs_processed: usize,
+    screens_written: usize,
+    embedded_pngs_written: usize,
+    windows_written: usize,
+    font_glyphs: usize,
+    font_mapped_codepoints: usize,
+    players_processed: usize,
+    field_sheets_written: usize,
+    battle_sheets_written: usize,
+    player_portraits_written: usize,
+    ending_portraits_written: usize,
+    event_snapshots: usize,
+    text_files_written: usize,
+    text_lines: usize,
+    bgm_tracks_written: usize,
+    sfx_wavs_written: usize,
+    movies_written: usize,
+    omake_bgm_tracks: usize,
+    total_movies: usize,
+};
+
+pub fn compileS2Package(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    iso: *psp_iso.PspIso,
+    out_dir: []const u8,
+    opts: S2CompileOptions,
+) !S2PackageSummary {
+    const cwd = std.Io.Dir.cwd();
+    try cwd.createDirPath(io, out_dir);
+
+    const assets = try psp_s2_graphics.compileS2Assets(io, allocator, iso, out_dir);
+
+    const bgm_bank: psp_audio.BgmBank = if (opts.with_omake_bgm) .all else .s2;
+    const bgm = try psp_audio.exportBgmWithOptions(io, allocator, iso, bgm_bank, out_dir, .{ .transcode_wav = opts.transcode_bgm_wav });
+    const sfx = try psp_audio.exportSfx(io, allocator, iso, .s2, out_dir);
+    const movies: psp_audio.MovieSummary = if (opts.with_movies)
+        try psp_audio.exportMoviesWithOptions(io, allocator, iso, out_dir, .{ .decode_frames = opts.decode_movie_frames })
+    else
+        .{ .movies_written = 0, .total_bytes = 0 };
+
+    const omake_bgm_count = try psp_audio.verifyBgmFile(io, allocator, iso, "PSP_GAME/USRDIR/bin/sound/bgmOmake.bin");
+    const movie_count = try psp_audio.verifyMovies(io, allocator, iso);
+
+    const summary: S2PackageSummary = .{
+        .packs_processed = assets.screens.packs_processed,
+        .screens_written = assets.screens.screens_written,
+        .embedded_pngs_written = assets.screens.embedded_pngs_written,
+        .windows_written = assets.screens.windows_written,
+        .font_glyphs = assets.font.glyph_count,
+        .font_mapped_codepoints = assets.font.mapped_codepoints,
+        .players_processed = assets.characters.players_processed,
+        .field_sheets_written = assets.characters.field_sheets_written,
+        .battle_sheets_written = assets.characters.battle_sheets_written,
+        .player_portraits_written = assets.characters.player_portraits_written,
+        .ending_portraits_written = assets.characters.ending_portraits_written,
+        .event_snapshots = assets.snapshots.snapshots_written,
+        .text_files_written = assets.text_files_written,
+        .text_lines = assets.text_lines,
+        .bgm_tracks_written = bgm.tracks_written,
+        .sfx_wavs_written = sfx.wavs_written,
+        .movies_written = movies.movies_written,
+        .omake_bgm_tracks = omake_bgm_count,
+        .total_movies = movie_count,
+    };
+
+    const top_manifest = try zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden2-psp-package/1",
+        .release = @tagName(iso.info.release),
+        .disc_id = iso.info.sfo.disc_id,
+        .disc_version = iso.info.sfo.disc_version,
+        .title = iso.info.sfo.title,
+        .viewport = .{ .width = 480, .height = 272, .widescreen = true },
+        .movement_directions = 8,
+        .opening_movie = "movies/op0731.pmf",
         .summary = summary,
     });
     defer allocator.free(top_manifest);

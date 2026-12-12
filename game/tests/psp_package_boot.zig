@@ -83,3 +83,52 @@ test "title gallery stays hidden by default and unlocks 4th menu item on clear d
     try std.testing.expectEqual(@as(usize, 3), unlocked.selection);
     try std.testing.expectEqual(pause.title.Effect.quit, unlocked.tick(.{ .confirm = true }));
 }
+
+test "standalone PSP Genso Suikoden II package loads, validates every domain, and boots headlessly" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const pack_path = for ([_][]const u8{
+        "../kit/work/scratch/psp-s2-standalone",
+        "../../../scratch/psp-s2-standalone",
+    }) |candidate| {
+        if (psp_package.isPspS2Pack(io, allocator, candidate)) break candidate;
+    } else return error.SkipZigTest;
+
+    var dir = try std.Io.Dir.cwd().openDir(io, pack_path, .{});
+    defer dir.close(io);
+
+    var diag: psp_package.Diagnostic = .{};
+    var pkg = psp_package.S2Package.load(allocator, io, dir, true, &diag) catch |err| {
+        std.debug.print("PSP S2 package load failed at {s}: {s}\n", .{ diag.path, @errorName(err) });
+        return err;
+    };
+    defer pkg.deinit();
+
+    try std.testing.expectEqualStrings("ULJM05086", pkg.header.disc_id);
+    try std.testing.expectEqual(@as(u16, 480), pkg.header.viewport.width);
+    try std.testing.expectEqual(@as(u16, 272), pkg.header.viewport.height);
+    try std.testing.expect(pkg.header.viewport.widescreen);
+    try std.testing.expectEqual(@as(u8, 8), pkg.header.movement_directions);
+    try std.testing.expectEqual(@as(usize, 28), pkg.screens.packs_processed);
+    try std.testing.expectEqual(@as(usize, 49), pkg.screens.screens_written);
+    try std.testing.expectEqual(@as(usize, 1879), pkg.font.glyph_count);
+    try std.testing.expectEqual(@as(usize, 111), pkg.characters.players_processed);
+    try std.testing.expectEqual(@as(usize, 83), pkg.characters.battle_sheets_written);
+    try std.testing.expectEqual(@as(usize, 117), pkg.portraits.ending_portraits);
+    try std.testing.expectEqual(@as(usize, 148), pkg.bgm.tracks.len);
+    try std.testing.expectEqual(@as(usize, 2616), pkg.sfx.wavs.len);
+    try std.testing.expectEqual(@as(usize, 12), pkg.gallery_manifest.snapshots.len);
+
+    const booted = try pkg.bootNewGame();
+    try std.testing.expectEqualStrings("ULJM05086", booted.disc_id);
+    try std.testing.expectEqual(@as(usize, 163), booted.gallery_sound_tracks);
+    try std.testing.expectEqual(@as(usize, 17), booted.gallery_movies);
+    try std.testing.expectEqual(@as(usize, 12), booted.gallery_snapshots);
+
+    const gcat = try pkg.buildGalleryCatalog(allocator);
+    defer allocator.free(gcat.movies);
+    defer allocator.free(gcat.events);
+    try std.testing.expectEqual(@as(u16, 163), gcat.catalog.sound_track_count);
+    try std.testing.expectEqual(@as(usize, 12), gcat.catalog.events.len);
+    try std.testing.expectEqualStrings("movies/op0731.pmf", gcat.movies[0].path);
+}
