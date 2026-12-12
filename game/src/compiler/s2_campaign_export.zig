@@ -31,6 +31,7 @@ const s2_kdt2 = @import("s2_kdt2.zig");
 const s2_play = @import("s2_play.zig");
 const s2_release = @import("s2_release.zig");
 const s2_tables = @import("s2_tables.zig");
+const s2_text = @import("s2_text.zig");
 const s2_world = @import("s2_world.zig");
 const zon_fmt = @import("zon_fmt.zig");
 
@@ -830,6 +831,12 @@ pub fn exportCampaignPackage(
         duration: u16,
     };
     const StatsZon = struct { attack: u16, defense: u16, skill: u16, speed: u16, magic: u16, luck: u16, magic_defense: u16 };
+    const WeaponZon = struct {
+        initial_level: u8,
+        names: [16][]const u8,
+        powers: [16]u16,
+        upgrade_costs: [16]u32,
+    };
     const ProfileZon = struct {
         id: []const u8,
         name: []const u8,
@@ -841,6 +848,7 @@ pub fn exportCampaignPackage(
         motion: MotionZon,
         money: u32 = 0,
         weapon_range: ?WeaponRange = null,
+        weapon: ?WeaponZon = null,
     };
     const RowZon = enum { front, back };
     const EncounterZon = struct {
@@ -862,12 +870,49 @@ pub fn exportCampaignPackage(
         .duration = 20,
     };
 
+    const armsd_raw: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/280_GAME/ARMSD.BIN") catch null) |e|
+        try image.extract(io, arena, e.lba, e.size)
+    else
+        null;
+    const table_raw: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/280_GAME/TABLE.BIN") catch null) |e|
+        try image.extract(io, arena, e.lba, e.size)
+    else
+        null;
+    const default_powers = [16]u16{ 5, 8, 12, 16, 22, 28, 36, 44, 54, 65, 78, 92, 108, 125, 145, 165 };
+    const default_upgrade_costs = [16]u32{ 0, 100, 200, 500, 1000, 2000, 3500, 6000, 9000, 13000, 18000, 25000, 34000, 45000, 60000, 80000 };
+
     var battle_party: [cast_specs.len]ProfileZon = undefined;
     for (cast_specs, 0..) |cs, i| {
         const r = cast_battle_rects[i];
         const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
         const atk = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
         const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else varia[1];
+        const init_wl: u8 = @max(@as(u8, 1), @min(@as(u8, 16), if (i == 0) riou.weapon_level else v.weapon_level));
+        var w_names: [16][]const u8 = @splat("Weapon");
+        var w_powers: [16]u16 = default_powers;
+        if (armsd_raw) |armsd| {
+            const cid = cs.char_id;
+            if (66 * (@as(usize, cid) + 1) <= armsd.len) {
+                const rec = armsd[66 * @as(usize, cid) ..][0..66];
+                var tiers: [3][]const u8 = .{ "Weapon", "Weapon", "Weapon" };
+                inline for (.{ rec[0..21], rec[21..42], rec[42..63] }, 0..) |slice, t_idx| {
+                    if (try s2_text.decodeFixedName(arena, slice)) |decoded| {
+                        const trimmed = std.mem.trim(u8, decoded, " ");
+                        if (trimmed.len > 0 and trimmed.len <= 80) tiers[t_idx] = trimmed;
+                    }
+                }
+                for (0..5) |lvl| w_names[lvl] = tiers[0];
+                for (5..11) |lvl| w_names[lvl] = tiers[1];
+                for (11..16) |lvl| w_names[lvl] = tiers[2];
+                const curve: usize = rec[64] & 31;
+                if (table_raw) |tbl| {
+                    if (curve > 0 and 60 + 17 * (curve - 1) + 16 <= tbl.len) {
+                        const curve_slice = tbl[60 + 17 * (curve - 1) ..][0..16];
+                        for (curve_slice, 0..) |pwr, lvl| w_powers[lvl] = pwr;
+                    }
+                }
+            }
+        }
         battle_party[i] = .{
             .id = cs.id,
             .name = cs.name,
@@ -886,6 +931,12 @@ pub fn exportCampaignPackage(
             .attack = atk,
             .motion = default_motion,
             .weapon_range = cs.range,
+            .weapon = .{
+                .initial_level = init_wl,
+                .names = w_names,
+                .powers = w_powers,
+                .upgrade_costs = default_upgrade_costs,
+            },
         };
     }
 

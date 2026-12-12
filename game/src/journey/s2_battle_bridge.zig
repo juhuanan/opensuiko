@@ -169,9 +169,10 @@ pub fn tickFieldEncounter(state: *journey.State, moved: bool) !bool {
             break;
         }
     }
-    if (area_opt == null and room.region == 12) {
+    if (area_opt == null) {
+        const search_region = if (room.region == 12) room.area else room.region;
         for (catalog.areas) |*a| {
-            if (a.region == room.area and a.encounters.len > 0) {
+            if (a.region == search_region and a.encounters.len > 0) {
                 area_opt = a;
                 break;
             }

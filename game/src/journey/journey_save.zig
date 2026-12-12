@@ -85,9 +85,12 @@ pub const Snapshot = struct {
     pub const EncounterClock = encounter_policy.Clock;
     pub const OptionalGames = campaign_state.OptionalGames;
     pub const WorldContext = struct { room: []const u8, entry: ?[]const u8 = null };
+    pub const S2BagEntry = struct { category: u8 = 0, index: u8 = 0, price: u32 = 0 };
 
     s2_events: ?s2_vm.Checkpoint = null,
     s2_bgm_override: ?u16 = null,
+    s2_bag_entries: ?[32]S2BagEntry = null,
+    s2_bag_len: ?u8 = null,
     optional_games: ?OptionalGames = null,
     world_context: ?WorldContext = null,
     room_actors: ?ordinary.State = null,
@@ -171,6 +174,15 @@ pub const Snapshot = struct {
             const r = state.package.rooms[world.room];
             snapshot.s2_events.?.validateFollow(r.width, r.height, world.x, world.y) catch return error.GameBusy;
             snapshot.s2_bgm_override = state.s2_bgm_override;
+            if (state.menu.s2_bag_len > 0) {
+                const bag_len = @min(state.menu.s2_bag_len, state.menu.s2_bag_buf.len);
+                var bag_entries: [32]S2BagEntry = @splat(.{});
+                for (state.menu.s2_bag_buf[0..bag_len], 0..) |item, i| {
+                    bag_entries[i] = .{ .category = item.category, .index = item.index, .price = item.price };
+                }
+                snapshot.s2_bag_entries = bag_entries;
+                snapshot.s2_bag_len = bag_len;
+            }
         }
         for (active.rune_slots[0..count]) |slots| {
             if (!slots.isEmpty()) {
@@ -244,10 +256,12 @@ pub const Snapshot = struct {
             const saved = self.s2_events orelse return error.MissingS2CampaignState;
             try saved.validate(vm.packet, self.room);
             if (self.s2_bgm_override) |id| if (id == 0 or id > 255) return error.InvalidSave;
+            if ((self.s2_bag_entries != null) != (self.s2_bag_len != null)) return error.InvalidSave;
+            if (self.s2_bag_len) |bag_len| if (bag_len > 32) return error.InvalidSave;
             if ((vm.character_status != null) != (saved.character_status != null)) return error.IncompatibleS2CampaignState;
         } else {
             if (!std.mem.eql(u8, self.schema, save_schema)) return error.UnsupportedSaveVersion;
-            if (self.s2_events != null or self.s2_bgm_override != null) return error.InvalidSave;
+            if (self.s2_events != null or self.s2_bgm_override != null or self.s2_bag_entries != null or self.s2_bag_len != null) return error.InvalidSave;
         }
         if (self.room_actors) |actors| {
             const rooms = state.room_battles orelse return error.InvalidSave;
@@ -486,6 +500,23 @@ pub const Snapshot = struct {
         state.world_battle_ticks = self.world_battle_ticks;
         state.world_battle_started = self.world_battle_started;
         state.menu = .{ .preferences = state.menu.preferences, .save_slot = state.menu.save_slot, .region_bgm = state.menu.region_bgm };
+        if (state.data.isSuikoden2()) {
+            if (self.s2_bag_entries) |entries| if (self.s2_bag_len) |bag_len| {
+                for (entries[0..bag_len], 0..) |entry, i| {
+                    const name: []const u8 = if (state.s2_item_catalogue) |cat|
+                        if (cat.named(entry.category, entry.index)) |row| row.name orelse "Item" else "Item"
+                    else
+                        "Item";
+                    state.menu.s2_bag_buf[i] = .{
+                        .category = entry.category,
+                        .index = entry.index,
+                        .name = name,
+                        .price = entry.price,
+                    };
+                }
+                state.menu.s2_bag_len = bag_len;
+            };
+        }
         state.encounter_trigger = null;
         state.seedFieldStoryDefaults();
         state.enterEncounterRoom();

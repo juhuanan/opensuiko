@@ -327,10 +327,11 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
             return .none;
         },
         .item_shop, .armor_shop, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point => {
+            const use_s2_rune_shop = svc.kind == .rune_master and state.s2_item_catalogue != null;
             const facility: field.game_state.event_runtime.FieldService = switch (svc.kind) {
                 .item_shop, .armor_shop => .shop,
                 .blacksmith => .blacksmith,
-                .rune_master => .rune_master,
+                .rune_master => if (use_s2_rune_shop) .shop else .rune_master,
                 .appraisal => .appraisal,
                 .warehouse => .storage,
                 .save_point, .inn => .save_point,
@@ -341,7 +342,7 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
                 .rune_master => "Rune Shop",
                 else => "Item Shop",
             };
-            if (svc.kind == .item_shop or svc.kind == .armor_shop) {
+            if (svc.kind == .item_shop or svc.kind == .armor_shop or use_s2_rune_shop) {
                 if (state.s2_item_catalogue) |cat| {
                     if (resource) |r| if (r.shelf) |shelf| {
                         for (shelf.primary) |key| {
@@ -358,7 +359,11 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
                         }
                     };
                     if (state.menu.s2_shop_len == 0) {
-                        const cat_idx: u8 = if (svc.kind == .armor_shop) 1 else 0;
+                        const cat_idx: u8 = switch (svc.kind) {
+                            .armor_shop => 1,
+                            .rune_master => 2,
+                            else => 0,
+                        };
                         for (cat.banks[cat_idx].rows) |row| {
                             if (row.label != .named or row.base_potch == 0) continue;
                             if (state.menu.s2_shop_len >= 6 or state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;

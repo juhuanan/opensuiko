@@ -10,13 +10,13 @@ const journey = @import("journey");
 const allocator = std.testing.allocator;
 const io = std.testing.io;
 
-fn loadOpeningBoot(arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
+fn loadPackBoot(comptime pack_name: []const u8, arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
     if (std.mem.indexOf(u8, journey.duel.content_zon, "IPRG_") == null) return null;
     const candidates = [_][]const u8{
-        "kit/work/scratch/s2-opening",
-        "../kit/work/scratch/s2-opening",
-        "../../scratch/s2-opening",
-        "../../../scratch/s2-opening",
+        "kit/work/scratch/" ++ pack_name,
+        "../kit/work/scratch/" ++ pack_name,
+        "../../scratch/" ++ pack_name,
+        "../../../scratch/" ++ pack_name,
     };
     const abs_pack: []const u8 = for (candidates) |cand| {
         if (std.Io.Dir.cwd().realPathFileAlloc(io, cand, arena.allocator())) |real| {
@@ -39,6 +39,10 @@ fn loadOpeningBoot(arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Ma
     };
     var diagnostic: content.Diagnostic = .{};
     return try host.load(init, &.{ "suikoden-journey", p }, false, &diagnostic);
+}
+
+fn loadOpeningBoot(arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
+    return loadPackBoot("s2-opening", arena, map);
 }
 
 fn triggerVa01EventBattle(s: *journey.State) !void {
@@ -562,4 +566,220 @@ test "psp s2 journey package loads via journey_boot and runs VA01 Event VM with 
     } };
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.battle, s.mode);
+}
+
+test "s2 save and load round-trip preserves party bag, potch, room, and campaign state" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.field_state.progress.money = 1000;
+    s.syncProgressFromField();
+    while (s.field_state.progress.party.at(0).inventory.count() > 0) {
+        const idx = s.field_state.progress.party.at(0).inventory.count() - 1;
+        s.field_state.progress.party.at(0).inventory.slots[idx] = null;
+    }
+
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_service = null;
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 0,
+        .pc = 0,
+        .trigger_mask = 1,
+        .script_hex = "6007000000000000fffe",
+    };
+
+    // Open shop -> Buy -> Medicine -> Yes -> Confirm -> close notice -> End shop.
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+    const bought = s.menu.s2_bag_buf[0];
+
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .closed), s.menu.phase);
+
+    // Reset active fibers & transient flags so VM state is settled for Snapshot.capture.
+    vm.fibers = @splat(.{});
+    vm.pending_battle = null;
+    vm.pending_service = null;
+    vm.active_dialogue = null;
+
+    const snap = try journey.Snapshot.capture(s);
+    const bytes = try journey.encodeSnapshot(allocator, &snap);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "suikoden2-journey-save/2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, ".s2_bag_len = 1") != null);
+
+    // Clear money and bag before restoring.
+    s.combat.progress.money = 0;
+    s.field_state.progress.money = 0;
+    s.menu.s2_bag_len = 0;
+    s.menu.s2_bag_buf = @splat(.{});
+
+    var parsed = try journey.decodeSnapshot(allocator, bytes, s);
+    defer parsed.deinit();
+    try parsed.value.apply(s);
+
+    try std.testing.expectEqual(@as(u32, 900), s.combat.progress.money);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+    try std.testing.expectEqual(bought.category, s.menu.s2_bag_buf[0].category);
+    try std.testing.expectEqual(bought.index, s.menu.s2_bag_buf[0].index);
+    try std.testing.expectEqual(bought.price, s.menu.s2_bag_buf[0].price);
+    try std.testing.expectEqualStrings(bought.name, s.menu.s2_bag_buf[0].name);
+}
+
+test "s2 blacksmith sharpens weapon from ARMSD/TABLE and rune shop / save point open cleanly" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.field_state.progress.money = 2000;
+    s.syncProgressFromField();
+    const init_wl = s.combat.characterAt(0).weapon_level;
+    const init_atk = s.combat.stats(0).attack;
+    try std.testing.expectEqualStrings("Twin Fang", s.combat.weaponName(0));
+
+    // Trigger A60 blacksmith service directly via the Event VM.
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.pending_service = .{ .kind = .blacksmith, .id = 0 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .blacksmith), s.menu.phase);
+
+    const price = try s.combat.sharpenPrice(0, s.menu.service_limit);
+    try std.testing.expectEqual(@as(u32, 100), price);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .confirm_blacksmith), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .character_notice), s.menu.phase);
+    try std.testing.expectEqual(init_wl + 1, s.combat.characterAt(0).weapon_level);
+    try std.testing.expect(s.combat.stats(0).attack > init_atk);
+    try std.testing.expectEqual(@as(u32, 2000 - price), s.combat.progress.money);
+
+    // Close blacksmith -> open Rune Shop -> check S2 EMBL runes populated.
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .closed), s.menu.phase);
+
+    vm.pending_service = .{ .kind = .rune_master, .id = 0 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expectEqualStrings("Rune Shop", s.menu.s2_shop_title);
+    try std.testing.expect(s.menu.s2_shop_len >= 1);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .closed), s.menu.phase);
+
+    // Open Save Point -> check save slots prompt + inspect_saves effect.
+    vm.pending_service = .{ .kind = .save_point, .id = 0 };
+    const step = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .save_slots), s.menu.phase);
+    try std.testing.expectEqual(@as(@TypeOf(step.menu_effect), .inspect_saves), step.menu_effect);
+}
+
+test "s2 chapter1 real Ryube merchant shelf, inn, and dungeon encounter_gate" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-chapter1", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const ryube_idx = s.package.roomIndex("va03_room_1") orelse return error.MissingRyubeRoom;
+    s.field_state.enterRoom(ryube_idx, .{ .x = 64, .y = 64 });
+    try s.initializeRoomVisit();
+    const vm = &s.s2_vm.?;
+    vm.enterRoom("va03_room_1");
+
+    // 1. Trigger Ryube's real Inn resource (event 58, 100 Potch/member).
+    s.field_state.progress.money = 500;
+    s.field_state.progress.party.at(0).hp = 1;
+    s.syncProgressFromField();
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 58,
+        .pc = 0,
+        .trigger_mask = 1,
+        .script_hex = vm.current_room.?.events[58].script_hex,
+    };
+    _ = try s.advanceSimulation(.{});
+    const party_len: u32 = @intCast(s.field_state.progress.party.len);
+    try std.testing.expectEqual(@as(u32, 500 - 100 * party_len), s.field_state.progress.money);
+    try std.testing.expectEqual(s.field_state.progress.party.at(0).max_hp, s.field_state.progress.party.at(0).hp);
+    try std.testing.expectEqual(@as(u16, 60), s.field_state.rest_ticks);
+    s.field_state.rest_ticks = 0;
+
+    // 2. Trigger Ryube's real Item/Armor merchant shelf (event 66, 5 bound items).
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 66,
+        .pc = 0,
+        .trigger_mask = 1,
+        .script_hex = vm.current_room.?.events[66].script_hex,
+    };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expectEqual(@as(u8, 5), s.menu.s2_shop_len);
+    try std.testing.expectEqual(@as(u8, 0), s.menu.s2_shop_buf[0].category);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_shop_buf[0].index);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .closed), s.menu.phase);
+
+    // 3. Enter va11_room_1 (encounter_gate = 30), trigger real random encounter.
+    const dungeon_idx = s.package.roomIndex("va11_room_1") orelse return error.MissingVa11Dungeon;
+    const dungeon = s.package.rooms[dungeon_idx];
+    var walk_x: i32 = 32;
+    var walk_y: i32 = 32;
+    const found_walk = blk: {
+        var ty: i32 = 32;
+        while (ty + 16 < dungeon.height) : (ty += 16) {
+            var tx: i32 = 32;
+            while (tx + 24 < dungeon.width) : (tx += 16) {
+                if (dungeon.canStand(tx, ty) and dungeon.canStand(tx + 8, ty)) {
+                    walk_x = tx;
+                    walk_y = ty;
+                    break :blk true;
+                }
+            }
+        }
+        break :blk false;
+    };
+    if (!found_walk) return error.NoWalkableDungeonTile;
+    s.field_state.enterRoom(dungeon_idx, .{ .x = walk_x, .y = walk_y });
+    try s.initializeRoomVisit();
+    vm.enterRoom("va11_room_1");
+    vm.fibers = @splat(.{});
+    s.s2_encounter_steps = 29;
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .direction = .right } } });
+    try std.testing.expectEqual(journey.Mode.battle, s.mode);
+    try std.testing.expect(s.s2_active_battle != null);
 }
