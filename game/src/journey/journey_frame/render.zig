@@ -743,12 +743,27 @@ pub const Presentation = struct {
         }
 
         // Keep the last valid layout through unsupported transient window sizes.
-        const layout = recovery.layout(.journey, .{ .width = rl.getScreenWidth(), .height = rl.getScreenHeight() });
+        const screen_w = rl.getScreenWidth();
+        const screen_h = rl.getScreenHeight();
+        const use_wide = state.menu.preferences.widescreen and screen_w >= 852 and screen_h >= 480;
+        const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;
+        if (use_wide) {
+            const vp_frame = pause.viewport.CameraFrame.compute(.widescreen_16_9, 320, 240, 160, 120);
+            const offset_x: f32 = @floatFromInt(vp_frame.worldToScreenX(0) * 2);
+            const offset_y: f32 = @floatFromInt(vp_frame.worldToScreenY(0) * 2);
+            rl.beginTextureMode(res.wide_canvas);
+            defer rl.endTextureMode();
+            rl.clearBackground(.black);
+            rl.drawTextureRec(frame, frame_source, .{ .x = offset_x, .y = offset_y }, .white);
+        }
+
+        const layout = recovery.layout(if (use_wide) .journey_widescreen else .journey, .{ .width = screen_w, .height = screen_h });
+        const present_tex = if (use_wide) res.wide_canvas.texture else frame;
+        const present_src: rl.Rectangle = if (use_wide) .{ .x = 0, .y = 0, .width = 852, .height = -480 } else frame_source;
         rl.beginDrawing();
         defer rl.endDrawing();
         rl.clearBackground(.black);
-        const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;
-        rl.drawTexturePro(frame, frame_source, .{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .width = @floatFromInt(layout.width), .height = @floatFromInt(layout.height) }, .{ .x = 0, .y = 0 }, 0, .white);
+        rl.drawTexturePro(present_tex, present_src, .{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .width = @floatFromInt(layout.width), .height = @floatFromInt(layout.height) }, .{ .x = 0, .y = 0 }, 0, .white);
         const opacity = self.fade.alpha();
         if (opacity != 0) {
             rl.drawRectangle(layout.x, layout.y, layout.width, layout.height, .{ .r = 0, .g = 0, .b = 0, .a = opacity });

@@ -7,6 +7,7 @@ const psp_iso = @import("psp_iso.zig");
 const psp_mwo3 = @import("psp_mwo3.zig");
 const psp_package = @import("psp_package.zig");
 const psp_rooms = @import("psp_rooms.zig");
+const psp_s2_graphics = @import("psp_s2_graphics.zig");
 const psp_text = @import("psp_text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -86,6 +87,21 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "compile-package")) {
         return cmdExtract(init, arena, iso_path, out_path, .package, extra_args);
     }
+    if (std.mem.eql(u8, cmd, "extract-s2-screens")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_screens, extra_args);
+    }
+    if (std.mem.eql(u8, cmd, "extract-s2-font")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_font, extra_args);
+    }
+    if (std.mem.eql(u8, cmd, "extract-s2-characters")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_characters, extra_args);
+    }
+    if (std.mem.eql(u8, cmd, "extract-s2-snapshots")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_snapshots, extra_args);
+    }
+    if (std.mem.eql(u8, cmd, "compile-s2")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_all, extra_args);
+    }
     if (std.mem.eql(u8, cmd, "extract-all")) {
         return cmdExtract(init, arena, iso_path, out_path, .all, extra_args);
     }
@@ -94,7 +110,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() error{InvalidArguments} {
     std.log.err(
-        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
+        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|compile-s2|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
         .{},
     );
     return error.InvalidArguments;
@@ -269,6 +285,11 @@ const Mode = enum {
     sfx,
     movies,
     package,
+    s2_screens,
+    s2_font,
+    s2_characters,
+    s2_snapshots,
+    s2_all,
     all,
 };
 
@@ -341,6 +362,40 @@ fn cmdExtract(
             "package: overlays={d} event_rooms={d} actors={d} vb6_inn={} (price={d}) rooms={d} npcs={d} portraits={d} char_sheets={d} screens={d} world={d} minigames={d} font={d} duels={d} war={d} text={d} bgm={d} sfx={d} movies={d} snapshots={d}\n",
             .{ s.overlays_verified, s.event_rooms, s.total_actors, s.vb6_inn_verified, s.vb6_inn_price, s.rooms_rendered, s.npc_sheets_written, s.portraits_written, s.character_sheets_written, s.screens_written, s.world_minimaps_written, s.minigame_sheets_written, s.font_glyphs, s.duels_written, s.war_images_written, s.text_files_written, s.bgm_tracks_written, s.sfx_wavs_written, s.movies_written, s.event_snapshots },
         );
+        try w.flush();
+        return;
+    }
+
+    if (mode == .s2_all) {
+        const s = try psp_s2_graphics.compileS2Assets(init.io, arena, &iso, out_dir);
+        try w.print(
+            "s2: packs={d} screens={d} embedded_pngs={d} windows={d} font={d} glyphs ({d} BMP) players={d} field={d} battle={d} player_portraits={d} ending_portraits={d} snapshots={d} text={d} files ({d} lines)\n",
+            .{ s.screens.packs_processed, s.screens.screens_written, s.screens.embedded_pngs_written, s.screens.windows_written, s.font.glyph_count, s.font.mapped_codepoints, s.characters.players_processed, s.characters.field_sheets_written, s.characters.battle_sheets_written, s.characters.player_portraits_written, s.characters.ending_portraits_written, s.snapshots.snapshots_written, s.text_files_written, s.text_lines },
+        );
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_screens) {
+        const s = try psp_s2_graphics.exportS2Screens(init.io, arena, &iso, out_dir);
+        try w.print("s2-screens: packs={d} screens={d} embedded_pngs={d} windows={d}\n", .{ s.packs_processed, s.screens_written, s.embedded_pngs_written, s.windows_written });
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_font) {
+        const s = try psp_s2_graphics.exportS2Font(init.io, arena, &iso, out_dir);
+        try w.print("s2-font: {d} glyphs, {d} BMP mappings ({d}x{d} atlas)\n", .{ s.glyph_count, s.mapped_codepoints, s.atlas_width, s.atlas_height });
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_characters) {
+        const s = try psp_s2_graphics.exportS2CharactersAndPortraits(init.io, arena, &iso, out_dir);
+        try w.print("s2-characters: players={d} field={d} battle={d} player_portraits={d} ending_portraits={d}\n", .{ s.players_processed, s.field_sheets_written, s.battle_sheets_written, s.player_portraits_written, s.ending_portraits_written });
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_snapshots) {
+        const s = try psp_s2_graphics.exportS2Snapshots(init.io, arena, &iso, out_dir);
+        try w.print("s2-snapshots: {d} g2mem state files\n", .{s.snapshots_written});
         try w.flush();
         return;
     }

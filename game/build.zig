@@ -267,6 +267,10 @@ pub fn build(b: *std.Build) !void {
         .{ "campaign_content_zon", "assets/campaign/content_zon.zig", &.{} },
         .{ "audio_route", "src/audio_route.zig", &.{ "validation", "zon_load" } },
         .{ "saturn_package", "src/saturn_package.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" } },
+        .{ "viewport", "src/viewport.zig", &.{} },
+        .{ "clear_data", "src/clear_data.zig", &.{} },
+        .{ "gallery", "src/gallery.zig", &.{"clear_data"} },
+        .{ "psp_package", "src/psp_package.zig", &.{ "zon_load", "gallery", "viewport" } },
         .{ "menu_layout", "src/menu_layout.zig", &.{} },
         .{ "settings", "src/settings.zig", &.{} },
         .{ "journey_clock", "src/journey/journey_frame/clock.zig", &.{} },
@@ -301,7 +305,7 @@ pub fn build(b: *std.Build) !void {
         .{ "battle", "src/battle/battle.zig", &.{ "s2_ordinary_formations", "content_identity", "character", "field", "game", "validation", "battle_rules", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
         .{ "combat_session", "tests/support/combat_session/session.zig", &.{ "content_identity", "battle", "battle_rules", "battle_systems" } },
         .{ "combat_world_gate", "tests/support/combat_session/world_gate.zig", &.{ "combat_session", "battle", "world" } },
-        .{ "pause_menu", "src/pause_menu.zig", &.{ "s2_title_name_input", "field", "battle", "audio_route", "settings", "zon_load" } },
+        .{ "pause_menu", "src/pause_menu.zig", &.{ "s2_title_name_input", "field", "battle", "audio_route", "settings", "clear_data", "gallery", "viewport", "zon_load" } },
         .{ "world_field", "tests/support/world_field.zig", &.{ "world", "field" } },
         .{ "world_battle", "tests/support/world_battle.zig", &.{ "content_identity", "world", "world_field", "battle", "combat_session", "combat_world_gate", "world_battle_data", "battle_systems", "zon_load" } },
         .{ "world_view", "src/world_view.zig", &.{ "world", "field", "world_art_data", "zon_load" } },
@@ -423,7 +427,7 @@ pub fn build(b: *std.Build) !void {
     const campaign_test = b.step("test-campaign", "Run consolidated campaign and domain integration tests");
 
     // Primary native executable (headless diagnostics, journey runtime, war mode).
-    const journey_exe = r.addRayExe("suikoden-journey", "src/journey/journey_main.zig", raylib, &.{ "journey_boot", "journey_frame", "journey_content", "journey_persistence", "saturn_package", "war_mode", "raylib" });
+    const journey_exe = r.addRayExe("suikoden-journey", "src/journey/journey_main.zig", raylib, &.{ "journey_boot", "journey_frame", "journey_content", "journey_persistence", "saturn_package", "psp_package", "war_mode", "raylib" });
     const install_journey = b.addInstallArtifact(journey_exe, .{});
     b.getInstallStep().dependOn(&install_journey.step);
     b.step("build-journey", "Build only the connected game without launching a window").dependOn(&install_journey.step);
@@ -791,13 +795,17 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/psp_iso.zig",
         "src/compiler/psp_text.zig",
         "src/compiler/psp_graphics.zig",
+        "src/compiler/psp_s2_graphics.zig",
         "src/compiler/psp_audio.zig",
         "src/compiler/psp_mwo3.zig",
         "src/compiler/psp_rooms.zig",
         "src/viewport.zig",
         "src/clear_data.zig",
-        "src/gallery.zig",
     }, &.{}, false);
+    _ = r.addTest(psp_tests, "src/gallery.zig", &.{"clear_data"}, false);
+    _ = r.addTest(psp_tests, "src/psp_package.zig", &.{ "zon_load", "gallery", "viewport" }, false);
+    _ = r.addTest(psp_tests, "tests/psp_package_boot.zig", &.{ "psp_package", "pause_menu" }, false);
+    _ = r.addTest(psp_tests, "src/platform_recovery/display.zig", &.{"pause_menu"}, false);
     compiler_tests.dependOn(psp_tests);
 
     _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_level_growth", "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });

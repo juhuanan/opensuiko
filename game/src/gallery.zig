@@ -8,7 +8,7 @@
 //!   3. `ending_viewer` (`エンディング`)     — Replay unlocked ending sequence
 //!   4. `staff_roll`    (`スタッフロール`)   — Replay credits
 const std = @import("std");
-const clear_data = @import("clear_data.zig");
+const clear_data = @import("clear_data");
 
 pub const Mode = enum(u8) {
     sound_mode = 0,

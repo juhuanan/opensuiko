@@ -33,7 +33,43 @@ fn inspectTitleSaves(init: std.process.Init, save_path: ?[]const u8, state: *jou
             return;
         };
         title.ready(state.menu.summaries);
+        if (std.Io.Dir.cwd().openDir(init.io, save, .{})) |dir_val| {
+            var dir = dir_val;
+            defer dir.close(init.io);
+            if (pause.clear_data.read(init.io, init.gpa, dir)) |loaded_val| {
+                var loaded = loaded_val;
+                defer loaded.deinit();
+                title.applyClearData(loaded.value.gallery, loaded.value.ending);
+            } else |_| {}
+        } else |_| {}
     }
+}
+
+fn persistClearData(init: std.process.Init, save_path: ?[]const u8, state: *const journey.State, stars_recruited: u8, title: *pause.title.State) void {
+    const stars: u8 = @max(@as(u8, 1), @min(pause.clear_data.max_stars, stars_recruited));
+    const ending_kind: pause.clear_data.EndingKind = if (stars >= pause.clear_data.max_stars) .full_108_stars else .partial_roster;
+    const hero_raw = if (state.progress().party.selected[0]) |leader| leader.name else "Tir";
+    const hero_name = if (hero_raw.len > 0 and hero_raw.len <= 32) hero_raw else "Tir";
+    const castle_raw = state.progress().story.castleName();
+    const castle_name = if (castle_raw.len > 0 and castle_raw.len <= 32) castle_raw else "Toran";
+    const record: pause.clear_data.Record = .{
+        .edition = if (state.data.isSuikoden2()) "s2" else "s1",
+        .hero_name = hero_name,
+        .castle_name = castle_name,
+        .ending = ending_kind,
+        .stars_recruited = stars,
+        .play_ticks = state.elapsed_ticks,
+        .money = state.progress().money,
+        .gallery = .allUnlocked(),
+    };
+    title.applyClearData(record.gallery, record.ending);
+    const save = save_path orelse return;
+    std.Io.Dir.cwd().createDirPath(init.io, save) catch return;
+    var dir = std.Io.Dir.cwd().openDir(init.io, save, .{}) catch return;
+    defer dir.close(init.io);
+    pause.clear_data.write(init.io, init.gpa, dir, record) catch |err| {
+        std.log.warn("Clear data save failed: {s}", .{@errorName(err)});
+    };
 }
 
 const App = struct {
@@ -111,6 +147,31 @@ const App = struct {
             } else {
                 self.title.message = "The save directory is unavailable.";
             },
+            .gallery_action => switch (self.title.gallery_effect) {
+                .none, .exit_gallery => {},
+                .locked_requires_clear_data => self.title.message = "Clear the game to unlock Gallery modes.",
+                .play_bgm => self.title.message = "Playing Gallery BGM track.",
+                .stop_bgm => self.title.message = "",
+                .play_movie => |idx| {
+                    self.title.phase = .movie;
+                    self.title.movie_stage = switch (idx % 3) {
+                        0 => .logo,
+                        1 => .opening,
+                        else => .attract,
+                    };
+                    self.title.movie_tick = 0;
+                    self.title.message = "";
+                },
+                .launch_event_snapshot => self.title.message = "Event Viewer snapshot selected.",
+                .play_ending, .play_staff_roll => {
+                    self.resetSession(try self.boot_state.newState(), false);
+                    if (self.state.startEnding(self.init_ctx.gpa)) |_| {
+                        self.title.phase = .playing;
+                    } else |_| {
+                        self.title.message = "Ending sequence unavailable in this package.";
+                    }
+                },
+            },
             .none => {},
         }
         if (self.title.phase == .playing) {
@@ -161,6 +222,11 @@ const App = struct {
             try audio_sync.loadDiceMusic(&self.resources.audio_player, request)
         else
             null;
+        const was_ending = self.state.mode == .ending;
+        const ending_stars: u8 = if (self.state.active_ending) |*ae|
+            @intCast(@min(@as(usize, pause.clear_data.max_stars), ae.census.recruited + ae.census.recruited_alternate))
+        else
+            1;
         const step = try self.state.advanceSimulation(.{
             .menu = self.input.menu_input,
             .combat = self.input.battle_input,
@@ -168,6 +234,9 @@ const App = struct {
             .dice_music_ready = dice_music_ready,
             .party = party_input,
         });
+        if (was_ending and self.state.mode != .ending) {
+            persistClearData(self.init_ctx, self.boot_state.save_path, &self.state, ending_stars, &self.title);
+        }
 
         if (step.field_music) |request| {
             if (try audio_sync.pollFieldMusic(&self.resources.audio_player, request, self.state.field_state.music))

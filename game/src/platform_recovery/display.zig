@@ -17,7 +17,7 @@ const diagnostic = @import("diagnostic.zig");
 
 pub const window_limit: i32 = 16384;
 
-pub const Canvas = enum { field, journey, battle, replay_world, replay_field };
+pub const Canvas = enum { field, journey, journey_widescreen, battle, replay_world, replay_field };
 
 pub const Spec = struct {
     width: i32,
@@ -31,8 +31,10 @@ pub fn spec(canvas: Canvas) Spec {
     return switch (canvas) {
         // 512x432 field canvas, minimum window 512x432.
         .field => .{ .width = 512, .height = 432, .top = 0, .min_width = 512, .min_height = 432 },
-        // journey_main.zig: 640x480 canvas, minimum window 640x480.
+        // journey_main.zig: 640x480 4:3 canvas, minimum window 640x480.
         .journey => .{ .width = 640, .height = 480, .top = 0, .min_width = 640, .min_height = 480 },
+        // Widescreen 16:9 canvas (2x 426x240), minimum window 852x480.
+        .journey_widescreen => .{ .width = 852, .height = 480, .top = 0, .min_width = 852, .min_height = 480 },
         // 640x480 battle canvas, minimum window 640x480.
         .battle => .{ .width = 640, .height = 480, .top = 0, .min_width = 640, .min_height = 480 },
         // world_replay_platform.zig: 320x240 world canvas under a 48px HUD,
@@ -174,4 +176,19 @@ pub fn applyPreferences(current: settings.Value, next: settings.Value, sink: Pre
 test "unsupported window is a typed error, not a clamped 1x overflow" {
     try std.testing.expectError(error.UnsupportedWindowSize, resolve(.field, .{ .width = 500, .height = 432 }));
     try std.testing.expectError(error.InvalidWindowSize, resolve(.field, .{ .width = 0, .height = 0 }));
+}
+
+test "journey_widescreen resolves 16:9 integer layouts cleanly" {
+    const l1 = try resolve(.journey_widescreen, .{ .width = 1280, .height = 960 });
+    try std.testing.expectEqual(@as(i32, 1), l1.scale);
+    try std.testing.expectEqual(@as(i32, 852), l1.width);
+    try std.testing.expectEqual(@as(i32, 480), l1.height);
+    try std.testing.expectEqual(@as(i32, 214), l1.x);
+    try std.testing.expectEqual(@as(i32, 240), l1.y);
+
+    const l2 = try resolve(.journey_widescreen, .{ .width = 1920, .height = 1080 });
+    try std.testing.expectEqual(@as(i32, 2), l2.scale);
+    try std.testing.expectEqual(@as(i32, 1704), l2.width);
+    try std.testing.expectEqual(@as(i32, 960), l2.height);
+    try std.testing.expectError(error.UnsupportedWindowSize, resolve(.journey_widescreen, .{ .width = 640, .height = 480 }));
 }

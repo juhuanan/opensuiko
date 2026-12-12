@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const raylib_app = @import("raylib_app");
 const title = @import("pause_menu").title;
+const gallery = @import("pause_menu").gallery;
 const ui = @import("ui");
 
 pub const Media = struct {
@@ -268,9 +269,13 @@ fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *co
                     context.text("PUSH START", 220, 304, 24, .gold);
                 }
             } else {
-                const win_y: i32 = if (use_clouds) 174 else 224;
-                context.window(170, win_y, 300, 148);
-                const labels = [_][]const u8{ "Continue game", if (state.opening_context) "New game" else title.start_label, "Quit" };
+                const show_gallery = state.gallery_enabled;
+                const win_y: i32 = if (use_clouds) (if (show_gallery) 156 else 174) else (if (show_gallery) 206 else 224);
+                const win_h: i32 = if (show_gallery) 186 else 148;
+                context.window(170, win_y, 300, win_h);
+                const labels_3 = [_][]const u8{ "Continue game", if (state.opening_context) "New game" else title.start_label, "Quit" };
+                const labels_4 = [_][]const u8{ "Continue game", if (state.opening_context) "New game" else title.start_label, "Gallery", "Quit" };
+                const labels: []const []const u8 = if (show_gallery) &labels_4 else &labels_3;
                 for (labels, 0..) |label, i| {
                     const y = win_y + 20 + @as(i32, @intCast(i)) * 38;
                     const text = context.label(.menu, label, label);
@@ -307,6 +312,7 @@ fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *co
             context.text("Your existing saves will be kept.", 138, 240, 16, .light_gray);
             context.numberText("{s}{s}    {s}{s}", .{ if (state.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!state.yes) "> " else "  ", context.label(.menu, "No", "No") }, 204, 290, 22, .gold);
         },
+        .gallery => drawGallery(state, context),
     }
     if (state.message.len != 0) context.text(state.message, 52, 392, 14, .gold);
     if (state.phase == .title and state.awaiting_start) {
@@ -341,9 +347,12 @@ fn drawFallback(state: title.State, episode_name: []const u8, context: *const ui
             context.text("Video playback metadata (media review open)", 118, 290, 15, .light_gray);
         },
         .title => {
-            const labels = [_][]const u8{ "Continue", if (state.opening_context) "New Game" else title.start_label, "Quit" };
+            const labels_3 = [_][]const u8{ "Continue", if (state.opening_context) "New Game" else title.start_label, "Quit" };
+            const labels_4 = [_][]const u8{ "Continue", if (state.opening_context) "New Game" else title.start_label, "Gallery", "Quit" };
+            const labels: []const []const u8 = if (state.gallery_enabled) &labels_4 else &labels_3;
+            const step_y: i32 = if (state.gallery_enabled) 42 else 48;
             for (labels, 0..) |label, i| {
-                const y = 208 + @as(i32, @intCast(i)) * 48;
+                const y = 196 + @as(i32, @intCast(i)) * step_y;
                 const text = context.label(.menu, label, label);
                 if (state.selection == i) {
                     context.selectedText(">", 188, y, 24, .gold);
@@ -373,8 +382,57 @@ fn drawFallback(state: title.State, episode_name: []const u8, context: *const ui
             context.text("Your existing saves will be kept.", 134, 244, 18, .light_gray);
             context.numberText("{s}{s}    {s}{s}", .{ if (state.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!state.yes) "> " else "  ", context.label(.menu, "No", "No") }, 192, 302, 23, .gold);
         },
+        .gallery => drawGallery(state, context),
         .playing => {},
     }
     context.text(state.message, 52, 390, 14, .gold);
     context.text("Arrows / D-pad: choose   Enter / Confirm: select", 80, 448, 16, .light_gray);
+}
+
+fn drawGallery(state: title.State, context: *const ui.Context) void {
+    const gs = state.gallery_state;
+    const cat = state.gallery_catalog;
+    context.window(76, 128, 488, 252);
+    switch (gs.phase) {
+        .menu => {
+            context.text("GALLERY / OMAKE", 104, 146, 22, .gold);
+            inline for (0..gallery.Mode.count) |i| {
+                const mode: gallery.Mode = @fromBackingInt(@as(u8, i));
+                const y: i32 = 186 + @as(i32, i) * 34;
+                const unlocked = gs.isModeUnlocked(mode);
+                const selected = gs.menu_cursor == i;
+                const color: rl.Color = if (!unlocked) .gray else if (selected) .gold else .ray_white;
+                context.numberText("{s}{s}{s}", .{
+                    if (selected) "> " else "  ",
+                    mode.labelEn(),
+                    if (unlocked) "" else " [Locked]",
+                }, 116, y, 19, color);
+            }
+        },
+        .sound_mode => {
+            context.text("SOUND MODE", 104, 146, 22, .gold);
+            context.numberText("Track {d} / {d}", .{ gs.sound_index + 1, cat.sound_track_count }, 120, 210, 22, .ray_white);
+            if (gs.playing_bgm) |track| {
+                context.numberText("Now Playing: Track {d}", .{track + 1}, 120, 256, 18, .gold);
+            } else {
+                context.text("Confirm: Play   Cancel: Back", 120, 256, 16, .light_gray);
+            }
+        },
+        .movie_viewer => {
+            context.text("MOVIE VIEWER", 104, 146, 22, .gold);
+            for (cat.movies, 0..) |m, i| {
+                const y: i32 = 192 + @as(i32, @intCast(i)) * 34;
+                const selected = gs.movie_index == i;
+                context.numberText("{s}{s}", .{ if (selected) "> " else "  ", m.id }, 116, y, 19, if (selected) .gold else .ray_white);
+            }
+        },
+        .event_viewer => {
+            context.text("EVENT VIEWER", 104, 146, 22, .gold);
+            for (cat.events, 0..) |ev, i| {
+                const y: i32 = 192 + @as(i32, @intCast(i)) * 34;
+                const selected = gs.event_index == i;
+                context.numberText("{s}{s}", .{ if (selected) "> " else "  ", ev.id }, 116, y, 19, if (selected) .gold else .ray_white);
+            }
+        },
+    }
 }

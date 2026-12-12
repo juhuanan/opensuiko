@@ -4,6 +4,7 @@ const boot = @import("journey_boot");
 const frame = @import("journey_frame");
 const journey_content = @import("journey_content");
 const persistence = @import("journey_persistence");
+const psp_package = @import("psp_package");
 const saturn_package = @import("saturn_package");
 const war_mode = @import("war_mode");
 
@@ -53,6 +54,41 @@ pub fn main(init: std.process.Init) !void {
                 pkg.field_index.total_rooms,
                 booted.hero_name,
                 booted.hero_level,
+            });
+            return;
+        }
+        if (!has_playable_room and psp_package.isPspPack(init.io, init.gpa, args[2])) {
+            var dir = std.Io.Dir.cwd().openDir(init.io, args[2], .{}) catch |err| {
+                std.debug.print("ERROR: {s}: {s}\n", .{ args[2], @errorName(err) });
+                std.process.exit(1);
+            };
+            defer dir.close(init.io);
+            var pdiag: psp_package.Diagnostic = .{};
+            var pkg = psp_package.Package.load(init.gpa, init.io, dir, true, &pdiag) catch |err| {
+                std.debug.print("ERROR: {s}: {s}\n", .{ pdiag.path, @errorName(err) });
+                std.process.exit(1);
+            };
+            defer pkg.deinit();
+            const booted = pkg.bootNewGame() catch |err| {
+                std.debug.print("ERROR: psp boot: {s}\n", .{@errorName(err)});
+                std.process.exit(1);
+            };
+            std.debug.print("OK: {s} is a loadable PSP content package ({s} v{s}, {d}x{d} widescreen, {d}-way move, {d} overlays, {d} chars, {d} items, {d} runes, {d} event rooms, {d} rendered rooms, {d} BGM, {d} SFX, {d} gallery snapshots)\n", .{
+                args[2],
+                booted.disc_id,
+                booted.disc_version,
+                pkg.header.viewport.width,
+                pkg.header.viewport.height,
+                booted.movement_directions,
+                booted.overlays_verified,
+                booted.character_slots,
+                booted.item_count,
+                booted.rune_count,
+                booted.event_room_count,
+                booted.rendered_room_count,
+                booted.bgm_track_count,
+                booted.sfx_wav_count,
+                booted.gallery_snapshots,
             });
             return;
         }

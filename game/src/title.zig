@@ -1,5 +1,27 @@
 pub const native_names = @import("s2_title_name_input");
+const clear_data = @import("clear_data");
+const gallery = @import("gallery");
 const slots = @import("save_slots.zig");
+
+pub const default_gallery_movies = [_]gallery.MovieEntry{
+    .{ .id = "573logo", .path = "DEMO/573LOGO.STR" },
+    .{ .id = "opening", .path = "DEMO/SUIKODEN.STR" },
+    .{ .id = "attract", .path = "OPEN15MX.STR" },
+};
+
+pub const default_gallery_events = [_]gallery.EventEntry{
+    .{ .index = 0, .id = "g1mem_000", .snapshot_path = "gallery/event_snapshots/g1mem_000.state" },
+    .{ .index = 1, .id = "g1mem_001", .snapshot_path = "gallery/event_snapshots/g1mem_001.state" },
+    .{ .index = 2, .id = "g1mem_002", .snapshot_path = "gallery/event_snapshots/g1mem_002.state" },
+    .{ .index = 3, .id = "g1mem_003", .snapshot_path = "gallery/event_snapshots/g1mem_003.state" },
+};
+
+pub const default_gallery_catalog: gallery.Catalog = .{
+    .sound_track_count = 79,
+    .movies = &default_gallery_movies,
+    .events = &default_gallery_events,
+    .has_full_ending = true,
+};
 pub const start_label = "Start authored episode";
 pub const confirmation_label = "Start this authored episode?";
 pub const ticks_per_second = 60;
@@ -53,11 +75,15 @@ pub const Input = struct {
         return self.up or self.down or self.left or self.right or self.confirm or self.cancel or self.erase or self.text.len != 0;
     }
 };
-pub const Effect = enum { none, inspect, load, start_episode, start_opening, quit };
+pub const Effect = enum { none, inspect, load, start_episode, start_opening, gallery_action, quit };
 pub const State = struct {
     opening_context: bool = false,
     awaiting_start: bool = false,
-    phase: enum { movie, title, saves, hero_name, episode_confirm, playing } = .title,
+    phase: enum { movie, title, saves, hero_name, episode_confirm, gallery, playing } = .title,
+    gallery_enabled: bool = false,
+    gallery_state: gallery.State = .{},
+    gallery_catalog: gallery.Catalog = default_gallery_catalog,
+    gallery_effect: gallery.Effect = .none,
     movie_stage: MovieStage = .logo,
     movie_tick: u32 = 0,
     title_ticks: u32 = 0,
@@ -98,6 +124,11 @@ pub const State = struct {
     pub fn currentMovie(self: State) MovieSpec {
         return movieSpec(self.movie_stage);
     }
+    pub fn applyClearData(self: *State, unlocks: clear_data.GalleryUnlocks, ending: clear_data.EndingKind) void {
+        self.gallery_enabled = true;
+        self.gallery_state = gallery.State.init(unlocks, ending);
+    }
+
     pub fn ready(self: *State, summaries: [slots.count]slots.Summary) void {
         self.summaries = summaries;
         for (summaries) |entry| if (entry.status == .ready or entry.status == .backup) {
@@ -133,7 +164,7 @@ pub const State = struct {
                     }
                 }
             },
-            .saves, .hero_name, .episode_confirm => self.title_ticks +%= 1,
+            .saves, .hero_name, .episode_confirm, .gallery => self.title_ticks +%= 1,
             .playing => {},
         }
         return .none;
@@ -186,8 +217,27 @@ pub const State = struct {
             }
             return .none;
         }
+        if (self.phase == .gallery) {
+            const ge = self.gallery_state.step(self.gallery_catalog, .{
+                .up = input.up,
+                .down = input.down,
+                .left = input.left,
+                .right = input.right,
+                .confirm = input.confirm,
+                .cancel = input.cancel,
+            });
+            self.gallery_effect = ge;
+            if (ge == .exit_gallery) {
+                self.phase = .title;
+                self.message = "";
+                return .none;
+            }
+            if (ge != .none) return .gallery_action;
+            return .none;
+        }
         const selection = if (self.phase == .saves) &self.slot else &self.selection;
-        const count: usize = if (self.phase == .saves) slots.count else 3;
+        const title_count: usize = if (self.gallery_enabled) 4 else 3;
+        const count: usize = if (self.phase == .saves) slots.count else title_count;
         if (input.cancel) {
             self.phase = .title;
             self.message = "";
@@ -228,6 +278,15 @@ pub const State = struct {
                     self.phase = .episode_confirm;
                     self.yes = false;
                 }
+            },
+            2 => {
+                if (self.gallery_enabled) {
+                    self.phase = .gallery;
+                    self.gallery_state.phase = .menu;
+                    self.gallery_effect = .none;
+                    return .none;
+                }
+                return .quit;
             },
             else => return .quit,
         }
@@ -348,3 +407,30 @@ pub const State = struct {
         return if (row == 4) 10 else name_cols;
     }
 };
+
+test "title gallery stays hidden by default and unlocks 4th menu item on clear data" {
+    const std = @import("std");
+    // Default 3-item menu: index 2 is Quit.
+    var classic: State = .{ .selection = 2 };
+    try std.testing.expectEqual(Effect.quit, classic.tick(.{ .confirm = true }));
+
+    // Unlocked via clear_data: index 2 enters Gallery, index 3 is Quit.
+    var unlocked: State = .{ .selection = 2 };
+    unlocked.applyClearData(.allUnlocked(), .full_108_stars);
+    try std.testing.expectEqual(Effect.none, unlocked.tick(.{ .confirm = true }));
+    try std.testing.expectEqual(@as(@TypeOf(unlocked.phase), .gallery), unlocked.phase);
+
+    // Sound Mode -> Play Track 1 -> Cancel back to Gallery menu -> Cancel back to Title
+    try std.testing.expectEqual(Effect.none, unlocked.tick(.{ .confirm = true }));
+    try std.testing.expectEqual(Effect.gallery_action, unlocked.tick(.{ .confirm = true }));
+    try std.testing.expectEqual(gallery.Effect{ .play_bgm = 0 }, unlocked.gallery_effect);
+    try std.testing.expectEqual(Effect.gallery_action, unlocked.tick(.{ .cancel = true }));
+    try std.testing.expectEqual(gallery.Effect.stop_bgm, unlocked.gallery_effect);
+    try std.testing.expectEqual(Effect.none, unlocked.tick(.{ .cancel = true }));
+    try std.testing.expectEqual(@as(@TypeOf(unlocked.phase), .title), unlocked.phase);
+
+    // Selecting row 3 quits cleanly.
+    _ = unlocked.tick(.{ .down = true });
+    try std.testing.expectEqual(@as(usize, 3), unlocked.selection);
+    try std.testing.expectEqual(Effect.quit, unlocked.tick(.{ .confirm = true }));
+}

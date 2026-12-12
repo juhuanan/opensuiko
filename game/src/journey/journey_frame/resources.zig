@@ -99,6 +99,7 @@ pub const Resources = struct {
     battle_ground: ?rl.Texture2D = null,
     canvas: raylib_app.completed_canvas.Canvas,
     outgoing_canvas: rl.RenderTexture2D,
+    wide_canvas: rl.RenderTexture2D,
     field_canvas: rl.RenderTexture2D,
     war_renderer: WarRenderer,
     utf8_font: ?rl.Font = null,
@@ -224,6 +225,9 @@ pub const Resources = struct {
         const outgoing_canvas = try raylib_app.loadPointCanvas(canvas.gpu.texture.width, canvas.gpu.texture.height);
         errdefer rl.unloadRenderTexture(outgoing_canvas);
 
+        const wide_canvas = try raylib_app.loadPointCanvas(852, 480);
+        errdefer rl.unloadRenderTexture(wide_canvas);
+
         const field_canvas = try raylib_app.loadPointCanvas(512, 432);
         errdefer rl.unloadRenderTexture(field_canvas);
 
@@ -251,6 +255,7 @@ pub const Resources = struct {
             .battle_ground = battle_ground,
             .canvas = canvas,
             .outgoing_canvas = outgoing_canvas,
+            .wide_canvas = wide_canvas,
             .field_canvas = field_canvas,
             .war_renderer = war_renderer,
             .utf8_font = utf8_font,
@@ -264,6 +269,7 @@ pub const Resources = struct {
         if (self.party_background) |background| background.deinit();
         self.war_renderer.deinit();
         rl.unloadRenderTexture(self.field_canvas);
+        rl.unloadRenderTexture(self.wide_canvas);
         rl.unloadRenderTexture(self.outgoing_canvas);
         self.canvas.deinit();
         if (self.battle_ground) |ground| rl.unloadTexture(ground);
