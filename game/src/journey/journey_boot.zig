@@ -136,6 +136,8 @@ pub const Boot = struct {
         try state.validateScenePartyChanges();
         try state.initializeRoomVisit();
         if (self.bundle.s2_events) |packet| {
+            state.s2_duel_programs = self.bundle.s2_duel_programs;
+            state.s2_war_plans = self.bundle.s2_war_plans;
             state.s2_vm = journey.s2_event_runtime.State.init(packet);
             state.s2_vm.?.effect_asset = if (retail_s2) self.bundle.s2_effect_asset else null;
             state.s2_vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;

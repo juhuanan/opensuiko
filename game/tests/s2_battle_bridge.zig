@@ -115,3 +115,121 @@ test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays
     try std.testing.expectEqual(orig_encounters.ptr, s.combat.content.encounters.ptr);
     try std.testing.expect(s.progress().money >= money_before);
 }
+
+test "s2 live duel request launches playable duel with disc opponent stats and returns to field" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+
+    var s = boot.state;
+    defer s.releaseRestoredSave();
+    s.s2_live_battles = true;
+
+    const programs = s.s2_duel_programs orelse return error.MissingS2DuelPrograms;
+    const opp = (programs.program(0) orelse return error.MissingS2DuelProgram0).rules.material.opponent;
+    const expected_max_hp: i32 = @max(@as(i32, 1), @as(i32, opp.maximum_hp));
+
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = 1,
+        .area = 1,
+        .scene = 0,
+        .event = 0,
+        .pc = 0,
+        .mode = 2,
+        .selector = 0,
+    } };
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.duel, s.mode);
+    try std.testing.expect(s.active_duel != null);
+    try std.testing.expectEqual(expected_max_hp, s.active_duel.?.state.fighters[1].maximum_hp);
+
+    s.active_duel.?.state.fighters[0].maximum_hp = 9999;
+    s.active_duel.?.state.fighters[0].hp = 9999;
+    s.active_duel.?.state.fighters[0].attack = 9999;
+
+    var ticks: usize = 0;
+    while (s.mode == .duel and ticks < 1000) : (ticks += 1) {
+        const confirm = switch (s.active_duel.?.state.phase) {
+            .choosing, .finished => true,
+            else => false,
+        };
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
+    }
+
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.active_duel == null);
+    try std.testing.expect(s.s2_vm.?.pending_battle == null);
+}
+
+test "s2 live war request launches playable war and warps to war_return on victory" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+
+    var s = boot.state;
+    defer s.releaseRestoredSave();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+    const target_room = for (vm.packet.rooms) |room| {
+        if (std.mem.eql(u8, room.room_id, "va01_room_1")) break room;
+    } else return error.MissingVa01Room1;
+
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = 1,
+        .area = 1,
+        .scene = 0,
+        .event = 0,
+        .pc = 0,
+        .mode = null,
+        .selector = 0,
+        .war_return = .{
+            .region = target_room.region,
+            .area = target_room.area,
+            .scene = target_room.scene_index,
+            .hx = 4,
+            .hy = 4,
+        },
+    } };
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.war, s.mode);
+    try std.testing.expect(s.active_war != null);
+
+    var engine = &s.active_war.?.session.engine;
+    engine.phase = .result;
+    engine.result = .{
+        .outcome = .side0_victory,
+        .casualties = .{ 0, 0 },
+        .rng = engine.rng,
+        .attempt_id = 1,
+        .receipt = 1,
+        .consequence_count = 0,
+        .consequences = undefined,
+    };
+
+    _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.active_war == null);
+    try std.testing.expect(s.s2_vm.?.pending_battle == null);
+    try std.testing.expectEqualStrings("va01_room_1", s.package.rooms[s.field_state.room].id);
+}

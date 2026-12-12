@@ -9,7 +9,9 @@
 const std = @import("std");
 const battle = @import("battle");
 const battle_flow = @import("journey_battle");
+const duel = @import("duel");
 const journey = @import("journey.zig");
+const modes = @import("modes.zig");
 const s2_event_runtime = @import("s2_event_runtime");
 
 const foe_ids = [6][]const u8{
@@ -35,11 +37,7 @@ pub fn begin(
     vm: *s2_event_runtime.State,
     request: *s2_event_runtime.PendingBattle,
 ) !bool {
-    if (state.mode != .field or state.s2_active_battle != null) return false;
-    if (state.combat.content.enemies.len == 0 or state.combat.content.encounters.len == 0) {
-        vm.pending_battle = null;
-        return false;
-    }
+    if (state.mode != .field or state.s2_active_battle != null or state.active_duel != null or state.active_war != null) return false;
 
     // Ensure any mid-tile field movement settles cleanly before entering combat.
     state.field_state.walking = false;
@@ -49,6 +47,22 @@ pub fn begin(
     state.field_state.dialogue = null;
 
     const site = request.site;
+    if (site.mode == 2) {
+        try beginDuel(state, site.selector);
+        return true;
+    }
+    if (site.war_return != null) {
+        const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
+        const scenario_id = journey.Data.default_s1_wars[site.selector % journey.Data.default_s1_wars.len];
+        try modes.startWarById(state, std.heap.page_allocator, scenario_id, seed);
+        return true;
+    }
+
+    if (state.combat.content.enemies.len == 0 or state.combat.content.encounters.len == 0) {
+        vm.pending_battle = null;
+        return false;
+    }
+
     const saved_enemies = state.combat.content.enemies;
     const saved_encounters = state.combat.content.encounters;
     const template = saved_enemies[0];
@@ -133,4 +147,36 @@ pub fn begin(
 
     try battle_flow.beginCombat(state, 0);
     return true;
+}
+
+fn beginDuel(state: *journey.State, selector: u8) !void {
+    const items = state.combat.progress.party.items();
+    const player: duel.FighterState = if (items.len > 0) blk: {
+        const hero = items[0];
+        const stats = state.combat.stats(0);
+        const max_hp: i32 = @max(@as(i32, hero.max_hp), 1);
+        break :blk .{
+            .maximum_hp = max_hp,
+            .hp = std.math.clamp(@as(i32, hero.hp), 1, max_hp),
+            .attack = @max(@as(u16, 1), stats.attack),
+            .defense = stats.defense,
+        };
+    } else .{ .maximum_hp = 240, .hp = 240, .attack = 160, .defense = 80 };
+
+    if (state.s2_duel_programs) |packet| {
+        if (packet.program(selector) orelse packet.program(0)) |entry| {
+            const opp = entry.rules.material.opponent;
+            const max_hp: i32 = @max(@as(i32, 1), @as(i32, opp.maximum_hp));
+            const opponent: duel.FighterState = .{
+                .maximum_hp = max_hp,
+                .hp = std.math.clamp(@as(i32, opp.initial_hp), 1, max_hp),
+                .attack = @max(@as(u16, 1), opp.native_stats[0]),
+                .defense = opp.native_stats[3],
+            };
+            const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
+            try modes.startDuel(state, std.heap.page_allocator, "shu_kwanda", .{ player, opponent }, .{ .bios_state = seed });
+            return;
+        }
+    }
+    try modes.startDuelById(state, std.heap.page_allocator, "shu_kwanda");
 }

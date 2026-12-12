@@ -11,6 +11,7 @@ const war_scenarios_data = @import("war_scenarios_data");
 const endings = @import("endings");
 const ending_data = @import("ending_data");
 const journey = @import("journey.zig");
+const exploration = @import("exploration.zig");
 
 pub fn deinitActiveModes(state: *journey.State) void {
     if (state.active_duel) |*active| {
@@ -105,6 +106,7 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
             }
             active.parsed.deinit();
             state.active_duel = null;
+            if (state.s2_vm) |*vm| vm.pending_battle = null;
             state.mode = if (won) .field else .defeat;
         },
         else => try active.state.tick(),
@@ -191,10 +193,32 @@ pub fn tickWar(state: *journey.State, input: war_session.Input) !void {
                 state.mode = .game_over;
                 return;
             }
+            const war_return = if (state.s2_vm) |*vm|
+                if (vm.pending_battle) |pb| pb.site.war_return else null
+            else
+                null;
+            if (state.s2_vm) |*vm| vm.pending_battle = null;
             active.session.deinit();
             if (active.parsed) |parsed| parsed.deinit();
             state.active_war = null;
             state.mode = if (won) .field else .defeat;
+            if (won) if (war_return) |wr| if (state.s2_vm) |vm| {
+                for (vm.packet.rooms) |room| {
+                    if (room.region == wr.region and room.area == wr.area and room.scene_index == wr.scene) {
+                        if (state.package.roomIndex(room.room_id)) |dest_idx| {
+                            const dest_room = state.package.rooms[dest_idx];
+                            const max_x = @max(@as(i32, 0), dest_room.width - 16);
+                            const max_y = @max(@as(i32, 0), dest_room.height - 16);
+                            state.field_state.enterRoom(dest_idx, .{
+                                .x = std.math.clamp(@as(i32, wr.hx) * 16, 0, max_x),
+                                .y = std.math.clamp(@as(i32, wr.hy) * 16, 0, max_y),
+                            });
+                            try exploration.onRoomChange(state, false);
+                        }
+                        break;
+                    }
+                }
+            };
         }
         return;
     }
