@@ -36,6 +36,14 @@ pub const FeedbackRows = struct {
     }
 };
 
+pub fn toQ12(point: battle.Position) [3]i32 {
+    return .{
+        @intFromFloat(@round(point.x * 4096)),
+        @intFromFloat(@round(point.y * 4096)),
+        @intFromFloat(@round(point.z * 4096)),
+    };
+}
+
 pub fn homePosition(state: *const battle.State, index: usize) battle.Position {
     return if (index < state.partyCount()) state.content.formation_slots[state.formationSlot(index)] else state.content.encounters[state.encounter].positions[index - state.partyCount()];
 }

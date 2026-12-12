@@ -7,9 +7,10 @@ const camera = @import("battle_camera");
 const unite_systems = battle_systems.unite;
 const combat_effects = @import("combat_systems").effects;
 
-pub const s2_resident_list = @import("s2_resident_list.zig");
-pub const s2_contact = @import("s2_contact_actor.zig");
-pub const s2_ko_playback = @import("s2_knockout_playback.zig");
+const s2_research = @import("s2_research/root.zig");
+pub const s2_resident_list = s2_research.resident_list;
+pub const s2_contact = s2_research.contact;
+pub const s2_ko_playback = s2_research.ko_playback;
 pub const actor_host = @import("battle_actor_host.zig");
 pub const physical = @import("battle_physical.zig");
 pub const counter = @import("battle_counter.zig");
@@ -121,12 +122,15 @@ const battle_enemy_wave_host_mod = @import("battle_enemy_wave_host.zig");
 pub const revival = @import("battle_revival.zig");
 
 pub const State = struct {
+    // -- Core RPG Combat State --
     content: Content,
     progress: field.game_state.Progress,
     characters: [Party.roster_capacity]character.State = @splat(.{}),
     formation: character.Formation = .{},
     rules: field.items.Rules,
     random: std.Random.DefaultPrng,
+
+    // -- S1 PS1-Exact Choreography & Replay State --
     spell_scenes: ?*const spell_scene.Packet = null,
     unite_actors: ?*const actor_host.Bundle = null,
     unite_vm: unite_playback.State = .{},
@@ -185,6 +189,8 @@ pub const State = struct {
     round_start_pending: bool = false,
     last_round_actor: usize = 0,
     round_camera_choice: ?u8 = null,
+
+    // -- Active Encounter & Turn Progression State --
     encounter: usize = 0,
     phase: Phase = .intro,
     actor: usize = 0,
@@ -540,6 +546,8 @@ pub const State = struct {
     pub const beginUniteAction = battle_turn_dispatch_mod.beginUniteAction;
     pub const startUniteAction = battle_turn_dispatch_mod.startUniteAction;
     pub const beginRuneAttack = battle_turn_dispatch_mod.beginRuneAttack;
+
+    // -- S1 PS1 Choreography Host Forwards --
     pub const sourcePhysicalRuneOwner = battle_physical_host_mod.sourcePhysicalRuneOwner;
     pub const beginSourcePhysicalRune = battle_physical_host_mod.beginSourcePhysicalRune;
     pub const preparePhysicalRune = battle_physical_host_mod.preparePhysicalRune;
@@ -615,6 +623,8 @@ pub const State = struct {
     pub const wardReturnTick = battle_actions_mod.wardReturnTick;
     pub const coverDuration = battle_actions_mod.coverDuration;
     pub const protector = battle_actions_mod.protector;
+    pub const Backend = battle_actions_mod.Backend;
+    pub const backend = battle_actions_mod.backend;
     pub const integrationHost = battle_actions_mod.integrationHost;
     pub const protectionFailure = battle_actions_mod.protectionFailure;
     pub const frontProjectileDecision = battle_actions_mod.frontProjectileDecision;

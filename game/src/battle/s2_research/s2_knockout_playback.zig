@@ -4,9 +4,9 @@
 const std = @import("std");
 const forms = @import("s2_ordinary_formations");
 const actions = forms.actions;
-const actor_host = @import("battle_actor_host.zig");
+const actor_host = @import("../battle_actor_host.zig");
 const attachment = @import("s2_child_attachment.zig");
-const vm = @import("battle_actor_program.zig");
+const vm = @import("../battle_actor_program.zig");
 
 pub const Row = struct {
     identity: union(enum) { party: u8, enemy: forms.EnemyRef },

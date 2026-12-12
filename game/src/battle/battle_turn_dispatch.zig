@@ -290,7 +290,7 @@ pub fn startRuneAttack(self: *State, actor: usize, requested: usize) ActionStart
     };
     // shortcut: legacy packages retain ordinary motion until regenerated with the physical actor bundle.
     var numerator: u16 = if (technique) |value| value.power * 10 else 10;
-    if (self.integrationHost() != null) {
+    if (self.backend() == .s1_integrated) {
         // The class-1 handlers store a numerator at 0x8017A008
         // and 0x800F881C applies `damage * numerator / 10`; class 1 skips
         // the magic charge service.

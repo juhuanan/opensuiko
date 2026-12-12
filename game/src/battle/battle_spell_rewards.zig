@@ -217,14 +217,12 @@ fn applySourceSpell(self: *State, effect: *Effect, host: *const battle_host_syst
 }
 
 pub fn applySpell(self: *State, effect: *Effect) void {
-    const is_s2_spell = self.content.systems != null and effect.spell < self.content.systems.?.spells.len and
-        std.mem.startsWith(u8, self.content.systems.?.spells[effect.spell].id, "s2_magi_");
-    if (!is_s2_spell) if (self.integrationHost()) |host| {
+    if (self.integrationHost()) |host| {
         var local = systems.Draws{ .prng = self.random };
         applySourceSpell(self, effect, host, self.replay_draws orelse &local);
         if (self.replay_draws == null) self.random = local.prng.?;
         return;
-    };
+    }
     if (!self.canCast(effect.actor, effect.spell)) {
         effect.kind = .unavailable;
         return;

@@ -2,9 +2,9 @@
 //! The caller still owns C97A4 movement, +106 and the round-row write.
 const std = @import("std");
 const forms = @import("s2_ordinary_formations");
-const actors = @import("battle_actor_host.zig");
+const actors = @import("../battle_actor_host.zig");
 const ko = @import("s2_knockout_playback.zig");
-const vm = @import("battle_actor_program.zig");
+const vm = @import("../battle_actor_program.zig");
 
 pub const source: u32 = 0x800ee6b8;
 

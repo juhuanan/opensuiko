@@ -15,7 +15,7 @@ pub const Texture = struct {
             // This narrowly admitted opaque pass must not flatten STP to
             // guessed shared blend semantics, even when RGB happens to match.
             if (w & 0x8000 != 0) return error.UnboundS2MaterialBlend;
-            px[y * @as(usize, width) + x] = @import("../compiler/ps1_color.zig").rgba(w, false);
+            px[y * @as(usize, width) + x] = @import("../../compiler/ps1_color.zig").rgba(w, false);
         };
         const t = try rl.loadTextureFromImage(.{ .data = px.ptr, .width = width, .height = height, .mipmaps = 1, .format = .uncompressed_r8g8b8a8 });
         if (t.id == 0) return error.InvalidMaterialTexture;

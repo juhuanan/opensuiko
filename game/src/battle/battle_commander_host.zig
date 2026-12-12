@@ -6,9 +6,6 @@ const art = @import("battle_physical_host.zig");
 const reactions = @import("battle_counter_host.zig");
 const State = battle.State;
 
-fn q12(point: battle.Position) [3]i32 {
-    return .{ @intFromFloat(@round(point.x * 4096)), @intFromFloat(@round(point.y * 4096)), @intFromFloat(@round(point.z * 4096)) };
-}
 pub fn hasSourceCommander(self: *const State, owner: usize) bool {
     if (owner < self.partyCount() or owner >= self.partyCount() + self.enemyCount()) return false;
     const policy = self.enemy(owner - self.partyCount()).action_policy;
@@ -42,9 +39,9 @@ fn prepareActor(self: *State, actor: usize, owner: usize, runtime: *host.Runtime
     const resource = for (bundle.animations.resources, 0..) |value, index| {
         if (std.mem.eql(u8, value.id, id)) break index;
     } else return error.MissingActorResource;
-    const position = q12(layout.worldPosition(self, actor));
+    const position = layout.toQ12(layout.worldPosition(self, actor));
     try reactions.yieldReactionActor(self, actor);
-    runtime.actors[actor] = try host.Actor.init(bundle.animations.resources[resource], q12(self.uniteVmHome(actor)));
+    runtime.actors[actor] = try host.Actor.init(bundle.animations.resources[resource], layout.toQ12(self.uniteVmHome(actor)));
     runtime.actors[actor].position_q12 = position;
     runtime.actors[actor].screen_offset = self.actor_screen_offsets[actor];
     runtime.actors[actor].baseline_offset = (if (actor < self.partyCount()) self.partyProfile(actor) else self.enemy(actor - self.partyCount())).effect_offset orelse .{ 0, 0 };

@@ -9,6 +9,7 @@ const spell_scene = @import("battle_spell_scene.zig");
 const systems = @import("battle_rules");
 const battle = @import("battle.zig");
 const types_mod = @import("battle_types.zig");
+const physical_host = @import("battle_physical_host.zig");
 const State = battle.State;
 const Position = types_mod.Position;
 
@@ -33,11 +34,10 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_commander) {
         const binding = bundle.commander orelse return error.MissingEnemyOrderBinding;
         if (!std.mem.eql(u8, binding.id, enemy.id)) return error.MissingEnemyOrderBinding;
-        const art = @import("battle_physical_host.zig");
         const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
         if (self.content.presentation_ready) {
-            try art.checkProgramArt(self, bundle, resource, binding.order_program, 0, 0, false);
-            try art.checkProgramArt(self, bundle, resource, binding.solo_program.?, 0, 0, false);
+            try physical_host.checkProgramArt(self, bundle, resource, binding.order_program, 0, 0, false);
+            try physical_host.checkProgramArt(self, bundle, resource, binding.solo_program.?, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_rabbit) {
@@ -46,9 +46,8 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         if (projectile.camera == null) return error.MissingRabbitBinding;
         const resource = packet.animations.find(enemy.id) orelse return error.MissingActorResource;
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
-            try art.checkProgramArt(self, packet, resource, projectile.owner_program, 0, 0, false);
-            try art.checkProgramArt(self, packet, resource, projectile.child_program, projectile.animation, 0, true);
+            try physical_host.checkProgramArt(self, packet, resource, projectile.owner_program, 0, 0, false);
+            try physical_host.checkProgramArt(self, packet, resource, projectile.child_program, projectile.animation, 0, true);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_ninja) {
@@ -61,8 +60,7 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         if (capability.counterable) return error.MissingNinjaBinding;
         const resource = packet.animations.find(enemy.id) orelse return error.MissingActorResource;
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
-            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program, special.return_program.?, defender.response_program, defender.strike_program }) |program| try art.checkProgramArt(self, packet, resource, program, 0, 0, false);
+            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program, special.return_program.?, defender.response_program, defender.strike_program }) |program| try physical_host.checkProgramArt(self, packet, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_dagon) {
@@ -73,9 +71,8 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const capability = packet.enemy(enemy.id) orelse return error.MissingDagonBinding;
         if (!capability.counterable or packet.defenderFor(enemy.id, .parry) != null) return error.MissingDagonBinding;
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
             const resource = packet.animations.find(enemy.id) orelse return error.MissingActorResource;
-            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program }) |program| try art.checkProgramArt(self, packet, resource, program, 0, 0, false);
+            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program }) |program| try physical_host.checkProgramArt(self, packet, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_whip_wolf) {
@@ -84,9 +81,8 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const melee = packet.meleeEnemy(enemy.id) orelse return error.MissingEnemyOrderBinding;
         if (binding.solo_program != null or binding.recipient_program != null) return error.MissingEnemyOrderBinding;
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
             const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
-            for ([_][]const u8{ binding.order_program, melee.attack_program, melee.return_program }) |program| try art.checkProgramArt(self, bundle, resource, program, 0, 0, false);
+            for ([_][]const u8{ binding.order_program, melee.attack_program, melee.return_program }) |program| try physical_host.checkProgramArt(self, bundle, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_holly_fairy) {
@@ -101,8 +97,7 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
         try packet.validateProgram(idle, resource);
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
-            for ([_][]const u8{ idle, binding.owner_program, melee.attack_program, melee.return_program, parry.response_program, parry.strike_program }) |program| try art.checkProgramArt(self, bundle, resource, program, 0, 0, false);
+            for ([_][]const u8{ idle, binding.owner_program, melee.attack_program, melee.return_program, parry.response_program, parry.strike_program }) |program| try physical_host.checkProgramArt(self, bundle, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_sorcerer or enemy.action_policy == .source_siren or enemy.action_policy == .source_earth_golem) {
@@ -113,10 +108,9 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const dodge = packet.rangedDodge(enemy.id) orelse return error.MissingCounterProgram;
         if (capability.counterable or packet.defenderFor(enemy.id, .parry) != null) return error.MissingCounterProgram;
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
             const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
-            for ([_][]const u8{ melee.attack_program, melee.return_program, binding.owner_program }) |program| try art.checkProgramArt(self, bundle, resource, program, 0, 0, false);
-            if (self.spell_scenes != null) try art.checkProgramArt(self, bundle, resource, dodge.response_program, 0, 0, false);
+            for ([_][]const u8{ melee.attack_program, melee.return_program, binding.owner_program }) |program| try physical_host.checkProgramArt(self, bundle, resource, program, 0, 0, false);
+            if (self.spell_scenes != null) try physical_host.checkProgramArt(self, bundle, resource, dodge.response_program, 0, 0, false);
             if (binding.worker.waves) |waves| for (waves.note_poses) |pose| {
                 if (self.content.uniteGraphicPose(enemy.id, pose, null) == null) return error.InvalidUniteGraphics;
             };
@@ -138,23 +132,22 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
                 @as(i32, sprite.anchor_y) - visual.crop[1] < std.math.minInt(i16)) return error.InvalidUniteGraphics;
         }
         if (self.content.presentation_ready) {
-            const art = @import("battle_physical_host.zig");
             const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
-            try art.checkProgramArt(self, bundle, resource, melee.attack_program, 0, 0, false);
-            if (!regional.direct_attack) try art.checkProgramArt(self, bundle, resource, melee.return_program, 0, 0, false);
-            if (melee.special) |special| try art.checkProgramArt(self, bundle, resource, special.attack_program, 0, 0, false);
-            if (self.spell_scenes != null) try art.checkProgramArt(self, bundle, resource, dodge.response_program, 0, 0, false);
+            try physical_host.checkProgramArt(self, bundle, resource, melee.attack_program, 0, 0, false);
+            if (!regional.direct_attack) try physical_host.checkProgramArt(self, bundle, resource, melee.return_program, 0, 0, false);
+            if (melee.special) |special| try physical_host.checkProgramArt(self, bundle, resource, special.attack_program, 0, 0, false);
+            if (self.spell_scenes != null) try physical_host.checkProgramArt(self, bundle, resource, dodge.response_program, 0, 0, false);
             for (0..self.partyCount()) |slot| {
                 const party_id = self.progress.party.at(slot).id;
                 const party_res = bundle.animations.find(party_id) orelse return error.MissingActorResource;
                 if (regional.direct_attack) {
                     const reaction = packet.partyReaction(party_id) orelse return error.MissingCounterProgram;
                     const ret_prog = reaction.return_program orelse return error.MissingCounterProgram;
-                    if (self.spell_scenes != null) try art.checkProgramArt(self, bundle, party_res, melee.hurt_program, 0, 0, false);
-                    try art.checkProgramArt(self, bundle, party_res, ret_prog, 0, 0, false);
+                    if (self.spell_scenes != null) try physical_host.checkProgramArt(self, bundle, party_res, melee.hurt_program, 0, 0, false);
+                    try physical_host.checkProgramArt(self, bundle, party_res, ret_prog, 0, 0, false);
                 }
                 if (self.spell_scenes != null) {
-                    if (regional.special_recipient_return) |ret| try art.checkProgramArt(self, bundle, party_res, ret, 0, 0, false);
+                    if (regional.special_recipient_return) |ret| try physical_host.checkProgramArt(self, bundle, party_res, ret, 0, 0, false);
                 }
             }
         }

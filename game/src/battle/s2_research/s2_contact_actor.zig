@@ -6,11 +6,11 @@ const std = @import("std");
 const forms = @import("s2_ordinary_formations");
 const f = forms.feedback;
 const ko = @import("s2_knockout_playback.zig");
-const vm = @import("battle_actor_program.zig");
+const vm = @import("../battle_actor_program.zig");
 pub const primitives = @import("s2_recipient_primitives.zig");
 pub const attachment = @import("s2_child_attachment.zig");
 const Draws = @import("battle_rules").Draws;
-const actors = @import("battle_actor_host.zig");
+const actors = @import("../battle_actor_host.zig");
 
 pub const FixedRequest = struct { script: u8, delay: u8, position: [3]i16, slot: ?u8 };
 /// 24 real port cells shared with the status observer's original pool view.

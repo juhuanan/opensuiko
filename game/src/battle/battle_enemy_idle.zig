@@ -18,12 +18,8 @@ pub fn hasSourceEnemyIdle(self: *const State, actor: usize) bool {
     return self.enemy(actor - self.partyCount()).action_policy == .source_holly_fairy and bundle.programs.find(program_id) != null;
 }
 
-fn q12(point: battle.Position) [3]i32 {
-    return .{ @intFromFloat(@round(point.x * 4096)), @intFromFloat(@round(point.y * 4096)), @intFromFloat(@round(point.z * 4096)) };
-}
-
 pub fn prepareActor(self: *State, actor: usize, resource: host.Resource, position: [3]i32) !host.Actor {
-    var result = try host.Actor.init(resource, q12(self.uniteVmHome(actor)));
+    var result = try host.Actor.init(resource, layout.toQ12(self.uniteVmHome(actor)));
     result.position_q12 = position;
     result.screen_offset = self.actor_screen_offsets[actor];
     const profile = if (actor < self.partyCount()) self.partyProfile(actor) else self.enemy(actor - self.partyCount());
@@ -82,8 +78,8 @@ pub fn stepEnemyIdleActor(self: *State, runtime: *host.Runtime, actor: u16) !voi
         if (!self.participates(actor)) return runtime.stepActor(actor);
         if (!owned) {
             const resource = bundle.animations.find("holly_fairy") orelse return error.MissingActorResource;
-            const position = q12(layout.worldPosition(self, actor));
-            runtime.actors[actor] = try host.Actor.init(resource, q12(self.uniteVmHome(actor)));
+            const position = layout.toQ12(layout.worldPosition(self, actor));
+            runtime.actors[actor] = try host.Actor.init(resource, layout.toQ12(self.uniteVmHome(actor)));
             runtime.actors[actor].position_q12 = position;
             runtime.actors[actor].screen_offset = self.actor_screen_offsets[actor];
             runtime.actors[actor].baseline_offset = self.enemy(actor - self.partyCount()).effect_offset orelse .{ 0, 0 };

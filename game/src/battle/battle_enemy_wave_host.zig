@@ -82,8 +82,7 @@ pub fn advanceEnemyWave(self: *State, owner: usize, runtime: *host.Runtime) !voi
         const resource = for (bundle.animations.resources, 0..) |value, index| {
             if (std.mem.eql(u8, value.id, "holly_fairy")) break index;
         } else return error.MissingActorResource;
-        const point = layout.worldPosition(self, owner);
-        const position: [3]i32 = .{ @intFromFloat(@round(point.x * 4096)), @intFromFloat(@round(point.y * 4096)), @intFromFloat(@round(point.z * 4096)) };
+        const position = layout.toQ12(layout.worldPosition(self, owner));
         try reactions.yieldReactionActor(self, owner);
         runtime.actors[owner] = try @import("battle_enemy_idle.zig").prepareActor(self, owner, bundle.animations.resources[resource], position);
         self.unite_vm.scripted_actors[owner] = .{ .family = .enemy_wave, .leader = @intCast(owner), .resource = @intCast(resource) };

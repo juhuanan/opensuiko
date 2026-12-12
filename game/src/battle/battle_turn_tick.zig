@@ -193,7 +193,7 @@ pub fn choose(self: *State, actor: usize) void {
     };
     self.actions[actor] = null;
     self.actor = actor;
-    if (self.integrationHost() != null and self.selected_unites[actor] != null and !self.canUniteIntegrated(actor)) self.selected_unites[actor] = null;
+    if (self.backend() == .s1_integrated and self.selected_unites[actor] != null and !self.canUniteIntegrated(actor)) self.selected_unites[actor] = null;
     self.picker = menu.Picker.init(.{ self.firstAttackTarget(actor) != null, true, self.canUseRune(actor), firstBattleItem(self, actor) != null, self.canUnite(actor) }, self.command_menu.rows[actor]) catch return;
     self.phase = .command;
     self.selection = 0;
@@ -208,7 +208,7 @@ pub fn queue(self: *State, action: Action) void {
         const inventory = self.progress.party.at(self.actor).inventory;
         if (item.target >= self.partyCount() or !self.participates(item.target) or !self.canSelectItem(self.actor, item.slot) or inventory.slots[item.slot].?.id != item.id) return;
     }
-    if (action == .unite and self.integrationHost() != null) {
+    if (action == .unite and self.backend() == .s1_integrated) {
         const planned = self.unitePlan(self.actor, action.unite) orelse return;
         var boundary = switch (planned) {
             .boundary => |value| value,
@@ -312,7 +312,7 @@ pub fn moveTarget(self: *State, backwards: bool) void {
 }
 
 pub fn tick(self: *State, input: Input) void {
-    if (self.integrationHost() != null and self.replay_draws == null and !input.restart) {
+    if (self.backend() == .s1_integrated and self.replay_draws == null and !input.restart) {
         var draws = systems.Draws{ .prng = self.random };
         self.tickReplay(input, &draws) catch |err| {
             self.presentation_refusal = @errorName(err);
@@ -415,7 +415,7 @@ fn tickTargetSelection(self: *State, input: Input) void {
         if (party) self.selection = self.item_slot;
         return;
     }
-    const unite_choice = self.phase == .unite_target and self.integrationHost() != null;
+    const unite_choice = self.phase == .unite_target and self.backend() == .s1_integrated;
     if (unite_choice and (input.left or input.right)) self.cycleUnite(self.actor, input.left);
     if (input.up or (!unite_choice and input.left)) self.moveTarget(true);
     if (input.down or (!unite_choice and input.right)) self.moveTarget(false);

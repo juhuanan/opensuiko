@@ -5,7 +5,7 @@
 //! that selector. It does not hide the sprite, stop its VM, or free a row.
 const std = @import("std");
 const ko = @import("s2_knockout_playback.zig");
-const host = @import("battle_actor_host.zig");
+const host = @import("../battle_actor_host.zig");
 const form = @import("s2_ordinary_formations");
 const f = form.feedback;
 
