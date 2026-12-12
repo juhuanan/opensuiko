@@ -2,6 +2,7 @@
 //! (`s2_battle_bridge`) against a compiled US Suikoden II opening campaign.
 //! Skips cleanly if `kit/work/scratch/s2-opening` has not been exported yet.
 const std = @import("std");
+const audio_route = @import("audio_route");
 const battle = @import("battle");
 const content = @import("journey_content");
 const host = @import("journey_boot");
@@ -1150,4 +1151,81 @@ test "s2 duel cue follows s2_context and s2Objective describes special condition
     d.s2_context = 2;
     const c2 = d.cue();
     try std.testing.expect(!std.mem.eql(u8, c0, c2));
+}
+
+test "s2 exported audio bank, CD-XA tracks, combat themes, STAY.VAB SFX, scene routing, and opening FMV validate" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    const bgm = boot.bundle.region_bgm orelse return error.MissingS2RegionBgm;
+    try std.testing.expectEqualStrings("s2_bgm_2", bgm.trackForRoom("va01_room_0").?.id);
+    try std.testing.expectEqualStrings("s2_bgm_8", bgm.trackForRoom("va05_room_0").?.id);
+    try std.testing.expect(bgm.trackForS2Id(130) != null);
+    try std.testing.expect(bgm.trackForS2Id(153) != null);
+    try std.testing.expect(bgm.trackForS2War() != null);
+    for (0..8) |ch| {
+        const id = try std.fmt.allocPrint(a, "s2_xa_{d}", .{ch});
+        const track = bgm.trackById(id) orelse return error.MissingS2XaTrack;
+        try std.testing.expectEqual(@as(u32, 37800), track.sample_rate);
+    }
+    try std.testing.expectEqual(@as(usize, audio_route.RegionBgmContent.jukebox_size), bgm.jukebox.len);
+
+    var dir = try std.Io.Dir.cwd().openDir(io, boot.path, .{});
+    defer dir.close(io);
+
+    const battle_raw = try audio_route.readNativeManifest(dir, io, a, audio_route.battle_manifest_path, 4096);
+    const battle_parsed = try audio_route.loadBattle(a, battle_raw);
+    defer battle_parsed.deinit();
+    for (battle_parsed.value.tracks) |track| {
+        const rel = try std.fs.path.join(a, &.{ "audio", track.path });
+        const wav = try dir.readFileAlloc(io, rel, a, .limited(@as(usize, track.frames) * 4 + 1024));
+        try std.testing.expect(track.matches(wav));
+    }
+
+    const defeat_raw = try audio_route.readNativeManifest(dir, io, a, audio_route.defeat_manifest_path, 4096);
+    const defeat_parsed = try audio_route.loadDefeat(a, defeat_raw);
+    defer defeat_parsed.deinit();
+    try std.testing.expect(!defeat_parsed.value.repeat);
+    const defeat_track = defeat_parsed.value.track();
+    const defeat_rel = try std.fs.path.join(a, &.{ "audio", defeat_track.path });
+    const defeat_wav = try dir.readFileAlloc(io, defeat_rel, a, .limited(@as(usize, defeat_track.frames) * 4 + 1024));
+    try std.testing.expect(defeat_track.matches(defeat_wav));
+
+    const sfx_raw = try audio_route.readNativeManifest(dir, io, a, audio_route.SoundContent.manifest_path, audio_route.SoundContent.max_bytes);
+    const sfx_parsed = try audio_route.loadSounds(a, sfx_raw);
+    defer sfx_parsed.deinit();
+    try std.testing.expect(sfx_parsed.value.overridesMenuCues());
+    for ([_]u16{ 0x501, 0x502, 0x503, 0x504, 0x505, 0x513, 0x52a }) |cue_id| {
+        const idx = sfx_parsed.value.cueIndex(cue_id) orelse return error.MissingS2SfxCue;
+        const cue = sfx_parsed.value.cues[idx];
+        const rel = try std.fs.path.join(a, &.{ "audio/sfx", cue.path });
+        const wav = try dir.readFileAlloc(io, rel, a, .limited(@as(usize, cue.frames) * 4 + 1024));
+        try std.testing.expect(cue.matches(wav));
+    }
+
+    var s = &boot.state;
+    s.bind();
+    s.mode = .field;
+    try std.testing.expectEqual(audio_route.Scene.field, s.audioScene());
+    s.mode = .duel;
+    try std.testing.expectEqual(audio_route.Scene.duel, s.audioScene());
+    s.mode = .defeat;
+    try std.testing.expectEqual(audio_route.Scene.defeat, s.audioScene());
+    s.mode = .war;
+    try std.testing.expectEqual(audio_route.Scene.war, s.audioScene());
+
+    if (dir.access(io, content.s2_opening_movie_path, .{})) |_| {
+        try std.testing.expect(boot.s2_opening_media);
+        var title = boot.prepareTitle();
+        try std.testing.expect(title.s2_opening_media);
+        title.movie_stage = .opening;
+        try std.testing.expectEqualStrings("s2-opening", title.currentMovie().id);
+        try std.testing.expectEqual(@as(u32, 2377), title.currentMovie().frames);
+    } else |_| {}
 }

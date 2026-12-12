@@ -294,8 +294,12 @@ pub const SoundContent = struct {
         return null;
     }
 
+    pub fn overridesMenuCues(self: SoundContent) bool {
+        return std.mem.eql(u8, self.schema, "suikoden-battle-sfx/s2-1");
+    }
+
     pub fn validate(self: SoundContent) !void {
-        if (std.mem.eql(u8, self.schema, "suikoden-battle-sfx/pc-1")) {
+        if (std.mem.eql(u8, self.schema, "suikoden-battle-sfx/pc-1") or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/s2-1")) {
             if (self.sample_rate < 8000 or self.sample_rate > 48000 or self.cues.len == 0 or self.cues.len > 256) return error.InvalidBattleSounds;
             for (self.cues, 0..) |cue, index| {
                 const expected = cueFilename(cue.id);
@@ -471,6 +475,10 @@ pub const RegionBgmContent = struct {
         var id_buf: [32]u8 = undefined;
         const id = std.fmt.bufPrint(&id_buf, "s2_bgm_{d}", .{native_id}) catch return null;
         return self.trackById(id);
+    }
+
+    pub fn trackForS2War(self: RegionBgmContent) ?RegionBgmTrack {
+        return self.trackById("s2_war");
     }
 
     pub fn trackForRoom(self: RegionBgmContent, room_id: []const u8) ?RegionBgmTrack {

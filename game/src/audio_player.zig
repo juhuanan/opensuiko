@@ -47,6 +47,7 @@ pub const Player = struct {
     jukebox_music: ?rl.Music = null,
     jukebox_track: ?route.RegionBgmTrack = null,
     s2_bgm_override: ?u16 = null,
+    s2_war_active: bool = false,
     paused_background: ?rl.Music = null,
     sounds: [256]?rl.Sound = @splat(null),
     menu_theme: MenuTheme = .standard,
@@ -280,8 +281,12 @@ pub const Player = struct {
         }
         const routed = scene.track(room_id, self.battle_content != null, self.defeat_content != null);
         const wanted = if (scene == .field and routed == .none) self.field_music orelse routed else routed;
-        const use_region = scene.usesRegionTrack(wanted, self.field_music);
-        const want_region = if (use_region and self.region_bgm != null) blk: {
+        const s2_war_track = if (scene == .war and self.s2_war_active)
+            if (self.region_bgm) |bgm| bgm.trackForS2War() else null
+        else
+            null;
+        const use_region = s2_war_track != null or scene.usesRegionTrack(wanted, self.field_music);
+        const want_region = s2_war_track orelse if (use_region and self.region_bgm != null) blk: {
             const bgm = self.region_bgm.?;
             if (self.s2_bgm_override) |bgm_id| break :blk bgm.trackForS2Id(bgm_id);
             break :blk bgm.trackForRoom(room_id);
@@ -553,8 +558,14 @@ pub const Player = struct {
         if (!self.ready or self.scene == .title) return;
         for (events) |event| {
             if (std.enums.fromInt(route.MenuCue, event.id)) |cue| {
-                self.playMenuCue(cue);
-                continue;
+                const has_native_s2 = if (self.sound_content) |loaded|
+                    loaded.value.overridesMenuCues() and loaded.value.cueIndex(event.id) != null
+                else
+                    false;
+                if (!has_native_s2) {
+                    self.playMenuCue(cue);
+                    continue;
+                }
             }
             const content = (self.sound_content orelse continue).value;
             const index = content.cueIndex(event.id) orelse continue;

@@ -123,6 +123,7 @@ pub const Audit = struct {
     loc: Location = .{},
     by_op: [2][256]Group = @splat(@splat(.{})),
     by_class: [2][buckets.len]Group = @splat(@splat(.{})),
+    bgm_ids: [256]bool = @splat(false),
     rows: std.Io.Writer.Allocating,
 
     pub fn init(gpa: std.mem.Allocator, qualified: bool) !Audit {
@@ -320,6 +321,9 @@ const Sink = struct {
             if (op == 0x70 and w == .exact and edge == .ordinary) {
                 const n = w.exact;
                 if (n >= 3 and n <= s.bytes.len - pc - 1) s.staged = .{ .start = pc, .end = pc + 1 + n };
+            }
+            if (s.emitted and op == 0x65 and pc + 2 < s.bytes.len and s.bytes[pc + 1] == 0 and s.bytes[pc + 2] != 0) {
+                s.audit.bgm_ids[s.bytes[pc + 2]] = true;
             }
         }
         return s.writeSite(pc, w, @tagName(edge), join);

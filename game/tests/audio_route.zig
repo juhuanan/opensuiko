@@ -343,4 +343,30 @@ test "S2 music resolves source ID, never a convenient ordinal or room fallback" 
     try std.testing.expectEqualStrings("bgm/52.wav", bgm.trackForS2Id(52).?.path);
     try std.testing.expect(bgm.trackForS2Id(1) == null);
     try std.testing.expect(bgm.trackForS2Id(0) == null);
+    try std.testing.expect(bgm.trackForS2War() == null);
+
+    const war_bgm = route.RegionBgmContent{
+        .schema = "suikoden-region-bgm/1",
+        .tracks = &.{
+            .{ .id = "s2_war", .path = "bgm/s2_war.wav", .sample_rate = 22050, .frames = 22050, .loop_start_frame = 0, .volume = 112 },
+        },
+        .rooms = &.{},
+    };
+    try war_bgm.validate();
+    try std.testing.expectEqualStrings("bgm/s2_war.wav", war_bgm.trackForS2War().?.path);
+}
+
+test "suikoden-battle-sfx/s2-1 schema validates and overrides procedural menu cues" {
+    const sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    const cues = [_]route.SoundCue{
+        .{ .id = 0x502, .path = "0502.wav", .frames = 1024, .sha256 = sha, .bank = 0, .program = 0, .note = 2, .retrigger = true },
+        .{ .id = 0x504, .path = "0504.wav", .frames = 1024, .sha256 = sha, .bank = 0, .program = 0, .note = 4, .retrigger = true },
+    };
+    const s2_sfx: route.SoundContent = .{ .schema = "suikoden-battle-sfx/s2-1", .sample_rate = 44100, .cues = &cues };
+    try s2_sfx.validate();
+    try std.testing.expect(s2_sfx.overridesMenuCues());
+
+    const pc_sfx: route.SoundContent = .{ .schema = "suikoden-battle-sfx/pc-1", .sample_rate = 22050, .cues = &cues };
+    try pc_sfx.validate();
+    try std.testing.expect(!pc_sfx.overridesMenuCues());
 }

@@ -911,7 +911,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_slice_tests, "tests/s2_duel_campaign_package.zig", &.{ "journey_content", "duel", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
-    const s2_bridge_test = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
+    const s2_bridge_test = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "audio_route" }, true);
     s2_bridge_test.stack_size = 64 * 1024 * 1024;
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);

@@ -44,6 +44,7 @@ pub fn syncTickAudio(state: *journey.State, package: field.Package, audio_player
         audio_player.field_music = if (state.field_state.music) |music| fieldMusicToTrack(music) else null;
     }
     audio_player.s2_bgm_override = state.s2_bgm_override;
+    audio_player.s2_war_active = state.mode == .war and state.s2_active_war != null;
     const room_id = package.rooms[state.field_state.room].id;
     audio_player.update(room_id, state.audioScene(), state.menu.jukeboxTrack()) catch |err| {
         std.log.warn("Kasios music player: {s}", .{@errorName(err)});

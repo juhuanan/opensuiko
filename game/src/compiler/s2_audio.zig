@@ -189,6 +189,116 @@ pub fn decodeVagToWav(allocator: std.mem.Allocator, data: []const u8, bank: VabB
     return wav.toOwnedSlice(allocator);
 }
 
+/// Decode one VAG sample (1-based `vag_id_1based`) from a parsed `pBAV` v7 bank,
+/// 2x linear-upsample from 22050 Hz mono -> 44100 Hz stereo 16-bit PCM WAV
+/// (exact wire format required by `audio_route.SoundCue.matches()`).
+pub fn decodeVagToStereo44kWav(
+    allocator: std.mem.Allocator,
+    data: []const u8,
+    bank: VabBankInfo,
+    vag_id_1based: u16,
+    max_seconds: u32,
+) ![]u8 {
+    if (vag_id_1based == 0 or vag_id_1based > bank.vags) return error.InvalidVabBank;
+    const vag_index: usize = vag_id_1based;
+    const size_tbl_off = bank.offset + 32 + 2048 + @as(usize, bank.programs) * 512;
+    if (size_tbl_off + vag_index * 2 + 2 > data.len) return error.InvalidVabBank;
+    var rel_off: usize = 0;
+    for (1..vag_index) |vi| {
+        rel_off += @as(usize, std.mem.readInt(u16, data[size_tbl_off + vi * 2 ..][0..2], .little)) * 8;
+    }
+    const len_bytes = @as(usize, std.mem.readInt(u16, data[size_tbl_off + vag_index * 2 ..][0..2], .little)) * 8;
+    const start = bank.vag_body_offset + rel_off;
+    const end = @min(data.len, start + len_bytes);
+    if (start > data.len) return error.InvalidVabBank;
+
+    const mono = if (end > start) try audio.decodeAdpcm(allocator, data[start..end]) else try allocator.alloc(i16, 0);
+    defer allocator.free(mono);
+
+    const max_frames: usize = @as(usize, @max(max_seconds, 1)) * 44100;
+    var stereo: std.ArrayList(i16) = .empty;
+    defer stereo.deinit(allocator);
+
+    if (mono.len == 0) {
+        try stereo.append(allocator, 0);
+        try stereo.append(allocator, 0);
+    } else {
+        var frames: usize = 0;
+        for (mono, 0..) |s0, i| {
+            if (frames >= max_frames) break;
+            try stereo.append(allocator, s0);
+            try stereo.append(allocator, s0);
+            frames += 1;
+            if (frames >= max_frames) break;
+            const s1 = if (i + 1 < mono.len) mono[i + 1] else s0;
+            const mid: i16 = @intCast(@divTrunc(@as(i32, s0) + @as(i32, s1), 2));
+            try stereo.append(allocator, mid);
+            try stereo.append(allocator, mid);
+            frames += 1;
+        }
+    }
+
+    var wav: std.ArrayList(u8) = .empty;
+    errdefer wav.deinit(allocator);
+    try audio.writeWav(allocator, &wav, 44100, std.mem.sliceAsBytes(stereo.items));
+    return wav.toOwnedSlice(allocator);
+}
+
+/// Decode all 8 interleaved stereo 37.8 kHz CD-XA channels from `CDROM/BGM.XA`
+/// (up to `max_raw_sectors` sectors) into 16-bit stereo 37800 Hz WAV buffers.
+pub fn decodeBgmXaChannels(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    bgm_entry: catalog.CatalogEntry,
+    max_raw_sectors: u32,
+) ![8][]u8 {
+    if (!image.geometry.isRaw2352()) return error.UnsupportedDiscGeometry;
+    const total_sectors: u32 = @intCast(bgm_entry.size / 2048);
+    const read_sectors = @min(total_sectors, max_raw_sectors);
+    if (read_sectors == 0) return error.IncompleteXaSource;
+
+    const raw = try image.extractRawSectors(io, allocator, bgm_entry.lba, read_sectors);
+    defer allocator.free(raw);
+
+    var decoders: [8]defeat.XaDecoder = @splat(.{});
+    var pcm_bufs: [8]std.ArrayList(u8) = @splat(.empty);
+    defer for (&pcm_bufs) |*buf| buf.deinit(allocator);
+
+    for (0..read_sectors) |sec_idx| {
+        const sec = raw[sec_idx * disc.raw_sector_bytes ..][0..disc.raw_sector_bytes];
+        const fil = sec[16];
+        const ch = sec[17];
+        const submode = sec[18];
+        if (fil != 1 or ch >= 8 or (submode & 0x04) == 0) continue;
+        const decoded = try decoders[ch].decodeSector(allocator, sec[24 .. 24 + 2324]);
+        defer allocator.free(decoded.left);
+        defer allocator.free(decoded.right);
+        for (decoded.left, decoded.right) |l, r| {
+            var pair: [4]u8 = undefined;
+            std.mem.writeInt(i16, pair[0..2], l, .little);
+            std.mem.writeInt(i16, pair[2..4], r, .little);
+            try pcm_bufs[ch].appendSlice(allocator, &pair);
+        }
+    }
+
+    var out: [8][]u8 = undefined;
+    var out_init: usize = 0;
+    errdefer for (out[0..out_init]) |wav| allocator.free(wav);
+
+    for (0..8) |ch| {
+        if (pcm_bufs[ch].items.len == 0) {
+            try pcm_bufs[ch].appendSlice(allocator, &[_]u8{ 0, 0, 0, 0 });
+        }
+        var wav: std.ArrayList(u8) = .empty;
+        errdefer wav.deinit(allocator);
+        try audio.writeWav(allocator, &wav, 37800, pcm_bufs[ch].items);
+        out[ch] = try wav.toOwnedSlice(allocator);
+        out_init += 1;
+    }
+    return out;
+}
+
 fn hex4Alloc(allocator: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     const alphabet = "0123456789abcdef";
     const out = try allocator.alloc(u8, bytes.len * 2);
@@ -328,6 +438,16 @@ test "parseVabChain handles chained pBAV v7 banks and decodes VAG to WAV" {
     defer allocator.free(wav);
     try std.testing.expectEqualStrings("RIFF", wav[0..4]);
     try std.testing.expectEqualStrings("WAVE", wav[8..12]);
+
+    const sfx_wav = try decodeVagToStereo44kWav(allocator, raw, banks[0], 1, 3);
+    defer allocator.free(sfx_wav);
+    try std.testing.expectEqualStrings("RIFF", sfx_wav[0..4]);
+    try std.testing.expectEqualStrings("WAVEfmt ", sfx_wav[8..16]);
+    try std.testing.expectEqual(@as(u16, 2), std.mem.readInt(u16, sfx_wav[22..24], .little));
+    try std.testing.expectEqual(@as(u32, 44100), std.mem.readInt(u32, sfx_wav[24..28], .little));
+    const data_len = std.mem.readInt(u32, sfx_wav[40..44], .little);
+    try std.testing.expectEqual(44 + data_len, sfx_wav.len);
+    try std.testing.expect(data_len > 0 and data_len % 4 == 0);
 }
 
 test "parseKcet validates KCET/TSDB headers with and without 4-byte tag" {

@@ -285,10 +285,32 @@ pub fn synthesizeToWav(
     sample_rate: u32,
     max_seconds: u32,
 ) ![]u8 {
+    return synthesizeToWavWithBank(allocator, sdd_data, null, seq, sample_rate, max_seconds);
+}
+
+/// Synthesize a `ParsedSequence` into a stereo 16-bit PCM WAV using either `sdd_data`'s
+/// trailing `pBAV` v7 bank or `fallback_vab_sdd`'s trailing `pBAV` bank when `sdd_data`
+/// is sequence-only.
+pub fn synthesizeToWavWithBank(
+    allocator: std.mem.Allocator,
+    sdd_data: []const u8,
+    fallback_vab_sdd: ?[]const u8,
+    seq: *const ParsedSequence,
+    sample_rate: u32,
+    max_seconds: u32,
+) ![]u8 {
     const rec = try s2_audio.parseKcet("sdd", sdd_data);
-    if (!rec.has_trailing_vab) return error.MissingInstrumentBank;
-    const vab_off = rec.kcet_offset + 8 + @as(usize, rec.kcet_size);
-    const bank = try s2_audio.parseSingleVab7(sdd_data, vab_off);
+    var vab_source: []const u8 = sdd_data;
+    var vab_rec = rec;
+    if (!rec.has_trailing_vab) {
+        const fb = fallback_vab_sdd orelse return error.MissingInstrumentBank;
+        const fb_rec = try s2_audio.parseKcet("fallback", fb);
+        if (!fb_rec.has_trailing_vab) return error.MissingInstrumentBank;
+        vab_source = fb;
+        vab_rec = fb_rec;
+    }
+    const vab_off = vab_rec.kcet_offset + 8 + @as(usize, vab_rec.kcet_size);
+    const bank = try s2_audio.parseSingleVab7(vab_source, vab_off);
 
     // Decode all VAG samples (1..bank.vags) via native SPU ADPCM decoder.
     const vags = try allocator.alloc([]i16, @as(usize, bank.vags) + 1);
@@ -302,10 +324,11 @@ pub fn synthesizeToWav(
     const size_tbl_off = bank.offset + 32 + 2048 + @as(usize, bank.programs) * 512;
     var rel: usize = 0;
     for (1..@as(usize, bank.vags) + 1) |vi| {
-        const len_bytes = @as(usize, std.mem.readInt(u16, sdd_data[size_tbl_off + vi * 2 ..][0..2], .little)) * 8;
+        if (size_tbl_off + vi * 2 + 2 > vab_source.len) return error.InvalidVabHeader;
+        const len_bytes = @as(usize, std.mem.readInt(u16, vab_source[size_tbl_off + vi * 2 ..][0..2], .little)) * 8;
         const start = bank.vag_body_offset + rel;
-        const end = @min(sdd_data.len, start + len_bytes);
-        vags[vi] = if (end > start) try audio.decodeAdpcm(allocator, sdd_data[start..end]) else try allocator.alloc(i16, 0);
+        const end = @min(vab_source.len, start + len_bytes);
+        vags[vi] = if (end > start) try audio.decodeAdpcm(allocator, vab_source[start..end]) else try allocator.alloc(i16, 0);
         vags_init += 1;
         rel += len_bytes;
     }
@@ -314,7 +337,8 @@ pub fn synthesizeToWav(
     var prog_tones: [128]?usize = @splat(null);
     var tone_slot: usize = 0;
     for (0..128) |p| {
-        const tones_in_prog = sdd_data[bank.offset + 32 + p * 16];
+        if (bank.offset + 32 + p * 16 >= vab_source.len) return error.InvalidVabHeader;
+        const tones_in_prog = vab_source[bank.offset + 32 + p * 16];
         if (tones_in_prog > 0 and tone_slot < bank.programs) {
             prog_tones[p] = tone_slot;
             tone_slot += 1;
@@ -327,13 +351,14 @@ pub fn synthesizeToWav(
     for (0..bank.programs) |blk_idx| {
         for (0..16) |ti| {
             const toff = tone_base + blk_idx * 512 + ti * 32;
+            if (toff + 24 > vab_source.len) return error.InvalidVabHeader;
             tones[blk_idx][ti] = .{
-                .vol = sdd_data[toff + 2],
-                .pan = sdd_data[toff + 3],
-                .center = sdd_data[toff + 4],
-                .min_note = sdd_data[toff + 6],
-                .max_note = sdd_data[toff + 7],
-                .vag_id = std.mem.readInt(u16, sdd_data[toff + 22 ..][0..2], .little),
+                .vol = vab_source[toff + 2],
+                .pan = vab_source[toff + 3],
+                .center = vab_source[toff + 4],
+                .min_note = vab_source[toff + 6],
+                .max_note = vab_source[toff + 7],
+                .vag_id = std.mem.readInt(u16, vab_source[toff + 22 ..][0..2], .little),
             };
         }
     }
@@ -540,4 +565,31 @@ test "parseKdt1Track reproduces SLUS_009.58 @0x800B6B2C tempo, CC, note, and imm
     try std.testing.expectEqual(EventKind.note_off, events.items[5].kind);
     try std.testing.expectEqual(@as(u16, 0x37), events.items[5].a);
     try std.testing.expectEqual(@as(u32, 115), events.items[5].tick);
+}
+
+test "synthesizeToWavWithBank requires an instrument bank when neither container has pBAV" {
+    var sdd: [32]u8 = @splat(0);
+    @memcpy(sdd[4..8], "KCET");
+    std.mem.writeInt(u32, sdd[8..12], 20, .little);
+    @memcpy(sdd[12..16], "TSDB");
+    std.mem.writeInt(u32, sdd[16..20], 8, .little);
+    std.mem.writeInt(u32, sdd[20..24], 0, .little);
+
+    const seq = ParsedSequence{
+        .seq_id = 1,
+        .ppqn = 480,
+        .track_count = 1,
+        .total_ticks = 0,
+        .events = try std.testing.allocator.alloc(Event, 0),
+    };
+    defer std.testing.allocator.free(seq.events);
+
+    try std.testing.expectError(
+        error.MissingInstrumentBank,
+        synthesizeToWavWithBank(std.testing.allocator, &sdd, null, &seq, 22050, 5),
+    );
+    try std.testing.expectError(
+        error.MissingInstrumentBank,
+        synthesizeToWavWithBank(std.testing.allocator, &sdd, &sdd, &seq, 22050, 5),
+    );
 }

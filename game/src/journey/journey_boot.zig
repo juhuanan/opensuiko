@@ -305,6 +305,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
                     return err;
                 },
             }
+            try validateOptionalS2Audio(allocator, init.io, directory, diagnostic);
         }
     }
     const seed = loadSeedForJourney(allocator, init.io, directory, bundle.package, bundle.data) catch |err| {
@@ -371,6 +372,91 @@ pub fn loadSeedForJourney(allocator: std.mem.Allocator, io: std.Io, directory: s
             try new_game.verifyCanonical(bytes);
         }
         return parsed;
+    }
+}
+
+fn validateOptionalS2Audio(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *journey_content.Diagnostic) !void {
+    if (audio_route.readNativeManifest(directory, io, allocator, audio_route.battle_manifest_path, 4096)) |raw| {
+        defer allocator.free(raw);
+        const parsed = audio_route.loadBattle(allocator, raw) catch |err| {
+            diagnostic.* = .{ .path = audio_route.battle_manifest_path, .cause = err };
+            return err;
+        };
+        defer parsed.deinit();
+        for (parsed.value.tracks) |track| {
+            const rel = try std.fs.path.join(allocator, &.{ "audio", track.path });
+            defer allocator.free(rel);
+            const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024)) catch |err| {
+                diagnostic.* = .{ .path = rel, .cause = err };
+                return err;
+            };
+            defer allocator.free(wave_bytes);
+            if (!track.matches(wave_bytes)) {
+                diagnostic.* = .{ .path = rel, .cause = error.BattleAudioResourceMismatch };
+                return error.BattleAudioResourceMismatch;
+            }
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            diagnostic.* = .{ .path = audio_route.battle_manifest_path, .cause = err };
+            return err;
+        },
+    }
+
+    if (audio_route.readNativeManifest(directory, io, allocator, audio_route.defeat_manifest_path, 4096)) |raw| {
+        defer allocator.free(raw);
+        const parsed = audio_route.loadDefeat(allocator, raw) catch |err| {
+            diagnostic.* = .{ .path = audio_route.defeat_manifest_path, .cause = err };
+            return err;
+        };
+        defer parsed.deinit();
+        const track = parsed.value.track();
+        const rel = try std.fs.path.join(allocator, &.{ "audio", track.path });
+        defer allocator.free(rel);
+        const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024)) catch |err| {
+            diagnostic.* = .{ .path = rel, .cause = err };
+            return err;
+        };
+        defer allocator.free(wave_bytes);
+        if (!track.matches(wave_bytes)) {
+            diagnostic.* = .{ .path = rel, .cause = error.BattleAudioResourceMismatch };
+            return error.BattleAudioResourceMismatch;
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            diagnostic.* = .{ .path = audio_route.defeat_manifest_path, .cause = err };
+            return err;
+        },
+    }
+
+    if (audio_route.readNativeManifest(directory, io, allocator, audio_route.SoundContent.manifest_path, audio_route.SoundContent.max_bytes)) |raw| {
+        defer allocator.free(raw);
+        const parsed = audio_route.loadSounds(allocator, raw) catch |err| {
+            diagnostic.* = .{ .path = audio_route.SoundContent.manifest_path, .cause = err };
+            return err;
+        };
+        defer parsed.deinit();
+        for (parsed.value.cues) |cue| {
+            const rel = try std.fs.path.join(allocator, &.{ "audio/sfx", cue.path });
+            defer allocator.free(rel);
+            const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, cue.frames) * 4 + 1024)) catch |err| {
+                diagnostic.* = .{ .path = rel, .cause = err };
+                return err;
+            };
+            defer allocator.free(wave_bytes);
+            if (!cue.matches(wave_bytes)) {
+                diagnostic.* = .{ .path = rel, .cause = error.BattleSoundResourceMismatch };
+                return error.BattleSoundResourceMismatch;
+            }
+        }
+    } else |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            diagnostic.* = .{ .path = audio_route.SoundContent.manifest_path, .cause = err };
+            return err;
+        },
     }
 }
 
