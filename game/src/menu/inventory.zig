@@ -25,6 +25,21 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) pause
 }
 
 fn handleItems(state: *pause.State, game: *field.State, input: pause.Input) pause.Effect {
+    if (state.is_s2) {
+        const slots = state.s2_bag_len;
+        if (slots == 0) {
+            state.slot = 0;
+            return .none;
+        }
+        state.slot = @min(state.slot, slots - 1);
+        nav.cycleUpDown(&state.slot, slots, input.field.menu_direction);
+        if (input.field.action) {
+            state.target = state.member;
+            state.phase = .item_action;
+            state.item_action = 0;
+        }
+        return .none;
+    }
     const count = game.progress.party.len;
     if (input.has_shared_items and input.left != input.right and
         ((input.left and state.member == 0) or (input.right and state.member + 1 == count)))
@@ -62,6 +77,28 @@ fn handleItems(state: *pause.State, game: *field.State, input: pause.Input) paus
 fn handleItemAction(state: *pause.State, game: *field.State, input: pause.Input) pause.Effect {
     nav.cycleUpDown(&state.item_action, 3, input.field.menu_direction);
     if (input.field.action) {
+        if (state.is_s2 and state.slot < state.s2_bag_len) {
+            const offer = state.s2_bag_buf[state.slot];
+            state.target = state.member;
+            if (state.item_action == 0) {
+                if (offer.category == 0 and (offer.index == 1 or offer.index == 2 or offer.index == 3 or offer.index == 4 or offer.index == 5 or offer.index == 9)) {
+                    state.phase = .item_target;
+                } else if (offer.category == 0) {
+                    state.message = "This item can only be used in battle.";
+                    state.phase = .item_notice;
+                } else {
+                    state.message = "Equip gear in Equipment, or attach runes in Rune.";
+                    state.phase = .item_notice;
+                }
+            } else if (state.item_action == 1) {
+                state.message = "Party shares one 32-slot bag.";
+                state.phase = .item_notice;
+            } else {
+                state.yes = false;
+                state.phase = .confirm_discard;
+            }
+            return .none;
+        }
         const item = game.progress.party.at(state.member).inventory.slots[state.slot].?;
         state.target = state.member;
         if (state.item_action == 0) {
@@ -110,6 +147,11 @@ fn handleConfirmDiscard(state: *pause.State, game: *field.State, input: pause.In
     if (input.field.action) {
         if (!state.yes) {
             state.phase = .item_action;
+        } else if (state.is_s2) {
+            _ = state.s2BagRemove(state.slot);
+            state.message = "Item discarded.";
+            state.phase = .item_notice;
+            state.slot = @min(state.slot, state.s2_bag_len -| 1);
         } else {
             if (input.party_transactions) {
                 state.message = "Item discarded.";
@@ -132,6 +174,38 @@ fn handleConfirmDiscard(state: *pause.State, game: *field.State, input: pause.In
 fn handleItemTarget(state: *pause.State, game: *field.State, input: pause.Input) pause.Effect {
     nav.cycleUpDown(&state.target, game.progress.party.len, input.field.menu_direction);
     if (input.field.action) {
+        if (state.is_s2 and state.slot < state.s2_bag_len) {
+            const offer = state.s2_bag_buf[state.slot];
+            const member = game.progress.party.at(state.target);
+            if (offer.index == 3 or offer.index == 4 or offer.index == 5) {
+                if (member.status == .healthy) {
+                    state.message = "No condition to cure. No item consumed.";
+                } else {
+                    member.status = .healthy;
+                    _ = state.s2BagRemove(state.slot);
+                    state.message = "Condition cured.";
+                }
+            } else {
+                const amount: u16 = switch (offer.index) {
+                    1 => 100,
+                    2 => 500,
+                    9 => member.max_hp,
+                    else => 100,
+                };
+                if (member.hp == 0) {
+                    state.message = "Cannot heal an unconscious member.";
+                } else if (member.hp >= member.max_hp) {
+                    state.message = "HP is full. No item was consumed.";
+                } else {
+                    member.hp = @min(member.max_hp, member.hp +| amount);
+                    _ = state.s2BagRemove(state.slot);
+                    state.message = "Recovered HP.";
+                }
+            }
+            state.phase = .item_notice;
+            state.slot = @min(state.slot, state.s2_bag_len -| 1);
+            return .none;
+        }
         if (input.weapon_pieces and game.progress.party.at(state.member).inventory.slots[state.slot].?.id.weaponPiece()) {
             state.weapon_piece_replace = false;
             state.phase = .item_notice;

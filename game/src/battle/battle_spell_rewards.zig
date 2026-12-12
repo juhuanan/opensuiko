@@ -217,12 +217,14 @@ fn applySourceSpell(self: *State, effect: *Effect, host: *const battle_host_syst
 }
 
 pub fn applySpell(self: *State, effect: *Effect) void {
-    if (self.integrationHost()) |host| {
+    const is_s2_spell = self.content.systems != null and effect.spell < self.content.systems.?.spells.len and
+        std.mem.startsWith(u8, self.content.systems.?.spells[effect.spell].id, "s2_magi_");
+    if (!is_s2_spell) if (self.integrationHost()) |host| {
         var local = systems.Draws{ .prng = self.random };
         applySourceSpell(self, effect, host, self.replay_draws orelse &local);
         if (self.replay_draws == null) self.random = local.prng.?;
         return;
-    }
+    };
     if (!self.canCast(effect.actor, effect.spell)) {
         effect.kind = .unavailable;
         return;
@@ -230,11 +232,29 @@ pub fn applySpell(self: *State, effect: *Effect) void {
     const spell = self.content.systems.?.spells[effect.spell];
     const actor = self.progress.party.at(effect.actor);
     const tier = self.spellTier(effect.actor, effect.spell).?;
-    const first = if (spell.group) 0 else effect.target;
-    const end = if (spell.group) self.partyCount() else first + 1;
+    const first = if (!spell.allies)
+        if (spell.group) self.partyCount() else effect.target
+    else if (spell.group)
+        0
+    else
+        effect.target;
+    const end = if (!spell.allies)
+        if (spell.group) self.partyCount() + self.enemyCount() else first + 1
+    else if (spell.group)
+        self.partyCount()
+    else
+        first + 1;
     for (first..end) |target| {
         if (!self.spellValid(spell, target)) continue;
         effect.affected |= @as(u16, 1) << @intCast(target);
+        if (!spell.allies) {
+            const enemy_idx = target - self.partyCount();
+            const aff: systems.Affinity = if (spell.element) |el| self.enemyAffinity(enemy_idx, el) else .neutral;
+            const dmg: u16 = @intCast(@min(@as(u32, self.enemy_hp[enemy_idx]), systems.elementalDamage(spell.power, self.stats(effect.actor).magic, aff)));
+            self.enemy_hp[enemy_idx] -= dmg;
+            effect.amounts[target] = dmg;
+            continue;
+        }
         const member = self.progress.party.at(target);
         const before = member.hp;
         if (spell.kind == .revive) {

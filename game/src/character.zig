@@ -383,6 +383,7 @@ pub const Rules = struct {
         const tables = self.tables orelse return error.InvalidEquipment;
         const id = item orelse return;
         if (id >= tables.equipment.len or !tables.equipment[id].allows(owned_member.member.id, slot)) return error.InvalidEquipment;
+        if (self.magic_capacity_source == .s2_actor or std.mem.startsWith(u8, tables.equipment[id].id, "s2_bogu_")) return;
         var needed: usize = 1;
         for (std.enums.values(systems.EquipmentSlot)) |other| {
             if (other != slot and owned_member.loadout.get(other) == item) needed += 1;

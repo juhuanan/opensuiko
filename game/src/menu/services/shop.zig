@@ -52,12 +52,10 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
                     const offer = state.s2_shop_buf[state.stock_slot];
                     if (game.progress.money < offer.price) {
                         state.message = "You do not have enough potch.";
-                    } else if (state.s2_bag_len >= state.s2_bag_buf.len) {
+                    } else if (!state.s2BagPush(offer)) {
                         state.message = "Your bag is full.";
                     } else {
                         game.progress.money -= offer.price;
-                        state.s2_bag_buf[state.s2_bag_len] = offer;
-                        state.s2_bag_len += 1;
                         if (offer.category == 0 and offer.index == 1 and state.member < game.progress.party.len) {
                             const inv = &game.progress.party.at(state.member).inventory;
                             const count = inv.count();
@@ -125,16 +123,9 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
                 if (!state.yes) {
                     state.phase = .sell_items;
                 } else if (state.s2_shop_len > 0) {
-                    if (state.slot < state.s2_bag_len) {
-                        const sold = state.s2_bag_buf[state.slot];
+                    if (state.s2BagRemove(state.slot)) |sold| {
                         const refund: u32 = @max(@as(u32, 1), sold.price / 2);
                         game.progress.money = @intCast(@min(field.game_state.max_money, @as(u64, game.progress.money) + refund));
-                        var i: usize = state.slot;
-                        while (i + 1 < state.s2_bag_len) : (i += 1) {
-                            state.s2_bag_buf[i] = state.s2_bag_buf[i + 1];
-                        }
-                        state.s2_bag_len -= 1;
-                        state.s2_bag_buf[state.s2_bag_len] = .{};
                         state.slot = @min(state.slot, state.s2_bag_len -| 1);
                         state.message = "Sold the selected item.";
                     } else {

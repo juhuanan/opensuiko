@@ -521,15 +521,26 @@ pub fn predicateOperandLen(op: u8) usize {
 }
 
 const cast_ids = .{ .{ "hero", 1 }, .{ "jowy", 80 }, .{ "nanami", 18 }, .{ "viktor", 3 }, .{ "flik", 2 } };
+const full_cast_ids: [83]?[]const u8 = blk: {
+    @setEvalBranchQuota(100000);
+    var table: [83]?[]const u8 = @splat(null);
+    for (1..83) |cid| table[cid] = std.fmt.comptimePrint("s2_char_{d:0>2}", .{cid});
+    for (cast_ids) |row| table[row[1]] = row[0];
+    break :blk table;
+};
 
 pub fn profileCharId(id: []const u8) ?u8 {
     inline for (cast_ids) |row| if (std.mem.eql(u8, id, row[0])) return row[1];
+    if (std.mem.startsWith(u8, id, "s2_char_")) {
+        const parsed = std.fmt.parseInt(u8, id["s2_char_".len..], 10) catch return null;
+        if (parsed >= 1 and parsed <= 82) return parsed;
+    }
     return null;
 }
 
 pub fn profileId(cid: u16) ?[]const u8 {
-    inline for (cast_ids) |row| if (cid == row[1]) return row[0];
-    return null;
+    if (cid >= full_cast_ids.len) return null;
+    return full_cast_ids[cid];
 }
 
 /// Derive the native party for a single event tick, never a second mutable roster.

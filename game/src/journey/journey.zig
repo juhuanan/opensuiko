@@ -427,6 +427,7 @@ pub const State = struct {
 
     pub fn bind(self: *State) void {
         self.menu.combat = &self.combat;
+        self.menu.is_s2 = self.data.isSuikoden2();
     }
 
     pub const initializeRoomVisit = events_host.initializeRoomVisit;

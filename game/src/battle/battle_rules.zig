@@ -150,7 +150,7 @@ pub const Systems = struct {
     additional_unites: []const Unite = &.{},
 
     pub fn validate(self: Systems) !void {
-        if (self.spells.len == 0 or self.spells.len > 33 or self.equipment.len > 64 or self.unite.power == 0 or self.unite.power > 4 or self.unite.recovery_rounds > 3) return error.InvalidSystems;
+        if (self.spells.len == 0 or self.spells.len > 128 or self.equipment.len > 128 or self.unite.power == 0 or self.unite.power > 4 or self.unite.recovery_rounds > 3) return error.InvalidSystems;
         if (self.sleep_recovery_percent) |percent| if (percent > 100) return error.InvalidSystems;
         for (self.spells, 0..) |spell, i| {
             try validName(spell.id);
@@ -162,7 +162,7 @@ pub const Systems = struct {
             if (spell.sleep_failure_percent) |percent| if (spell.kind != .sleep or percent > 100) return error.InvalidSpell;
             if (validation.containsId(Spell, self.spells[0..i], spell.id)) return error.InvalidSpell;
         }
-        if (self.runes.len == 0 or self.runes.len > 33) return error.InvalidRune;
+        if (self.runes.len == 0 or self.runes.len > 128) return error.InvalidRune;
         for (self.runes, 0..) |rune, i| {
             try validName(rune.id);
             try validName(rune.name);
@@ -171,7 +171,7 @@ pub const Systems = struct {
                 for (self.runes[0..i]) |previous| if (previous.crystal != null and std.mem.eql(u8, previous.crystal.?, id)) return error.InvalidRune;
             }
             if (rune.allowed_members) |members| {
-                if (members.len > 78) return error.InvalidRune;
+                if (members.len > 108) return error.InvalidRune;
                 for (members) |id| try validName(id);
                 if (validation.hasDuplicateString(members)) return error.InvalidRune;
             }
@@ -192,7 +192,7 @@ pub const Systems = struct {
             try validName(item.id);
             try validName(item.name);
             if (item.allowed_members) |members| {
-                if (members.len > 78) return error.InvalidEquipment;
+                if (members.len > 108) return error.InvalidEquipment;
                 for (members) |id| try validName(id);
                 if (validation.hasDuplicateString(members)) return error.InvalidEquipment;
             }

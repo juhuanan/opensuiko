@@ -22,6 +22,18 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
             }
         },
         .rune_attach => {
+            if (state.is_s2) {
+                const slots = state.s2_bag_len;
+                state.slot = @min(state.slot, slots -| 1);
+                if (slots > 0) {
+                    nav.cycleUpDown(&state.slot, slots, input.field.menu_direction);
+                    if (input.field.action) {
+                        state.yes = false;
+                        state.phase = .confirm_rune_attach;
+                    }
+                }
+                return;
+            }
             nav.cycleLeftRight(&state.member, game.progress.party.len, input.left, input.right);
             const slots = game.progress.party.at(state.member).inventory.count();
             state.slot = @min(state.slot, slots -| 1);
@@ -38,6 +50,46 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
             if (input.field.action) {
                 if (!state.yes) {
                     state.phase = if (state.phase == .confirm_rune_attach) .rune_attach else .rune_service;
+                } else if (state.is_s2) {
+                    const combat = state.combat.?;
+                    const profile = combat.partyProfile(state.target);
+                    if (state.phase == .confirm_rune_attach) {
+                        if (profile.rune_locked) {
+                            state.message = "This rune cannot be removed or replaced.";
+                        } else if (combat.characterAt(state.target).rune != null) {
+                            state.message = "Remove the current rune first.";
+                        } else if (state.slot >= state.s2_bag_len) {
+                            state.message = "No usable rune or crystal was selected.";
+                        } else if (pause.State.s2RuneIndex(combat, state.s2_bag_buf[state.slot])) |rune_idx| {
+                            combat.characterMut(state.target).rune = rune_idx;
+                            combat.characterMut(state.target).rune_slots.right_hand = rune_idx;
+                            combat.refreshMagicCapacity(state.target);
+                            _ = state.s2BagRemove(state.slot);
+                            state.message = "Rune changed. Spell charges preserved.";
+                        } else state.message = "No usable rune or crystal was selected.";
+                    } else {
+                        if (profile.rune_locked) {
+                            state.message = "This rune cannot be removed or replaced.";
+                        } else if (combat.characterAt(state.target).rune) |rune_idx| {
+                            if (state.s2_bag_len >= state.s2_bag_buf.len) {
+                                state.message = "Make room in the party bag first.";
+                            } else {
+                                const def = combat.content.systems.?.runes[rune_idx];
+                                combat.characterMut(state.target).rune = null;
+                                combat.characterMut(state.target).rune_slots.right_hand = null;
+                                _ = state.s2BagPush(.{
+                                    .category = 2,
+                                    .index = pause.State.s2ParseId("s2_embl_", def.id) orelse 0,
+                                    .name = def.name,
+                                    .price = 0,
+                                });
+                                state.message = "Rune changed. Spell charges preserved.";
+                            }
+                        } else state.message = "No usable rune or crystal was selected.";
+                    }
+                    state.member = state.target;
+                    state.character_page = .rune_service;
+                    state.phase = .character_notice;
                 } else {
                     state.message = "Rune changed. Spell charges preserved.";
                     const result = if (state.phase == .confirm_rune_attach)

@@ -311,6 +311,32 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
         return;
     }
     context.numberText("{s} - choose carried item", .{names[@backingInt(menu.equipment_slot)]}, 174, 99, 16, .gold);
+    if (menu.is_s2) {
+        const bag = menu.s2BagItems();
+        const start = menu.slot -| 5;
+        if (bag.len == 0) menuText(context, "No items", 174, 133, 16, .light_gray);
+        for (start..@min(start + 6, bag.len + 1)) |index| {
+            const gear = if (index == 0) null else pause.State.s2EquipmentIndex(combat, bag[index - 1]);
+            const enabled = if (index == 0) true else if (gear != null) available: {
+                combat.checkEquipment(menu.member, menu.equipment_slot, gear) catch break :available false;
+                break :available true;
+            } else false;
+            context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) context.label(.menu, "Remove", "Remove") else bag[index - 1].name }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
+        }
+        const selected = if (menu.slot == 0 or menu.slot > bag.len) null else pause.State.s2EquipmentIndex(combat, bag[menu.slot - 1]);
+        var preview = combat.*;
+        const available = if (menu.slot == 0 or selected != null) checked: {
+            combat.checkEquipment(menu.member, menu.equipment_slot, selected) catch break :checked false;
+            break :checked true;
+        } else false;
+        if (available) preview.characterMut(menu.member).loadout.set(menu.equipment_slot, selected);
+        const current = combat.stats(menu.member);
+        const next = preview.stats(menu.member);
+        context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "ATK", "ATK"), current.attack, next.attack, context.label(.menu, "DEF", "DEF"), current.defense, next.defense }, 174, 290, 15, .sky_blue);
+        context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "MGC", "MGC"), current.magic, next.magic, context.label(.menu, "SPD", "SPD"), current.speed, next.speed }, 174, 315, 15, .sky_blue);
+        menuText(context, "Z: equip/remove   X: back", 174, 350, 14, .light_gray);
+        return;
+    }
     const inventory = game.progress.party.at(menu.member).inventory;
     const start = menu.slot -| 5;
     for (start..@min(start + 6, inventory.count() + 1)) |index| {
@@ -407,6 +433,18 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
         menuText(context, "Left/Right: member   Z: choose   X: leave", 48, 334, 14, .light_gray);
     } else if (menu.phase == .rune_attach) {
         context.numberText("Attach to {s}", .{context.memberName(combat.progress.party.at(menu.target))}, 48, 113, 19, .gold);
+        if (menu.is_s2) {
+            const bag = menu.s2BagItems();
+            menuText(context, "Orbs in Party Bag", 48, 144, 16, .ray_white);
+            const start = menu.slot -| 5;
+            if (bag.len == 0) menuText(context, "No items", 48, 185, 17, .light_gray);
+            for (start..@min(start + 6, bag.len)) |index| {
+                const usable = pause.State.s2RuneIndex(combat, bag[index]) != null and !combat.partyProfile(menu.target).rune_locked and combat.characterAt(menu.target).rune == null;
+                context.numberText("{s}{s}", .{ if (menu.slot == index) "> " else "  ", bag[index].name }, 48, 180 + @as(i32, @intCast(index - start)) * 22, 16, if (usable) .ray_white else .gray);
+            }
+            menuText(context, "Up/Down: item   Z: select", 48, 334, 14, .light_gray);
+            return;
+        }
         const inventory = game.progress.party.at(menu.member).inventory;
         context.numberText("Crystals carried by {s}", .{context.memberName(combat.progress.party.at(menu.member))}, 48, 144, 16, .ray_white);
         const start = menu.slot -| 5;
@@ -421,7 +459,7 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
         menuText(context, "Left/Right: bag   Up/Down: item   Z: select", 48, 334, 14, .light_gray);
     } else {
         context.numberText("{s} {s}'s rune?", .{ if (menu.phase == .confirm_rune_remove) "Remove" else "Change", context.memberName(combat.progress.party.at(menu.target)) }, 48, 131, 19, .ray_white);
-        if (menu.phase == .confirm_rune_attach) context.text(stackName(context, game.progress.party.at(menu.member).inventory.slots[menu.slot].?), 48, 180, 18, .gold);
+        if (menu.phase == .confirm_rune_attach) context.text(if (menu.is_s2) menu.s2_bag_buf[menu.slot].name else stackName(context, game.progress.party.at(menu.member).inventory.slots[menu.slot].?), 48, 180, 18, .gold);
         menuText(context, "No service fee.", 48, 228, 16, .light_gray);
         drawYesNo(context, menu.yes, 48, 288, 20, .ray_white);
     }
@@ -507,7 +545,7 @@ fn drawSharedItems(shared_items: []const ?[]const u8, context: *const ui.Context
 
 fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]const u8, context: *const ui.Context) void {
     frame(context, layout.detail_344);
-    if (menu.s2_shop_len > 0 and (menu.phase == .sell_items or menu.phase == .confirm_sell)) {
+    if (menu.is_s2 or (menu.s2_shop_len > 0 and (menu.phase == .sell_items or menu.phase == .confirm_sell))) {
         const bag = menu.s2BagItems();
         context.numberText("Party Bag   {d}/32", .{bag.len}, 174, 64, 18, .gold);
         if (bag.len == 0) menuText(context, "No items", 180, 110, 18, .light_gray);
@@ -515,9 +553,13 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
         for (start..@min(start + 8, bag.len)) |index| {
             const y = 102 + @as(i32, @intCast(index - start)) * 25;
             if (index == menu.slot) menuText(context, ">", 170, y, 17, .ray_white);
-            context.numberText("{s}  {d} Potch", .{ bag[index].name, @max(@as(u32, 1), bag[index].price / 2) }, 190, y, 15, .ray_white);
+            if (menu.phase == .sell_items or menu.phase == .confirm_sell) {
+                context.numberText("{s}  {d} Potch", .{ bag[index].name, @max(@as(u32, 1), bag[index].price / 2) }, 190, y, 15, .ray_white);
+            } else {
+                context.text(bag[index].name, 190, y, 15, .ray_white);
+            }
         }
-        menuText(context, "Up/Down: item   Z: sell", 174, 351, 14, .light_gray);
+        menuText(context, if (menu.phase == .sell_items or menu.phase == .confirm_sell) "Up/Down: item   Z: sell" else "Up/Down: item   Z: item actions", 174, 351, 14, .light_gray);
         if (menu.phase == .sell_items and bag.len > 0) {
             const offer = @max(@as(u32, 1), bag[menu.slot].price / 2);
             context.numberText("Offer: {d} Potch", .{offer}, 174, 323, 15, .gold);
@@ -528,6 +570,26 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
             context.text(bag[menu.slot].name, 174, 178, 17, .ray_white);
             const offer = @max(@as(u32, 1), bag[menu.slot].price / 2);
             context.numberText("{d} Potch   {s}{s}   {s}{s}", .{ offer, if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 174, 237, 18, .ray_white);
+        }
+        if (menu.phase == .item_action and menu.slot < bag.len) {
+            context.window(158, 92, 344, 254);
+            context.text(bag[menu.slot].name, 174, 108, 20, .gold);
+            for ([_][]const u8{ "Use", "Give", "Discard" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.item_action == index) "> " else "  ", context.label(.menu, label, label) }, 174, 156 + @as(i32, @intCast(index)) * 34, 18, .ray_white);
+        }
+        if (menu.phase == .confirm_discard and menu.slot < bag.len) {
+            context.window(158, 122, 344, 180);
+            menuText(context, "Discard this item?", 174, 140, 19, .gold);
+            context.text(bag[menu.slot].name, 174, 178, 17, .ray_white);
+            drawYesNo(context, menu.yes, 174, 237, 20, .ray_white);
+        }
+        if (menu.phase == .item_target and menu.slot < bag.len) {
+            context.window(158, 92, 344, 254);
+            context.numberText("Use {s} on:", .{bag[menu.slot].name}, 174, 108, 19, .gold);
+            for (game.progress.party.items(), 0..) |target, index| {
+                const y = 144 + @as(i32, @intCast(index)) * 29;
+                if (index == menu.target) menuText(context, ">", 170, y, 17, .ray_white);
+                context.numberText("{s}  {s} {d}/{d}", .{ context.memberName(target), context.label(.menu, "HP", "HP"), target.hp, target.max_hp }, 190, y, 16, .ray_white);
+            }
         }
         return;
     }

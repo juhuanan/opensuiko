@@ -17,6 +17,78 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) pause
         },
         .equipment_items => {
             const combat = state.combat.?;
+            if (state.is_s2) {
+                const choices: usize = @as(usize, state.s2_bag_len) + 1;
+                state.slot = @min(state.slot, choices - 1);
+                nav.cycleUpDown(&state.slot, choices, input.field.menu_direction);
+                if (input.field.action) {
+                    const rules = combat.content.systems orelse {
+                        state.message = "Equipment rules unavailable.";
+                        state.character_page = .equipment;
+                        state.phase = .character_notice;
+                        return .none;
+                    };
+                    const previous = combat.characterAt(state.member).loadout.get(state.equipment_slot);
+                    if (state.slot == 0) {
+                        if (previous) |prev_id| {
+                            if (state.s2_bag_len >= state.s2_bag_buf.len) {
+                                state.message = "Your bag is full.";
+                            } else {
+                                combat.equipSlot(state.member, state.equipment_slot, null) catch {
+                                    state.message = "Could not remove equipment.";
+                                    state.character_page = .equipment;
+                                    state.phase = .character_notice;
+                                    return .none;
+                                };
+                                const eq = rules.equipment[prev_id];
+                                _ = state.s2BagPush(.{
+                                    .category = 1,
+                                    .index = pause.State.s2ParseId("s2_bogu_", eq.id) orelse 0,
+                                    .name = eq.name,
+                                    .price = 0,
+                                });
+                                state.message = "Equipment changed.";
+                            }
+                        } else state.message = "Nothing equipped in that slot.";
+                        state.character_page = .equipment;
+                        state.phase = .character_notice;
+                        return .none;
+                    }
+                    const offer = state.s2_bag_buf[state.slot - 1];
+                    const item = pause.State.s2EquipmentIndex(combat, offer) orelse {
+                        state.message = "This is not wearable equipment.";
+                        state.character_page = .equipment_items;
+                        state.phase = .character_notice;
+                        return .none;
+                    };
+                    combat.checkEquipment(state.member, state.equipment_slot, item) catch {
+                        state.message = "This member cannot equip that item here.";
+                        state.character_page = .equipment;
+                        state.phase = .character_notice;
+                        return .none;
+                    };
+                    combat.equipSlot(state.member, state.equipment_slot, item) catch {
+                        state.message = "This member cannot equip that item here.";
+                        state.character_page = .equipment;
+                        state.phase = .character_notice;
+                        return .none;
+                    };
+                    _ = state.s2BagRemove(state.slot - 1);
+                    if (previous) |prev_id| {
+                        const eq = rules.equipment[prev_id];
+                        _ = state.s2BagPush(.{
+                            .category = 1,
+                            .index = pause.State.s2ParseId("s2_bogu_", eq.id) orelse 0,
+                            .name = eq.name,
+                            .price = 0,
+                        });
+                    }
+                    state.message = "Equipment changed.";
+                    state.character_page = .equipment;
+                    state.phase = .character_notice;
+                }
+                return .none;
+            }
             const choices = game.progress.party.at(state.member).inventory.count() + 1;
             nav.cycleUpDown(&state.slot, choices, input.field.menu_direction);
             if (input.field.action) {

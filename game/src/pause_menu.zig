@@ -1,4 +1,5 @@
 //! Field pause menu state machine, root navigation, and facility dispatch.
+const std = @import("std");
 pub const title = @import("title.zig");
 pub const content_path = @import("content_path.zig");
 const field = @import("field");
@@ -86,6 +87,7 @@ pub const State = struct {
     s2_shop_title: []const u8 = "Item Shop",
     s2_bag_buf: [32]S2ShopOffer = @splat(.{}),
     s2_bag_len: u8 = 0,
+    is_s2: bool = false,
     appraisal_from_service: bool = false,
     field_facility: ?field.game_state.event_runtime.FieldService = null,
     tablet_view: ?tablet.View = null,
@@ -117,6 +119,48 @@ pub const State = struct {
 
     pub fn s2BagItems(self: *const State) []const S2ShopOffer {
         return self.s2_bag_buf[0..self.s2_bag_len];
+    }
+
+    pub fn s2BagPush(self: *State, offer: S2ShopOffer) bool {
+        if (self.s2_bag_len >= self.s2_bag_buf.len) return false;
+        self.s2_bag_buf[self.s2_bag_len] = offer;
+        self.s2_bag_len += 1;
+        return true;
+    }
+
+    pub fn s2BagRemove(self: *State, index: usize) ?S2ShopOffer {
+        if (index >= self.s2_bag_len) return null;
+        const removed = self.s2_bag_buf[index];
+        var i: usize = index;
+        while (i + 1 < self.s2_bag_len) : (i += 1) {
+            self.s2_bag_buf[i] = self.s2_bag_buf[i + 1];
+        }
+        self.s2_bag_len -= 1;
+        self.s2_bag_buf[self.s2_bag_len] = .{};
+        return removed;
+    }
+
+    pub fn s2ParseId(prefix: []const u8, id: []const u8) ?u8 {
+        if (!std.mem.startsWith(u8, id, prefix)) return null;
+        return std.fmt.parseInt(u8, id[prefix.len..], 10) catch null;
+    }
+
+    pub fn s2EquipmentIndex(combat: *const battle.State, offer: S2ShopOffer) ?usize {
+        if (offer.category != 1) return null;
+        const rules = combat.content.systems orelse return null;
+        for (rules.equipment, 0..) |eq, i| {
+            if (s2ParseId("s2_bogu_", eq.id)) |idx| if (idx == offer.index) return i;
+        }
+        return null;
+    }
+
+    pub fn s2RuneIndex(combat: *const battle.State, offer: S2ShopOffer) ?usize {
+        if (offer.category != 2) return null;
+        const rules = combat.content.systems orelse return null;
+        for (rules.runes, 0..) |r, i| {
+            if (s2ParseId("s2_embl_", r.id)) |idx| if (idx == offer.index) return i;
+        }
+        return null;
     }
 
     pub fn jukeboxTrack(self: *const State) ?[]const u8 {

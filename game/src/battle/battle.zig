@@ -484,6 +484,7 @@ pub const State = struct {
     pub const checkRuneAttachment = battle_gear_runes_mod.checkRuneAttachment;
     pub const attachRune = battle_gear_runes_mod.attachRune;
     pub const detachRune = battle_gear_runes_mod.detachRune;
+    pub const refreshMagicCapacity = battle_gear_runes_mod.refreshMagicCapacity;
     pub const hasRune = battle_gear_runes_mod.hasRune;
     pub const statusImmune = status_mod.statusImmune;
     pub const requestUniteRecovery = status_mod.requestUniteRecovery;

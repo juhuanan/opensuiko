@@ -426,8 +426,8 @@ pub fn exportCampaignPackage(
     const cast_specs = [_]CastSpec{
         .{ .path = "CDROM/120_PLAY/SHU.BIN", .id = "hero", .name = "Riou", .char_id = 1, .varia_idx = 1, .range = .short },
         .{ .path = "CDROM/120_PLAY/JOI.BIN", .id = "jowy", .name = "Jowy", .char_id = 80, .varia_idx = 80, .range = .medium },
-        .{ .path = "CDROM/120_PLAY/NAN.BIN", .id = "nanami", .name = "Nanami", .char_id = 47, .varia_idx = 47, .range = .short },
-        .{ .path = "CDROM/120_PLAY/VIC.BIN", .id = "viktor", .name = "Viktor", .char_id = 74, .varia_idx = 74, .range = .short },
+        .{ .path = "CDROM/120_PLAY/NAN.BIN", .id = "nanami", .name = "Nanami", .char_id = 47, .varia_idx = 18, .range = .short },
+        .{ .path = "CDROM/120_PLAY/VIC.BIN", .id = "viktor", .name = "Viktor", .char_id = 74, .varia_idx = 3, .range = .short },
         .{ .path = "CDROM/120_PLAY/FRI.BIN", .id = "flik", .name = "Flik", .char_id = 2, .varia_idx = 2, .range = .short },
     };
 
@@ -878,42 +878,85 @@ pub fn exportCampaignPackage(
         try image.extract(io, arena, e.lba, e.size)
     else
         null;
+    const name_raw: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/280_GAME/NAME.BIN") catch null) |e|
+        try image.extract(io, arena, e.lba, e.size)
+    else
+        null;
+    const bogu_raw: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/280_GAME/BOGU.BIN") catch null) |e|
+        try image.extract(io, arena, e.lba, e.size)
+    else
+        null;
+    const embl_raw: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/280_GAME/EMBL.BIN") catch null) |e|
+        try image.extract(io, arena, e.lba, e.size)
+    else
+        null;
+    const magi_raw: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/280_GAME/MAGI.BIN") catch null) |e|
+        try image.extract(io, arena, e.lba, e.size)
+    else
+        null;
     const default_powers = [16]u16{ 5, 8, 12, 16, 22, 28, 36, 44, 54, 65, 78, 92, 108, 125, 145, 165 };
     const default_upgrade_costs = [16]u32{ 0, 100, 200, 500, 1000, 2000, 3500, 6000, 9000, 13000, 18000, 25000, 34000, 45000, 60000, 80000 };
 
-    var battle_party: [cast_specs.len]ProfileZon = undefined;
+    const decodeWeaponForCid = struct {
+        fn cleanSlice(a: std.mem.Allocator, raw: []const u8) ?[]const u8 {
+            const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
+            const decoded = s2_text.decodeAlloc(a, raw[0..end], .{}) catch return null;
+            const trimmed = std.mem.trim(u8, decoded, " ");
+            if (trimmed.len == 0 or trimmed.len > 64 or !std.unicode.utf8ValidateSlice(trimmed)) return null;
+            for (trimmed) |byte| if (byte < 32 or byte == 127 or byte == '<') return null;
+            return trimmed;
+        }
+        fn weapon(a: std.mem.Allocator, armsd: ?[]const u8, tbl_opt: ?[]const u8, cid: usize, init_wl: u8, fallback_range: WeaponRange) struct { weapon: WeaponZon, range: WeaponRange } {
+            var w_names: [16][]const u8 = @splat("Weapon");
+            var w_powers: [16]u16 = default_powers;
+            var range: WeaponRange = fallback_range;
+            if (armsd) |bytes| {
+                if (66 * (cid + 1) <= bytes.len) {
+                    const rec = bytes[66 * cid ..][0..66];
+                    var tiers: [3][]const u8 = .{ "Weapon", "Weapon", "Weapon" };
+                    inline for (.{ rec[0..21], rec[21..42], rec[42..63] }, 0..) |slice, t_idx| {
+                        if (cleanSlice(a, slice)) |decoded| tiers[t_idx] = decoded;
+                    }
+                    for (0..5) |lvl| w_names[lvl] = tiers[0];
+                    for (5..11) |lvl| w_names[lvl] = tiers[1];
+                    for (11..16) |lvl| w_names[lvl] = tiers[2];
+                    range = switch (@as(u2, @truncate(rec[63] >> 4))) {
+                        0 => .short,
+                        1 => .medium,
+                        else => .long,
+                    };
+                    const curve: usize = rec[64] & 31;
+                    if (tbl_opt) |tbl| {
+                        if (curve > 0 and 60 + 17 * (curve - 1) + 16 <= tbl.len) {
+                            const curve_slice = tbl[60 + 17 * (curve - 1) ..][0..16];
+                            for (curve_slice, 0..) |pwr, lvl| w_powers[lvl] = pwr;
+                        }
+                    }
+                }
+            }
+            return .{
+                .weapon = .{
+                    .initial_level = init_wl,
+                    .names = w_names,
+                    .powers = w_powers,
+                    .upgrade_costs = default_upgrade_costs,
+                },
+                .range = range,
+            };
+        }
+    };
+
+    var battle_party_list: std.ArrayList(ProfileZon) = .empty;
+    var core_cids: [85]bool = @splat(false);
     for (cast_specs, 0..) |cs, i| {
+        core_cids[cs.varia_idx] = true;
         const r = cast_battle_rects[i];
         const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
         const atk = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
         const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else varia[1];
         const init_wl: u8 = @max(@as(u8, 1), @min(@as(u8, 16), if (i == 0) riou.weapon_level else v.weapon_level));
-        var w_names: [16][]const u8 = @splat("Weapon");
-        var w_powers: [16]u16 = default_powers;
-        if (armsd_raw) |armsd| {
-            const cid = cs.char_id;
-            if (66 * (@as(usize, cid) + 1) <= armsd.len) {
-                const rec = armsd[66 * @as(usize, cid) ..][0..66];
-                var tiers: [3][]const u8 = .{ "Weapon", "Weapon", "Weapon" };
-                inline for (.{ rec[0..21], rec[21..42], rec[42..63] }, 0..) |slice, t_idx| {
-                    if (try s2_text.decodeFixedName(arena, slice)) |decoded| {
-                        const trimmed = std.mem.trim(u8, decoded, " ");
-                        if (trimmed.len > 0 and trimmed.len <= 80) tiers[t_idx] = trimmed;
-                    }
-                }
-                for (0..5) |lvl| w_names[lvl] = tiers[0];
-                for (5..11) |lvl| w_names[lvl] = tiers[1];
-                for (11..16) |lvl| w_names[lvl] = tiers[2];
-                const curve: usize = rec[64] & 31;
-                if (table_raw) |tbl| {
-                    if (curve > 0 and 60 + 17 * (curve - 1) + 16 <= tbl.len) {
-                        const curve_slice = tbl[60 + 17 * (curve - 1) ..][0..16];
-                        for (curve_slice, 0..) |pwr, lvl| w_powers[lvl] = pwr;
-                    }
-                }
-            }
-        }
-        battle_party[i] = .{
+        const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cs.varia_idx, init_wl, cs.range);
+        try battle_party_list.append(arena, .{
             .id = cs.id,
             .name = cs.name,
             .max_hp = @max(@as(u16, 15), v.max_hp),
@@ -931,14 +974,202 @@ pub fn exportCampaignPackage(
             .attack = atk,
             .motion = default_motion,
             .weapon_range = cs.range,
-            .weapon = .{
-                .initial_level = init_wl,
-                .names = w_names,
-                .powers = w_powers,
-                .upgrade_costs = default_upgrade_costs,
-            },
-        };
+            .weapon = w.weapon,
+        });
     }
+    const base_r = cast_battle_rects[0];
+    const base_pose: PoseZon = .{ .rect = base_r, .anchor_x = @intCast(@divTrunc(base_r.w, 2)), .anchor_y = @intCast(base_r.h) };
+    const base_atk = try arena.dupe(FrameZon, &.{.{ .pose = base_pose, .ticks = 20 }});
+    for (1..83) |cid| {
+        if (core_cids[cid]) continue;
+        const v = if (cid < varia.len) varia[cid] else continue;
+        const char_name: []const u8 = if (name_raw) |nr| blk: {
+            if (9 * (cid + 1) <= nr.len) {
+                if (decodeWeaponForCid.cleanSlice(arena, nr[9 * cid ..][0..9])) |n| break :blk n;
+            }
+            break :blk "Fighter";
+        } else "Fighter";
+        const init_wl: u8 = @max(@as(u8, 1), @min(@as(u8, 16), v.weapon_level));
+        const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cid, init_wl, .short);
+        try battle_party_list.append(arena, .{
+            .id = try std.fmt.allocPrint(arena, "s2_char_{d:0>2}", .{cid}),
+            .name = char_name,
+            .max_hp = @max(@as(u16, 15), v.max_hp),
+            .level = @max(@as(u8, 1), v.level),
+            .stats = .{
+                .attack = @max(@as(u16, 5), v.stats[0]),
+                .defense = @max(@as(u16, 5), v.stats[3]),
+                .skill = @max(@as(u16, 5), v.stats[2]),
+                .speed = @max(@as(u16, 5), v.stats[5]),
+                .magic = @max(@as(u16, 5), v.stats[1]),
+                .luck = @max(@as(u16, 5), v.stats[6]),
+                .magic_defense = @max(@as(u16, 5), v.stats[4]),
+            },
+            .sprite = base_pose,
+            .attack = base_atk,
+            .motion = default_motion,
+            .weapon_range = w.range,
+            .weapon = w.weapon,
+        });
+    }
+    const battle_party = try battle_party_list.toOwnedSlice(arena);
+
+    const Element = enum { fire, water, earth, lightning, wind };
+    const SpellKind = enum { damage, heal };
+    const SpellZon = struct {
+        id: []const u8,
+        name: []const u8,
+        kind: SpellKind,
+        allies: bool,
+        group: bool,
+        power: u16,
+        field_use: bool = true,
+        element: ?Element = null,
+        full_heal: bool = false,
+    };
+    const RuneZon = struct {
+        id: []const u8,
+        name: []const u8,
+        spell_names: [4][]const u8,
+        spells: [4]?usize,
+    };
+    const EquipCat = enum { head, body, shield, accessory };
+    const EquipmentZon = struct {
+        id: []const u8,
+        name: []const u8,
+        bonuses: [8]i8,
+        category: EquipCat,
+    };
+
+    var eq_list: std.ArrayList(EquipmentZon) = .empty;
+    if (bogu_raw) |bogu| {
+        const stride = 76;
+        const rows = bogu.len / stride;
+        for (1..rows) |idx| {
+            if (eq_list.items.len >= 128) break;
+            const r = bogu[idx * stride ..][0..stride];
+            if (r[54] == 0) continue;
+            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21]) orelse continue;
+            const cat: EquipCat = switch (r[54]) {
+                0x01 => .head,
+                0x02 => .body,
+                0x04 => .shield,
+                else => .accessory,
+            };
+            try eq_list.append(arena, .{
+                .id = try std.fmt.allocPrint(arena, "s2_bogu_{d}", .{idx}),
+                .name = name,
+                .bonuses = .{
+                    @bitCast(r[60]),
+                    @bitCast(r[62]),
+                    @bitCast(r[63]),
+                    @bitCast(r[65]),
+                    @bitCast(r[61]),
+                    @bitCast(r[66]),
+                    0,
+                    @bitCast(r[55]),
+                },
+                .category = cat,
+            });
+        }
+    }
+
+    var spell_list: std.ArrayList(SpellZon) = .empty;
+    var magi_to_spell: [256]?usize = @splat(null);
+    if (magi_raw) |magi| {
+        const stride = 64;
+        const rows = magi.len / stride;
+        for (1..rows) |idx| {
+            if (spell_list.items.len >= 128 or idx >= magi_to_spell.len) break;
+            const r = magi[idx * stride ..][0..stride];
+            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21]) orelse continue;
+            const raw_power = std.mem.readInt(u16, r[60..62], .little);
+            const is_ally = (r[54] == 0x10 or r[54] == 0x30 or r[54] == 0x50);
+            const elem: ?Element = switch (r[55]) {
+                1 => .fire,
+                2 => .water,
+                3 => .wind,
+                4 => .earth,
+                5 => .lightning,
+                else => null,
+            };
+            magi_to_spell[idx] = spell_list.items.len;
+            if (is_ally) {
+                try spell_list.append(arena, .{
+                    .id = try std.fmt.allocPrint(arena, "s2_magi_{d}", .{idx}),
+                    .name = name,
+                    .kind = .heal,
+                    .allies = true,
+                    .group = (r[54] == 0x50),
+                    .power = @max(@as(u16, 1), @min(@as(u16, 9999), raw_power)),
+                    .field_use = true,
+                    .element = null,
+                    .full_heal = raw_power >= 9999,
+                });
+            } else {
+                try spell_list.append(arena, .{
+                    .id = try std.fmt.allocPrint(arena, "s2_magi_{d}", .{idx}),
+                    .name = name,
+                    .kind = .damage,
+                    .allies = false,
+                    .group = (r[54] == 0x60 or r[54] == 0xe0),
+                    .power = @max(@as(u16, 1), @min(@as(u16, 9999), raw_power)),
+                    .field_use = false,
+                    .element = elem,
+                    .full_heal = false,
+                });
+            }
+        }
+    }
+    if (spell_list.items.len == 0) {
+        try spell_list.append(arena, .{
+            .id = "flaming_arrows",
+            .name = "Flaming Arrows",
+            .kind = .damage,
+            .allies = false,
+            .group = false,
+            .power = 80,
+            .element = .fire,
+        });
+    }
+
+    var rune_list: std.ArrayList(RuneZon) = .empty;
+    if (embl_raw) |embl| {
+        const stride = 62;
+        const rows = embl.len / stride;
+        for (1..rows) |idx| {
+            if (rune_list.items.len >= 128) break;
+            const r = embl[idx * stride ..][0..stride];
+            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21]) orelse continue;
+            var s_names: [4][]const u8 = @splat("---");
+            var s_idxs: [4]?usize = @splat(null);
+            for (0..4) |slot| {
+                const mid = r[56 + slot];
+                if (mid > 0 and mid < magi_to_spell.len) {
+                    if (magi_to_spell[mid]) |sp| {
+                        s_idxs[slot] = sp;
+                        s_names[slot] = spell_list.items[sp].name;
+                    }
+                }
+            }
+            try rune_list.append(arena, .{
+                .id = try std.fmt.allocPrint(arena, "s2_embl_{d}", .{idx}),
+                .name = name,
+                .spell_names = s_names,
+                .spells = s_idxs,
+            });
+        }
+    }
+    if (rune_list.items.len == 0) {
+        try rune_list.append(arena, .{
+            .id = "fire",
+            .name = "Fire",
+            .spell_names = .{ spell_list.items[0].name, "---", "---", "---" },
+            .spells = .{ @as(?usize, 0), null, null, null },
+        });
+    }
+
+    const initial_party_ids = [cast_specs.len][]const u8{ "hero", "jowy", "nanami", "viktor", "flik" };
 
     const foe_r = cast_battle_rects[1];
     const foe_pose: PoseZon = .{ .rect = foe_r, .anchor_x = @intCast(@divTrunc(foe_r.w, 2)), .anchor_y = @intCast(foe_r.h) };
@@ -1036,6 +1267,7 @@ pub fn exportCampaignPackage(
         .atlas = "actors.png",
         .background = "floor.png",
         .party = battle_party,
+        .initial_party = initial_party_ids,
         .enemies = battle_enemies,
         .encounters = battle_encounters,
         .party_positions = [cast_specs.len]Vec3{
@@ -1066,14 +1298,10 @@ pub fn exportCampaignPackage(
         .sprite_scale = @as(f32, 1.0),
         .scenery = [0]struct {}{},
         .systems = .{
-            .spells = .{
-                .{ .id = "flaming_arrows", .name = "Flaming Arrows", .kind = .damage, .allies = false, .group = false, .power = 80, .element = .fire },
-            },
-            .runes = .{
-                .{ .id = "fire", .name = "Fire", .spell_names = .{ "Flaming Arrows", "Fire Storm", "Dancing Flames", "Explosion" }, .spells = .{ @as(?usize, 0), null, null, null } },
-            },
+            .spells = try spell_list.toOwnedSlice(arena),
+            .runes = try rune_list.toOwnedSlice(arena),
             .magic_thresholds = magic_thresh,
-            .equipment = [0]struct {}{},
+            .equipment = try eq_list.toOwnedSlice(arena),
             .stat_growth = flat_growth,
             .hp_growth = flat_hp,
             .experience = xp_tbl,

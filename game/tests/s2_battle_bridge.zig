@@ -783,3 +783,158 @@ test "s2 chapter1 real Ryube merchant shelf, inn, and dungeon encounter_gate" {
     try std.testing.expectEqual(journey.Mode.battle, s.mode);
     try std.testing.expect(s.s2_active_battle != null);
 }
+
+test "s2 full 82-fighter roster, BOGU equipment, and EMBL/MAGI rune tables load cleanly" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    const rules = s.combat.content.systems orelse return error.MissingS2Systems;
+    try std.testing.expectEqual(@as(usize, 82), s.combat.content.party.len);
+    try std.testing.expect(rules.equipment.len >= 80);
+    try std.testing.expect(rules.runes.len >= 80);
+    try std.testing.expect(rules.spells.len >= 90);
+
+    // Core hero, Nanami (cid 18), and Viktor (cid 3) carry distinct disc names & weapons.
+    try std.testing.expectEqualStrings("Riou", s.combat.content.party[0].name);
+    try std.testing.expectEqualStrings("Nanami", s.combat.content.party[2].name);
+    try std.testing.expectEqualStrings("Viktor", s.combat.content.party[3].name);
+    try std.testing.expectEqualStrings("Taia Sword", s.combat.content.party[3].weapon.?.names[0]);
+
+    // Every cid 1..82 resolves round-trip between native CID and profile ID.
+    const runtime = @import("s2_event_runtime");
+    for (1..83) |cid| {
+        const pid = runtime.profileId(@intCast(cid)) orelse return error.MissingS2ProfileId;
+        try std.testing.expectEqual(@as(u8, @intCast(cid)), runtime.profileCharId(pid).?);
+    }
+}
+
+test "s2 pause menu uses Medicine from party bag, equips BOGU armor with DEF increase, and attaches/casts EMBL Water rune" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    if (s.package.roomIndex("va05_room_0")) |kyaro| {
+        s.field_state.enterRoom(kyaro, .{ .x = 64, .y = 64 });
+        try s.initializeRoomVisit();
+        s.s2_vm.?.enterRoom("va05_room_0");
+    }
+    s.s2_vm.?.fibers = @splat(.{});
+    s.s2_vm.?.active_dialogue = null;
+
+    // Seed S2 Party Bag directly with disc items: Medicine (0,1), Bandana (1,1, Head Def+1), [orb] Water (2,3).
+    const cat = s.s2_item_catalogue orelse return error.MissingS2ItemCatalogue;
+    try std.testing.expect(s.menu.s2BagPush(.{ .category = 0, .index = 1, .name = cat.named(0, 1).?.name.?, .price = cat.named(0, 1).?.base_potch }));
+    try std.testing.expect(s.menu.s2BagPush(.{ .category = 1, .index = 1, .name = cat.named(1, 1).?.name.?, .price = cat.named(1, 1).?.base_potch }));
+    try std.testing.expect(s.menu.s2BagPush(.{ .category = 2, .index = 3, .name = cat.named(2, 3).?.name.?, .price = cat.named(2, 3).?.base_potch }));
+    try std.testing.expectEqual(@as(u8, 3), s.menu.s2_bag_len);
+
+    // Damage hero and open Pause Menu -> Item -> Use Medicine.
+    s.field_state.progress.party.at(0).max_hp = 200;
+    s.field_state.progress.party.at(0).hp = 50;
+    s.syncProgressFromField();
+
+    _ = try s.advanceSimulation(.{ .menu = .{ .menu = true } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .root), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .up } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.selected), .item), s.menu.selected);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .items), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .item_action), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .item_target), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .item_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u16, 150), s.combat.progress.party.at(0).hp);
+    try std.testing.expectEqual(@as(u8, 2), s.menu.s2_bag_len);
+
+    // Return to Root -> Equipment -> Head -> equip Bandana (+1 DEF), then unequip.
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .root), s.menu.phase);
+    const base_def = s.combat.stats(0).defense;
+    while (s.menu.selected != .equipment) {
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    }
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .equipment), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .equipment_items), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .character_notice), s.menu.phase);
+    try std.testing.expectEqual(base_def + 1, s.combat.stats(0).defense);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+
+    // Unequip Bandana (slot 0 = Remove).
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(base_def, s.combat.stats(0).defense);
+    try std.testing.expectEqual(@as(u8, 2), s.menu.s2_bag_len);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .root), s.menu.phase);
+
+    // Root -> Rune -> Manage: attach [orb] Water -> cast Kindness Drops -> remove Water Orb.
+    while (s.menu.selected != .rune) {
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .up } } });
+    }
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .rune), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .rune_service), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .rune_attach), s.menu.phase);
+    // Water Orb is slot 0 (Bandana was pushed back to slot 1).
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .confirm_rune_attach), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .character_notice), s.menu.phase);
+    try std.testing.expectEqualStrings("s2_embl_3", s.combat.rune(0).?.id);
+    try std.testing.expect(s.combat.progress.party.at(0).max_rune_charges[0] > 0);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+
+    // Leave Rune service back to Rune -> give charge and cast Kindness Drops on hero.
+    s.field_state.progress.party.at(0).rune_charges[0] = 1;
+    s.field_state.progress.party.at(0).hp = 10;
+    s.syncProgressFromField();
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .rune), s.menu.phase);
+    try std.testing.expectEqual(@as(usize, 0), s.menu.slot);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .rune_target), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .character_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u16, 200), s.combat.progress.party.at(0).hp);
+    try std.testing.expectEqual(@as(u16, 0), s.combat.progress.party.at(0).rune_charges[0]);
+
+    // Re-open Manage -> Remove rune -> Water Orb returns to Party Bag.
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    while (s.menu.slot != 4) {
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    }
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .confirm_rune_remove), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.combat.rune(0) == null);
+    try std.testing.expectEqual(@as(u8, 2), s.menu.s2_bag_len);
+}
