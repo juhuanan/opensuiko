@@ -91,6 +91,7 @@ const App = struct {
             .resources = try resources_mod.Resources.init(init_ctx, boot_state, &initial_state),
             .title = boot_state.prepareTitle(),
         };
+        app.state.s2_live_battles = true;
         _ = app.input.recovery.begin(.title);
         inspectTitleSaves(init_ctx, boot_state.save_path, &app.state, &app.title);
         return app;
@@ -105,6 +106,7 @@ const App = struct {
         const preferences = self.state.menu.preferences;
         self.state.releaseRestoredSave();
         self.state = next;
+        self.state.s2_live_battles = true;
         self.state.bind();
         self.state.menu.preferences = preferences;
         self.simulation_clock = .{};
@@ -139,6 +141,7 @@ const App = struct {
             .load => if (self.boot_state.save_path) |save| {
                 self.state.menu.save_slot = self.title.slot;
                 if (persistence.apply(self.init_ctx, save, &self.state, .load)) |_| {
+                    self.state.s2_live_battles = true;
                     self.title.phase = .playing;
                     self.simulation_clock = .{};
                     self.title_clock = .{};

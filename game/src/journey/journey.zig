@@ -178,6 +178,18 @@ pub const ActiveFieldEvent = struct {
     session: *field_events.Session,
     binding: *const field_events.Binding,
 };
+pub const S2ActiveBattle = struct {
+    site: s2_event_runtime.BattleSite,
+    fallback_only: bool = false,
+    saved_enemies: []const battle.Profile = &.{},
+    saved_encounters: []const battle.Encounter = &.{},
+    enemies: [6]battle.Profile = undefined,
+    enemy_positions: [6]battle.Position = undefined,
+    enemy_rows: [6]battle.Row = undefined,
+    enemy_ids: [6][]const u8 = undefined,
+    enemy_count: usize = 0,
+    encounter_buf: [1]battle.Encounter = undefined,
+};
 pub const Reserves = roster.Reserves;
 pub const roster_capacity = battle.Party.roster_capacity;
 pub const SharedItems = roster.SharedItems;
@@ -207,6 +219,8 @@ pub const State = struct {
     s2_growth: ?field_growth.Session = null,
     s2_random: random_custody.Custody = .{},
     s2_bgm_override: ?u16 = null,
+    s2_live_battles: bool = false,
+    s2_active_battle: ?S2ActiveBattle = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
     dice_game: ?dice.Active = null,
@@ -410,7 +424,18 @@ pub const State = struct {
     pub const initializeRoomVisit = events_host.initializeRoomVisit;
     pub const deinitActiveModes = modes.deinitActiveModes;
 
+    pub fn restoreS2BattleContent(self: *State) void {
+        if (self.s2_active_battle) |active| {
+            if (!active.fallback_only) {
+                self.combat.content.enemies = active.saved_enemies;
+                self.combat.content.encounters = active.saved_encounters;
+            }
+            self.s2_active_battle = null;
+        }
+    }
+
     pub fn releaseRestoredSave(self: *State) void {
+        self.restoreS2BattleContent();
         self.deinitActiveModes();
         const arena = self.restored_save_arena orelse return;
         self.restored_save_arena = null;

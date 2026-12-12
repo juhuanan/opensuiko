@@ -855,7 +855,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_tests, "src/compiler/s2_party_faces.zig", &.{ "s2_program_args", "s2_duel_wire" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_title_name_input.zig", &.{"s2_actor_names"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_title_name_keys.zig", &.{"s2_start_party"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_name_source.zig", &.{"s2_start_party"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2_name_source.zig", &.{ "s2_start_party", "s2_roster" }, false);
     _ = r.addTest(s2_tests, "src/s2_party_in_worker.zig", &.{ "s2_actor_names", "field", "s2_program_args", "party_session" }, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_field_programs.zig", &.{"s2_program_args"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_route_defaults.zig", &.{"s2_campaign_graph"}, false);
@@ -905,6 +905,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_slice_tests, "tests/s2_duel_campaign_package.zig", &.{ "journey_content", "duel", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");

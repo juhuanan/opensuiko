@@ -1,0 +1,117 @@
+//! End-to-end headless verification of playable Suikoden II Event VM battles
+//! (`s2_battle_bridge`) against a compiled US Suikoden II opening campaign.
+//! Skips cleanly if `kit/work/scratch/s2-opening` has not been exported yet.
+const std = @import("std");
+const battle = @import("battle");
+const content = @import("journey_content");
+const host = @import("journey_boot");
+const journey = @import("journey");
+
+const allocator = std.testing.allocator;
+const io = std.testing.io;
+
+fn loadOpeningBoot(arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
+    const rel_pack = "../kit/work/scratch/s2-opening";
+    var dir = std.Io.Dir.cwd().openDir(io, rel_pack, .{}) catch return null;
+    dir.close(io);
+
+    const p = try arena.allocator().dupeSentinel(u8, rel_pack, 0);
+    const init: std.process.Init = .{
+        .minimal = .{ .environ = std.testing.environ, .args = std.mem.zeroes(std.process.Args) },
+        .arena = arena,
+        .gpa = allocator,
+        .io = io,
+        .environ_map = map,
+        .preopens = .empty,
+    };
+    var diagnostic: content.Diagnostic = .{};
+    return try host.load(init, &.{ "suikoden-journey", p }, false, &diagnostic);
+}
+
+fn triggerVa01EventBattle(s: *journey.State) !void {
+    const index = s.package.roomIndex("va01_room_0") orelse return error.MissingVa01Room;
+    s.field_state.enterRoom(index, .{ .x = 32, .y = 32 });
+    try s.initializeRoomVisit();
+    const vm = &s.s2_vm.?;
+    vm.enterRoom("va01_room_0");
+    const room = vm.current_room orelse return error.MissingVa01Scene;
+    if (room.events.len <= 37) return error.MissingVa01BattleEvent;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_warp = null;
+    vm.pending_bgm = null;
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 37,
+        .pc = 621,
+        .trigger_mask = 1,
+        .script_hex = room.events[37].script_hex,
+    };
+}
+
+test "s2_battle_bridge: default s2_live_battles=false preserves A53 diagnostic hold" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    boot.state = try boot.newState();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = false;
+    try triggerVa01EventBattle(s);
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.s2_vm.?.pending_battle != null);
+    try std.testing.expect(s.s2_vm.?.pending_battle.?.result == .needs_native_draw);
+}
+
+test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays to victory, and resumes Event VM" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    boot.state = try boot.newState();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const orig_enemies = s.combat.content.enemies;
+    const orig_encounters = s.combat.content.encounters;
+    const money_before = s.progress().money;
+    try triggerVa01EventBattle(s);
+
+    // Tick 1: VM fires A53 and s2_battle_bridge launches a live S2 battle.
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.battle, s.mode);
+    try std.testing.expect(s.s2_active_battle != null);
+    try std.testing.expect(s.combat.enemyCount() >= 1);
+    try std.testing.expect(s.combat.enemy(0).max_hp > 0);
+    try std.testing.expect(s.combat.enemy(0).name.len > 0);
+    // Boost hero attack so headless victory finishes quickly without timeout.
+    s.combat.characterMut(0).stats.attack = 200;
+
+    // Drive through entering -> battle_menu -> Attack -> victory -> field return.
+    var ticks: usize = 0;
+    while (s.mode == .battle and ticks < 4000) : (ticks += 1) {
+        const confirm = switch (s.combat.phase) {
+            .battle_menu, .command, .target, .confirm_round, .victory => true,
+            else => false,
+        };
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
+    }
+
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.s2_active_battle == null);
+    try std.testing.expect(s.s2_vm.?.pending_battle == null);
+    try std.testing.expectEqual(orig_enemies.ptr, s.combat.content.enemies.ptr);
+    try std.testing.expectEqual(orig_encounters.ptr, s.combat.content.encounters.ptr);
+    try std.testing.expect(s.progress().money >= money_before);
+}

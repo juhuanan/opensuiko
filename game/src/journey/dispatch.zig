@@ -9,6 +9,7 @@ const journey = @import("journey.zig");
 const exploration = @import("exploration.zig");
 const events_host = @import("events_host.zig");
 const modes = @import("modes.zig");
+const s2_battle_bridge = @import("s2_battle_bridge.zig");
 
 /// Priority order when overlapping modal or traversal states could otherwise compete:
 /// 1. `teleport` — active teleport menu swallows navigation/confirm before gameplay.
@@ -216,8 +217,12 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 return handleS2Service(state, svc);
             }
             if (vm.pending_battle) |*request| {
-                try resolveS2Request(state, vm, request, frame);
-                return .none;
+                if (state.s2_live_battles) {
+                    if (try s2_battle_bridge.begin(state, vm, request)) return .none;
+                } else {
+                    try resolveS2Request(state, vm, request, frame);
+                    return .none;
+                }
             }
             if (vm.hasActiveModal()) {
                 state.field_state.scene_ticks +%= 1;

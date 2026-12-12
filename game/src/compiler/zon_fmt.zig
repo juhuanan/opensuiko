@@ -35,6 +35,7 @@ pub fn parseFromSliceLeaky(comptime T: type, arena: std.mem.Allocator, bytes: []
 }
 
 fn parseFromSliceLeakyWithGpa(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
+    @setEvalBranchQuota(1_000_000);
     const source = try arena.dupeSentinel(u8, bytes, 0);
     var diagnostics: std.zon.parse.Diagnostics = undefined;
     return std.zon.parse.fromSlice(T, .{
