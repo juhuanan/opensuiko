@@ -69,8 +69,11 @@ pub fn protector(self: *const State, target: usize) !?usize {
     if (target >= self.partyCount()) return error.InvalidProtectionTarget;
     const ward = self.progress.party.at(target).*;
     if (ward.hp >= ward.max_hp / 4) return null;
-    if (self.integration != null) return integratedProtector(self, target);
-    const data = self.content.protection orelse return error.MissingBattleProtectionData;
+    if (self.integrationHost() != null) return integratedProtector(self, target);
+    const data = self.content.protection orelse {
+        if (self.content.s2_ordinary_formations != null) return null;
+        return error.MissingBattleProtectionData;
+    };
     // Only settled actors are modeled; overlapping locks/pending damage need the shared scheduler.
     if (self.active != null) return error.ProtectionActorsBusy;
     for (data.pairs) |pair| {
@@ -121,6 +124,7 @@ fn integratedProtector(self: *const State, target: usize) !?usize {
 }
 
 pub fn integrationHost(self: *const State) ?*const battle_host_systems.Host {
+    if (self.content.s2_ordinary_formations != null) return null;
     return if (self.integration) |value| value.host else null;
 }
 

@@ -98,8 +98,9 @@ pub fn spellTier(self: *const State, member: usize, spell: usize) ?u2 {
 pub fn canCast(self: *const State, member: usize, spell: usize) bool {
     const rules = self.content.systems orelse return false;
     if (member >= self.partyCount() or spell >= rules.spells.len) return false;
-    if (self.integration == null) switch (rules.spells[spell].kind) {
-        .source_rule, .damage, .skill_bonus_scale, .defense_bonus_scale, .protection, .sleep => return false,
+    if (self.integrationHost() == null) switch (rules.spells[spell].kind) {
+        .damage => if (!std.mem.startsWith(u8, rules.spells[spell].id, "s2_magi_")) return false,
+        .source_rule, .skill_bonus_scale, .defense_bonus_scale, .protection, .sleep => return false,
         else => {},
     };
     const tier = self.spellTier(member, spell) orelse return false;
@@ -121,7 +122,7 @@ pub fn canPhysicalRune(self: *const State, member: usize) bool {
     // Battle techniques add Shrike/Falcon/Trick, which the shared systems catalogue
     // does not list as physical techniques; the source rune byte is the
     // authority once the integration host is attached.
-    if (self.integration != null) {
+    if (self.integrationHost() != null) {
         const byte = self.runeByteFor(member) orelse return false;
         const technique = technique_systems.physical.techniqueForRune(byte) orelse return false;
         return technique_systems.physical.info(technique).status != .unsupported;
@@ -183,7 +184,7 @@ pub fn attackFrames(self: *const State, member: usize) []const Frame {
     return profile.attack;
 }
 pub fn canUnite(self: *const State, actor: usize) bool {
-    if (self.integration != null) return self.canUniteIntegrated(actor);
+    if (self.integrationHost() != null) return self.canUniteIntegrated(actor);
     const partner = self.unitePartner(actor) orelse return false;
     return self.canStartAttack(actor) and self.progress.party.at(actor).status != .poisoned and (self.actions[partner] == null or (self.actions[partner].? == .assist and self.actions[partner].?.assist == actor));
 }

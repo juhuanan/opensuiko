@@ -175,9 +175,9 @@ pub fn startUniteAction(self: *State, actor: usize, target_index: usize) ActionS
     for (0..self.partyCount() + self.enemyCount()) |index| if (self.coordinatorLocked(index)) return .wait;
     if (target_index >= self.enemyCount()) return .rejected;
     const target = if (self.enemy_hp[target_index] > 0) target_index + self.partyCount() else self.firstLiving(false) orelse return .rejected;
-    if (self.integration) |integration| {
+    if (self.integrationHost()) |host| {
         const boundary = self.uniteBoundaryFor(actor) orelse return .wait;
-        const record = integration.host.uniteCatalogue().recordAt(boundary.record_index) orelse return .rejected;
+        const record = host.uniteCatalogue().recordAt(boundary.record_index) orelse return .rejected;
         for (boundary.participantsSlice()) |participant| if (battle.revival.committedPartyInactive(self, participant)) return .rejected;
         var listed = false;
         var needs_reaction = false;
@@ -290,7 +290,7 @@ pub fn startRuneAttack(self: *State, actor: usize, requested: usize) ActionStart
     };
     // shortcut: legacy packages retain ordinary motion until regenerated with the physical actor bundle.
     var numerator: u16 = if (technique) |value| value.power * 10 else 10;
-    if (self.integration != null) {
+    if (self.integrationHost() != null) {
         // The class-1 handlers store a numerator at 0x8017A008
         // and 0x800F881C applies `damage * numerator / 10`; class 1 skips
         // the magic charge service.

@@ -536,6 +536,7 @@ pub fn exportCampaignPackage(
     const Merchants = @import("s2_merchants.zig").Collector;
     var merchants: ?Merchants = if (native_start != null) try Merchants.open(io, gpa, image, slus_bytes, entries) else null;
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
+    var decoded_floor_px: ?[320 * 240]Pixel = null;
     var seen_regions: [11]bool = @splat(false);
     var areas_exported: usize = 0;
 
@@ -598,6 +599,22 @@ pub fn exportCampaignPackage(
             var bank = try s2_battle_sources.decode(arena, area_entry.region, area_entry.area, area_entry.area_id, area_bytes, base);
             bank.source = .{ .kind = .field, .disc_path = area_entry.disc_path, .load_base = base, .loader_registered = true };
             if (id.id == .north_america_1_0) try actor_programs.observeMaterials(arena, bank, area_bytes, .{ .io = io, .scratch = gpa, .dir = battle_dir });
+            if (decoded_floor_px == null) {
+                const s2_backdrop = @import("s2_battle_backdrop.zig");
+                for (bank.encounters) |enc| {
+                    const desc = enc.source_offset orelse continue;
+                    if (desc + 4 > area_bytes.len) continue;
+                    const ground_va = std.mem.readInt(u32, area_bytes[desc..][0..4], .little);
+                    if (ground_va < base or ground_va & 3 != 0 or ground_va - base >= area_bytes.len) continue;
+                    const bg: u32 = @intCast(ground_va - base);
+                    if (try s2_backdrop.renderGroundFloorRgba(aa, area_bytes, base, bg)) |px| {
+                        var conv: [320 * 240]Pixel = undefined;
+                        for (px, 0..) |c, pi| conv[pi] = c;
+                        decoded_floor_px = conv;
+                        break;
+                    }
+                }
+            }
             try battle_sources.append(arena, bank);
         }
         // Event identity is the physical descriptor ordinal. The byte in
@@ -801,25 +818,25 @@ pub fn exportCampaignPackage(
 
     // 6. Emit `battle/trial.zon` (with valid `.systems` to avoid `TrialRequiresLevelUp`), `battle/actors.png`, and `battle/floor.png`.
 
-    var b_atlas: ShelfAtlas = .{};
-    var cast_battle_rects: [cast_specs.len]Rect = undefined;
-    for (&cast_containers, 0..) |*cont, i| {
-        const bsec = if (cont.battle) |*b| b else &(cont.field orelse return error.MissingHeroFieldSprites);
-        var bimg = (try bsec.renderPieceRgba(arena, s2_field_package.findFirstNonEmptyPiece(bsec))).?;
-        defer bimg.deinit(arena);
-        cast_battle_rects[i] = (try b_atlas.place(arena, bimg.pixels, bimg.width, bimg.height)) orelse return error.InvalidAtlas;
-    }
-    const b_actors_png = try b_atlas.renderPng(arena);
-    try battle_dir.writeFile(io, .{ .sub_path = "actors.png", .data = b_actors_png });
-
-    const floor_px = try arena.alloc(Pixel, 320 * 240);
-    @memset(floor_px, .{ 44, 68, 48, 255 });
-    const floor_png = try rgba_png.encode(arena, 320, 240, floor_px);
-    try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = floor_png });
-
     const Vec3 = struct { x: f32, y: f32, z: f32 };
     const PoseZon = struct { rect: Rect, anchor_x: i16, anchor_y: i16 };
     const FrameZon = struct { pose: PoseZon, ticks: u16 };
+    const AttackTiming = struct {
+        fn normalize(frames: []FrameZon, duration: u16) void {
+            if (frames.len <= 1) return;
+            var rem: u16 = duration;
+            const per: u16 = @max(@as(u16, 1), @divTrunc(duration, @as(u16, @intCast(frames.len))));
+            for (frames, 0..) |*f, k| {
+                if (k + 1 == frames.len) {
+                    f.ticks = @max(@as(u16, 1), rem);
+                } else {
+                    const take = @min(per, rem -| @as(u16, @intCast(frames.len - 1 - k)));
+                    f.ticks = take;
+                    rem -= take;
+                }
+            }
+        }
+    };
     const LeapZon = struct { ticks: u16, offset: Vec3, velocity: Vec3, acceleration_step: f32 = 0 };
     const MotionZon = struct {
         approach_start: u16,
@@ -859,6 +876,92 @@ pub fn exportCampaignPackage(
         positions: []const Vec3,
         enemy_rows: []const RowZon,
     };
+
+    var b_atlas: ShelfAtlas = .{};
+    var cast_battle_rects: [cast_specs.len]Rect = undefined;
+    var cast_battle_attacks: [cast_specs.len][]const FrameZon = undefined;
+    for (&cast_containers, 0..) |*cont, i| {
+        const bsec = if (cont.battle) |*b| b else &(cont.field orelse return error.MissingHeroFieldSprites);
+        const idle_piece = s2_field_package.findFirstNonEmptyPiece(bsec);
+        var bimg = (try bsec.renderPieceRgba(arena, idle_piece)).?;
+        defer bimg.deinit(arena);
+        cast_battle_rects[i] = (try b_atlas.place(arena, bimg.pixels, bimg.width, bimg.height)) orelse return error.InvalidAtlas;
+        const idle_pose: PoseZon = .{
+            .rect = cast_battle_rects[i],
+            .anchor_x = @intCast(@divTrunc(cast_battle_rects[i].w, 2)),
+            .anchor_y = @intCast(cast_battle_rects[i].h),
+        };
+
+        var atk_list: std.ArrayList(FrameZon) = .empty;
+        var seen_pieces: [3]usize = @splat(std.math.maxInt(usize));
+        var seen_count: usize = 0;
+        var chosen_rects: [3]Rect = undefined;
+        // Prefer a multi-frame animation sequence if one exists on the battle sprite section.
+        for (bsec.anims) |anim| {
+            if (anim.frames.len < 2) continue;
+            var unique_in_anim: usize = 0;
+            for (anim.frames) |fr| {
+                if (fr.piece_idx >= bsec.pieces.len or bsec.pieces[fr.piece_idx].subpieces.len == 0) continue;
+                var dup = false;
+                for (seen_pieces[0..unique_in_anim]) |p| if (p == fr.piece_idx) {
+                    dup = true;
+                    break;
+                };
+                if (!dup and unique_in_anim < 3) {
+                    seen_pieces[unique_in_anim] = fr.piece_idx;
+                    unique_in_anim += 1;
+                }
+            }
+            if (unique_in_anim >= 2) {
+                seen_count = unique_in_anim;
+                break;
+            }
+            seen_count = 0;
+        }
+        if (seen_count < 2) {
+            // Otherwise collect up to 3 distinct non-empty pieces for attack motion frames.
+            seen_pieces[0] = idle_piece;
+            seen_count = 1;
+            for (bsec.pieces, 0..) |p, pi| {
+                if (pi == idle_piece or p.subpieces.len == 0) continue;
+                seen_pieces[seen_count] = pi;
+                seen_count += 1;
+                if (seen_count == 3) break;
+            }
+        }
+        for (seen_pieces[0..seen_count], 0..) |pi, k| {
+            if (pi == idle_piece) {
+                chosen_rects[k] = cast_battle_rects[i];
+            } else if (try bsec.renderPieceRgba(arena, pi)) |aimg_val| {
+                var aimg = aimg_val;
+                defer aimg.deinit(arena);
+                chosen_rects[k] = (try b_atlas.place(arena, aimg.pixels, aimg.width, aimg.height)) orelse cast_battle_rects[i];
+            } else {
+                chosen_rects[k] = cast_battle_rects[i];
+            }
+            const pr = chosen_rects[k];
+            try atk_list.append(arena, .{
+                .pose = .{ .rect = pr, .anchor_x = @intCast(@divTrunc(pr.w, 2)), .anchor_y = @intCast(pr.h) },
+                .ticks = 1,
+            });
+        }
+        const cast_atk = if (atk_list.items.len > 0)
+            try atk_list.toOwnedSlice(arena)
+        else
+            try arena.dupe(FrameZon, &.{.{ .pose = idle_pose, .ticks = 20 }});
+        AttackTiming.normalize(cast_atk, 20);
+        cast_battle_attacks[i] = cast_atk;
+    }
+
+    if (decoded_floor_px) |floor_data| {
+        const floor_png = try rgba_png.encode(arena, 320, 240, &floor_data);
+        try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = floor_png });
+    } else {
+        const floor_px = try arena.alloc(Pixel, 320 * 240);
+        @memset(floor_px, .{ 44, 68, 48, 255 });
+        const floor_png = try rgba_png.encode(arena, 320, 240, floor_px);
+        try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = floor_png });
+    }
 
     const default_motion: MotionZon = .{
         .approach_start = 0,
@@ -952,7 +1055,7 @@ pub fn exportCampaignPackage(
         core_cids[cs.varia_idx] = true;
         const r = cast_battle_rects[i];
         const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
-        const atk = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
+        const atk = cast_battle_attacks[i];
         const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else varia[1];
         const init_wl: u8 = @max(@as(u8, 1), @min(@as(u8, 16), if (i == 0) riou.weapon_level else v.weapon_level));
         const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cs.varia_idx, init_wl, cs.range);
@@ -1174,7 +1277,8 @@ pub fn exportCampaignPackage(
     const foe_r = cast_battle_rects[1];
     const foe_pose: PoseZon = .{ .rect = foe_r, .anchor_x = @intCast(@divTrunc(foe_r.w, 2)), .anchor_y = @intCast(foe_r.h) };
     const foe_atk = try arena.dupe(FrameZon, &.{.{ .pose = foe_pose, .ticks = 20 }});
-    const battle_enemies = [_]ProfileZon{
+    var battle_enemies_list: std.ArrayList(ProfileZon) = .empty;
+    try battle_enemies_list.appendSlice(arena, &.{
         .{
             .id = "highland_soldier",
             .name = "Highland Soldier",
@@ -1197,7 +1301,7 @@ pub fn exportCampaignPackage(
             .motion = default_motion,
             .money = 300,
         },
-    };
+    });
     const battle_encounters = [_]EncounterZon{
         .{
             .id = "s2_enc_0",
@@ -1261,6 +1365,148 @@ pub fn exportCampaignPackage(
         ordinary.ko_observers = try s2_battle_sources.koObservers(arena, fst.lba, program);
         ordinary.child_bank = try @import("s2_recipient_children.zig").acquire(arena, gpa, io, image, entries, slus_bytes, program, ordinary);
     }
+
+    // Pack deduplicated disc-decoded S2 enemy sprites into `battle/actors.png`
+    // and register their `s2_mat_<hash>` profiles in `battle/trial.zon`.
+    {
+        const mat_mod = @import("s2_ordinary_formations").actor_material;
+        const RenderMat = struct {
+            fn piece(a: std.mem.Allocator, loaded: *const mat_mod.Loaded, piece_id: u8) !?struct { w: u32, h: u32, pixels: []Pixel } {
+                const p = loaded.material.get(piece_id) catch return null;
+                if (p.size[0] == 0 or p.size[1] == 0) return null;
+                const w: usize = p.size[0];
+                const h: usize = p.size[1];
+                const pixels = try a.alloc(Pixel, w * h);
+                @memset(pixels, .{ 0, 0, 0, 0 });
+                for (p.parts, 0..) |part, pi| {
+                    const words = loaded.partWords(p.id, pi) catch continue;
+                    const dx: isize = @as(isize, part.origin[0]) - @as(isize, p.origin[0]);
+                    const dy: isize = @as(isize, part.origin[1]) - @as(isize, p.origin[1]);
+                    for (0..part.size[1]) |py| {
+                        for (0..part.size[0]) |px| {
+                            const off = 2 * (py * part.size[0] + px);
+                            if (off + 2 > words.len) continue;
+                            const word_val = std.mem.readInt(u16, words[off..][0..2], .little);
+                            if (word_val == 0) continue;
+                            const tx: isize = dx + @as(isize, @intCast(px));
+                            const ty: isize = dy + @as(isize, @intCast(py));
+                            if (tx < 0 or ty < 0 or tx >= @as(isize, @intCast(w)) or ty >= @as(isize, @intCast(h))) continue;
+                            pixels[@as(usize, @intCast(ty)) * w + @as(usize, @intCast(tx))] = .{
+                                @intCast((@as(u32, word_val & 0x1f) * 255) / 31),
+                                @intCast((@as(u32, (word_val >> 5) & 0x1f) * 255) / 31),
+                                @intCast((@as(u32, (word_val >> 10) & 0x1f) * 255) / 31),
+                                255,
+                            };
+                        }
+                    }
+                }
+                return .{ .w = @intCast(w), .h = @intCast(h), .pixels = pixels };
+            }
+        };
+
+        const SpritePair = struct { sprite: PoseZon, attack: []const FrameZon };
+        var seen_mats: std.AutoHashMapUnmanaged([32]u8, void) = .empty;
+        var soldier_fallback: ?SpritePair = null;
+        var commander_fallback: ?SpritePair = null;
+
+        for (ordinary.areas) |area| {
+            for (area.enemies) |e| {
+                if (battle_enemies_list.items.len >= 250) break;
+                const progs = e.programs orelse continue;
+                const mat = progs.material orelse continue;
+                if (seen_mats.contains(mat.word_hash)) continue;
+                try seen_mats.put(arena, mat.word_hash, {});
+
+                var m_arena = std.heap.ArenaAllocator.init(gpa);
+                defer m_arena.deinit();
+                const ma = m_arena.allocator();
+                const loaded = mat_mod.Loaded.load(&mat, io, battle_dir, ma) catch continue;
+
+                var idle_piece_id: u8 = mat.pieces[0].id;
+                if (progs.idle) |idle| {
+                    if (idle.normal.clip.frames.len > 0) {
+                        const candidate = idle.normal.clip.frames[0].piece;
+                        if (mat.get(candidate)) |_| {
+                            idle_piece_id = candidate;
+                        } else |_| {}
+                    }
+                }
+                const idle_img = (try RenderMat.piece(ma, &loaded, idle_piece_id)) orelse continue;
+                const idle_rect = (try b_atlas.place(arena, try arena.dupe(Pixel, idle_img.pixels), idle_img.w, idle_img.h)) orelse continue;
+                const idle_pose: PoseZon = .{
+                    .rect = idle_rect,
+                    .anchor_x = @intCast(@divTrunc(idle_rect.w, 2)),
+                    .anchor_y = @intCast(idle_rect.h),
+                };
+
+                var atk_frames_list: std.ArrayList(FrameZon) = .empty;
+                if (progs.acts.len > 0 and progs.acts[0].clips.len > 0) {
+                    var last_piece: ?u8 = null;
+                    for (progs.acts[0].clips[0].frames) |fr| {
+                        if (atk_frames_list.items.len >= 3) break;
+                        if (last_piece != null and last_piece.? == fr.piece) continue;
+                        last_piece = fr.piece;
+                        if (fr.piece == idle_piece_id) {
+                            try atk_frames_list.append(arena, .{ .pose = idle_pose, .ticks = 7 });
+                        } else if (try RenderMat.piece(ma, &loaded, fr.piece)) |a_img| {
+                            if (try b_atlas.place(arena, try arena.dupe(Pixel, a_img.pixels), a_img.w, a_img.h)) |ar| {
+                                try atk_frames_list.append(arena, .{
+                                    .pose = .{ .rect = ar, .anchor_x = @intCast(@divTrunc(ar.w, 2)), .anchor_y = @intCast(ar.h) },
+                                    .ticks = 7,
+                                });
+                            }
+                        }
+                    }
+                }
+                if (atk_frames_list.items.len == 0) {
+                    try atk_frames_list.append(arena, .{ .pose = idle_pose, .ticks = 20 });
+                }
+                const atk_slice = try atk_frames_list.toOwnedSlice(arena);
+                AttackTiming.normalize(atk_slice, 20);
+
+                if (soldier_fallback == null) soldier_fallback = .{ .sprite = idle_pose, .attack = atk_slice };
+                if (std.mem.indexOf(u8, e.name, "Commander") != null or std.mem.indexOf(u8, e.name, "Rowd") != null) {
+                    commander_fallback = .{ .sprite = idle_pose, .attack = atk_slice };
+                }
+
+                const mat_id = try std.fmt.allocPrint(arena, "s2_mat_{s}", .{std.fmt.bytesToHex(mat.word_hash[0..8], .lower)});
+                try battle_enemies_list.append(arena, .{
+                    .id = mat_id,
+                    .name = if (e.name.len > 0) e.name else "Enemy",
+                    .max_hp = @max(@as(u16, 1), e.max_hp),
+                    .level = @max(@as(u8, 1), e.level),
+                    .stats = .{
+                        .attack = @max(@as(u16, 1), e.stats[0]),
+                        .defense = e.stats[3],
+                        .skill = @max(@as(u16, 1), e.stats[2]),
+                        .speed = @max(@as(u16, 1), e.stats[5]),
+                        .magic = e.stats[1],
+                        .luck = e.stats[6],
+                        .magic_defense = e.stats[4],
+                    },
+                    .sprite = idle_pose,
+                    .attack = atk_slice,
+                    .motion = default_motion,
+                    .money = @as(u32, e.base_potch) * @as(u32, e.potch_multiplier),
+                });
+            }
+        }
+        if (soldier_fallback) |sf| {
+            battle_enemies_list.items[0].sprite = sf.sprite;
+            battle_enemies_list.items[0].attack = sf.attack;
+            const cf = commander_fallback orelse sf;
+            battle_enemies_list.items[1].sprite = cf.sprite;
+            battle_enemies_list.items[1].attack = cf.attack;
+        }
+    }
+
+    const b_actors_png = try b_atlas.renderPng(arena);
+    try battle_dir.writeFile(io, .{ .sub_path = "actors.png", .data = b_actors_png });
+
+    const additional_unites = [_]struct { name: []const u8, members: [2][]const u8, power: u16, recovery_rounds: u8 }{
+        .{ .name = "Viktor & Flik", .members = .{ "viktor", "flik" }, .power = 2, .recovery_rounds = 0 },
+    };
+
     const battle_trial_zon = try zon_fmt.stringifyAlloc(arena, .{
         .s2_ordinary_formations = ordinary,
         .schema = "suikoden-battle-trial/46",
@@ -1268,7 +1514,7 @@ pub fn exportCampaignPackage(
         .background = "floor.png",
         .party = battle_party,
         .initial_party = initial_party_ids,
-        .enemies = battle_enemies,
+        .enemies = battle_enemies_list.items,
         .encounters = battle_encounters,
         .party_positions = [cast_specs.len]Vec3{
             .{ .x = 120, .y = 0, .z = -40 },
@@ -1306,6 +1552,7 @@ pub fn exportCampaignPackage(
             .hp_growth = flat_hp,
             .experience = xp_tbl,
             .unite = .{ .name = "Buddy Attack", .members = .{ "hero", "jowy" }, .power = 2 },
+            .additional_unites = &additional_unites,
         },
     });
     try battle_dir.writeFile(io, .{ .sub_path = "trial.zon", .data = battle_trial_zon });

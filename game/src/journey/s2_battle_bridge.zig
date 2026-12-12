@@ -33,6 +33,20 @@ const default_positions = [6]battle.Position{
     .{ .x = -155, .y = 0, .z = 35 },
 };
 
+fn resolveEnemyVisualProfile(saved_enemies: []const battle.Profile, src: anytype, fallback: battle.Profile) battle.Profile {
+    if (src.programs) |progs| {
+        if (progs.material) |mat| {
+            var id_buf: [24]u8 = undefined;
+            if (std.fmt.bufPrint(&id_buf, "s2_mat_{s}", .{std.fmt.bytesToHex(mat.word_hash[0..8], .lower)})) |mat_id| {
+                for (saved_enemies) |candidate| {
+                    if (std.mem.eql(u8, candidate.id, mat_id)) return candidate;
+                }
+            } else |_| {}
+        }
+    }
+    return fallback;
+}
+
 pub fn begin(
     state: *journey.State,
     vm: *s2_event_runtime.State,
@@ -87,6 +101,7 @@ pub fn begin(
                     if (slot.profile >= area.enemies.len or count >= 6) continue;
                     const src = area.enemies[slot.profile];
 
+                    const visual = resolveEnemyVisualProfile(saved_enemies, src, template);
                     active.enemy_ids[count] = foe_ids[count];
                     active.enemy_positions[count] = default_positions[slot_idx];
                     active.enemy_rows[count] = if (slot_idx < 3) .front else .back;
@@ -104,8 +119,8 @@ pub fn begin(
                             .speed = @max(@as(u16, 1), src.stats[5]),
                             .luck = src.stats[6],
                         },
-                        .sprite = template.sprite,
-                        .attack = template.attack,
+                        .sprite = visual.sprite,
+                        .attack = visual.attack,
                         .motion = template.motion,
                         .money = @as(u32, src.base_potch) * @as(u32, src.potch_multiplier),
                     };
@@ -127,10 +142,22 @@ pub fn begin(
         const stored = &state.s2_active_battle.?;
         const count = stored.enemy_count;
         var exp_total: u16 = 0;
-        for (stored.enemies[0..count]) |e| exp_total +|= @as(u16, e.level) * 20;
+        var all_same = true;
+        const first_name = stored.enemies[0].name;
+        for (stored.enemies[0..count]) |e| {
+            exp_total +|= @as(u16, e.level) * 20;
+            if (!std.mem.eql(u8, e.name, first_name)) all_same = false;
+        }
+        const title_slice = if (count == 1)
+            std.fmt.bufPrint(&stored.title_buf, "{s}", .{first_name}) catch "Battle"
+        else if (all_same)
+            std.fmt.bufPrint(&stored.title_buf, "{s} x{d}", .{ first_name, count }) catch "Battle"
+        else
+            std.fmt.bufPrint(&stored.title_buf, "{s} & Allies", .{first_name}) catch "Battle";
+        stored.title_len = @intCast(title_slice.len);
         stored.encounter_buf[0] = .{
             .id = "s2_live_battle",
-            .title = "Battle",
+            .title = stored.titleSlice(),
             .enemies = stored.enemy_ids[0..count],
             .experience_per_member = @max(@as(u16, 20), exp_total),
             .positions = stored.enemy_positions[0..count],

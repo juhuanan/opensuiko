@@ -191,6 +191,12 @@ pub const S2ActiveBattle = struct {
     enemy_ids: [6][]const u8 = undefined,
     enemy_count: usize = 0,
     encounter_buf: [1]battle.Encounter = undefined,
+    title_buf: [64]u8 = @splat(0),
+    title_len: u8 = 0,
+
+    pub fn titleSlice(self: *const S2ActiveBattle) []const u8 {
+        return if (self.title_len > 0) self.title_buf[0..self.title_len] else "Battle";
+    }
 };
 pub const Reserves = roster.Reserves;
 pub const roster_capacity = battle.Party.roster_capacity;

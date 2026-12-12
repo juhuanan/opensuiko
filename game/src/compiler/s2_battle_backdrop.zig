@@ -246,3 +246,192 @@ fn project(arena: std.mem.Allocator, data: []const u8, base: u32, region: u8, ar
     _ = try wire.Ready.open(&m, bytes.items);
     return m;
 }
+
+fn rgb555ToRgba(w: u16) [4]u8 {
+    return .{
+        @intCast((@as(u32, w & 0x1f) * 255) / 31),
+        @intCast((@as(u32, (w >> 5) & 0x1f) * 255) / 31),
+        @intCast((@as(u32, (w >> 10) & 0x1f) * 255) / 31),
+        255,
+    };
+}
+
+fn sampleTexWord(bytes: []const u8, t: wire.Texture, is_terrain: bool, cell_x: usize, cell_y: usize, local_x: u8, local_y: u8) ?u16 {
+    if (cell_x >= t.width or cell_y >= t.height or local_x >= 32 or local_y >= 32) return null;
+    const raw_id = bytes[t.cells.offset + cell_y * t.width + cell_x];
+    const tile_idx: usize = if (is_terrain) raw_id & 0x7f else raw_id;
+    if (is_terrain and tile_idx == 0) return null;
+    if (tile_idx * 4 + 4 > t.tiles.bytes) return null;
+    const tmpl = bytes[t.tiles.offset + tile_idx * 4 ..][0..4];
+    const page = tmpl[0];
+    const cell = tmpl[1];
+    const clut = tmpl[2];
+    if (page >= t.pages.len or clut >= t.cluts.len or cell >= 16) return null;
+    const flip_x = is_terrain and (raw_id & 0x80 != 0);
+    const lx: usize = if (flip_x) 31 - local_x else local_x;
+    const u: usize = (@as(usize, cell & 3) * 32) + lx;
+    const v: usize = (@as(usize, cell >> 2) * 32) + local_y;
+    const i = v * 128 + u;
+    const page_bytes = bytes[t.pages[page].span.offset..][0..t.pages[page].span.bytes];
+    const ix: usize = if (t.is4bpp())
+        (page_bytes[i / 2] >> @as(u3, if (i & 1 == 0) 0 else 4)) & 15
+    else
+        page_bytes[i];
+    const clut_bytes = bytes[t.cluts[clut].span.offset..][0..t.cluts[clut].span.bytes];
+    if (ix * 2 + 2 > clut_bytes.len) return null;
+    const w = std.mem.readInt(u16, clut_bytes[ix * 2 ..][0..2], .little);
+    return if (w == 0) null else w;
+}
+
+/// Decode a qualified battle ground section from an S2 field overlay into a
+/// 320x240 RGBA battle floor (horizon/sky + tiled perspective ground plane).
+/// Returns null on unsupported or incomplete overlays (never errors except OOM).
+pub fn renderGroundFloorRgba(
+    allocator: std.mem.Allocator,
+    data: []const u8,
+    base: u32,
+    bg: u32,
+) !?[320 * 240][4]u8 {
+    if (bg > data.len or data.len - bg < 24) return null;
+    const s = Source{ .data = data, .base = base };
+    var local = std.heap.ArenaAllocator.init(allocator);
+    defer local.deinit();
+    const aa = local.allocator();
+
+    var bytes: std.ArrayList(u8) = .empty;
+    const terrain_sec = s.pointer(bg + 8) catch return null;
+    const terrain = texture(aa, s, terrain_sec, &bytes) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    const secondary: ?wire.Texture = blk: {
+        const sec_off = s.pointer(bg + 16) catch break :blk null;
+        break :blk texture(aa, s, sec_off, &bytes) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => null,
+        };
+    };
+
+    var r_sum: u64 = 0;
+    var g_sum: u64 = 0;
+    var b_sum: u64 = 0;
+    var sample_count: u64 = 0;
+    var dark_c: [4]u8 = .{ 28, 40, 32, 255 };
+    var light_c: [4]u8 = .{ 76, 100, 82, 255 };
+    var min_luma: u32 = 999;
+    var max_luma: u32 = 0;
+
+    for (0..terrain.height) |cy| {
+        for (0..terrain.width) |cx| {
+            for ([_]u8{ 4, 15, 26 }) |ly| {
+                for ([_]u8{ 4, 15, 26 }) |lx| {
+                    if (sampleTexWord(bytes.items, terrain, true, cx, cy, lx, ly)) |w| {
+                        const px = rgb555ToRgba(w);
+                        r_sum += px[0];
+                        g_sum += px[1];
+                        b_sum += px[2];
+                        sample_count += 1;
+                        const luma: u32 = @as(u32, px[0]) + px[1] + px[2];
+                        if (luma > 24 and luma < min_luma) {
+                            min_luma = luma;
+                            dark_c = px;
+                        }
+                        if (luma < 720 and luma > max_luma) {
+                            max_luma = luma;
+                            light_c = px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (sample_count == 0) return null;
+
+    const avg_ground: [4]u8 = .{
+        @intCast(r_sum / sample_count),
+        @intCast(g_sum / sample_count),
+        @intCast(b_sum / sample_count),
+        255,
+    };
+
+    var out: [320 * 240][4]u8 = undefined;
+    const horizon_y: usize = 88;
+    const t_pix_w: usize = @as(usize, terrain.width) * 32;
+    const t_pix_h: usize = @as(usize, terrain.height) * 32;
+
+    for (0..240) |y| {
+        if (y < horizon_y) {
+            const blend_t: u32 = @intCast((y * 255) / horizon_y);
+            const fallback_sky: [4]u8 = .{
+                @intCast((@as(u32, dark_c[0]) * (255 - blend_t) + @as(u32, light_c[0]) * blend_t) / 255),
+                @intCast((@as(u32, dark_c[1]) * (255 - blend_t) + @as(u32, light_c[1]) * blend_t) / 255),
+                @intCast((@as(u32, dark_c[2]) * (255 - blend_t) + @as(u32, light_c[2]) * blend_t) / 255),
+                255,
+            };
+            if (secondary) |sec| {
+                const s_pix_w = @max(@as(usize, 1), @as(usize, sec.width) * 32);
+                const s_pix_h = @max(@as(usize, 1), @as(usize, sec.height) * 32);
+                const sy = (y * s_pix_h) / horizon_y;
+                const scy = sy / 32;
+                const sly: u8 = @intCast(sy % 32);
+                for (0..320) |x| {
+                    const sx = (x * s_pix_w) / 320;
+                    const px = if (sampleTexWord(bytes.items, sec, false, sx / 32, scy, @intCast(sx % 32), sly)) |w|
+                        rgb555ToRgba(w)
+                    else
+                        fallback_sky;
+                    out[y * 320 + x] = px;
+                }
+            } else {
+                for (0..320) |x| out[y * 320 + x] = fallback_sky;
+            }
+        } else {
+            const gy = y - horizon_y;
+            const ground_rows = 240 - horizon_y;
+            // Subtle perspective scale: distant rows near horizon sample slightly wider/higher.
+            const inv_scale_num: usize = 220 - (gy * 96) / ground_rows; // 220..124 / 128
+            const wy = ((gy * t_pix_h) / ground_rows) % t_pix_h;
+            const tcy = wy / 32;
+            const tly: u8 = @intCast(wy % 32);
+            for (0..320) |x| {
+                const dx_signed: isize = @as(isize, @intCast(x)) - 160;
+                const wx_signed: isize = @divTrunc(dx_signed * @as(isize, @intCast(inv_scale_num)), 128) + @as(isize, @intCast(t_pix_w / 2));
+                const wx: usize = @intCast(@mod(wx_signed, @as(isize, @intCast(t_pix_w))));
+                const px = if (sampleTexWord(bytes.items, terrain, true, wx / 32, tcy, @intCast(wx % 32), tly)) |w|
+                    rgb555ToRgba(w)
+                else
+                    avg_ground;
+                out[y * 320 + x] = px;
+            }
+        }
+    }
+
+    var distinct: [16]u32 = @splat(0);
+    var distinct_count: usize = 0;
+    for (0..240) |y| {
+        if (y % 8 != 0) continue;
+        for (0..320) |x| {
+            if (x % 10 != 0) continue;
+            const p = out[y * 320 + x];
+            const key: u32 = (@as(u32, p[0]) << 16) | (@as(u32, p[1]) << 8) | p[2];
+            if (key == 0) continue;
+            var found = false;
+            for (distinct[0..distinct_count]) |d| if (d == key) {
+                found = true;
+                break;
+            };
+            if (!found) {
+                distinct[distinct_count] = key;
+                distinct_count += 1;
+                if (distinct_count == distinct.len) return out;
+            }
+        }
+    }
+    return null;
+}
+
+test "renderGroundFloorRgba returns null on short or unaligned input" {
+    try std.testing.expectEqual(@as(?[320 * 240][4]u8, null), try renderGroundFloorRgba(std.testing.allocator, &.{}, 0x8010dc50, 0));
+    var buf: [64]u8 = @splat(0);
+    try std.testing.expectEqual(@as(?[320 * 240][4]u8, null), try renderGroundFloorRgba(std.testing.allocator, &buf, 0x8010dc50, 0));
+}

@@ -343,7 +343,20 @@ pub const State = struct {
     }
 
     pub fn cue(self: *const State) []const u8 {
+        if (self.s2_program != null) {
+            return self.duel.cues[@as(usize, self.s2_context) % 3][@backingInt(self.opponent)];
+        }
         return self.duel.cues[@backingInt(self.previous_opponent)][@backingInt(self.opponent)];
+    }
+
+    pub fn s2Objective(self: *const State) ?[]const u8 {
+        const prog = self.s2_program orelse return null;
+        return switch (prog.round_end.extra) {
+            .none => null,
+            .dealt_damage_at_least => "Land a decisive blow to end the duel.",
+            .hero_below_tenths => "Hold out against the enemy assault.",
+            .hero_below_tenths_or_marked_defend => "Defend through 3 rounds to prevail.",
+        };
     }
 
     pub fn moveSelection(self: *State, delta: i8) !void {

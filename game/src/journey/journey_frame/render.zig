@@ -88,6 +88,25 @@ fn findPortraitRect(rooms: anytype, prefix: []const u8) ?field.Rect {
     return null;
 }
 
+fn findS2PortraitRect(state: *const journey.State, fighter_name: []const u8, is_player: bool) ?field.Rect {
+    const vm = &(state.s2_vm orelse return null);
+    for (vm.actors) |actor| {
+        if (actor.present and actor.portrait != null) {
+            if (std.ascii.eqlIgnoreCase(actor.name, fighter_name)) return actor.portrait;
+            if (is_player and actor.char_id == 1) return actor.portrait;
+        }
+    }
+    for (vm.packet.rooms) |room| {
+        for (room.actors) |actor| {
+            if (actor.portrait) |rect| {
+                if (std.ascii.eqlIgnoreCase(actor.name, fighter_name)) return rect;
+                if (is_player and actor.char_id == 1) return rect;
+            }
+        }
+    }
+    return null;
+}
+
 fn drawDuelFighterCard(
     context: *const ui.Context,
     x: i32,
@@ -541,6 +560,11 @@ fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state
         null;
     if (duel_scene) |scene| {
         drawDuelStage(context, scene, res.duel_atlas.?, active.state, state.elapsed_ticks);
+    } else if (active.state.s2_program != null) {
+        const left_rect = findS2PortraitRect(state, left_name, true);
+        const right_rect = findS2PortraitRect(state, right_name, false);
+        drawDuelFighterCard(context, 12, 48, 304, 154, left_name, active.state.fighters[0], res.atlas, left_rect, true);
+        drawDuelFighterCard(context, 324, 48, 304, 154, right_name, active.state.fighters[1], res.atlas, right_rect, false);
     } else {
         const left_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "pahn_teo")) "portrait_006_pahn" else "portrait_008_hero";
         const right_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "shu_kwanda")) "portrait_025_kwanda" else "portrait_110_teo";
@@ -549,6 +573,13 @@ fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state
     }
     context.window(12, 208, 616, 114);
     context.multilineText(context.label(.duel, active.state.cue(), active.state.cue()), 26, 224, 22, 16, .ray_white);
+    if (active.state.last_hit) |hit| {
+        const victim = if (hit.target == .player) left_name else right_name;
+        context.numberText("{s} took {d} damage!", .{ victim, hit.damage }, 26, 274, 14, if (hit.target == .player) .orange else .sky_blue);
+    }
+    if (active.state.s2Objective()) |obj| {
+        context.text(obj, 26, 296, 13, .gold);
+    }
     context.window(12, 328, 616, 140);
     const labels = [_][]const u8{ "Attack", "Defend", "Desperate Attack" };
     for (labels, 0..) |label, idx| {
@@ -574,19 +605,31 @@ fn drawS2WarScene(context: *const ui.Context, session: *const journey.war.s2.Ses
     }, 24, 16, 15, .gold);
 
     context.window(12, 48, 616, 224);
-    for (session.units[0]) |u| {
-        if (!u.active) continue;
-        const px = 40 + @min(@as(i32, 14), @as(i32, u.x)) * 38;
-        const py = 62 + @min(@as(i32, 11), @as(i32, u.y)) * 17;
-        rl.drawRectangle(px, py, 30, 13, .{ .r = 45, .g = 120, .b = 220, .a = 255 });
-        context.numberText("{d}", .{u.hp}, px + 10, py + 1, 11, .ray_white);
+    for (0..12) |gy| {
+        for (0..15) |gx| {
+            const tx = 30 + @as(i32, @intCast(gx)) * 38;
+            const ty = 58 + @as(i32, @intCast(gy)) * 17;
+            const even = ((gx + gy) & 1) == 0;
+            rl.drawRectangle(tx, ty, 37, 16, if (even) .{ .r = 34, .g = 62, .b = 42, .a = 255 } else .{ .r = 38, .g = 68, .b = 46, .a = 255 });
+            rl.drawRectangleLines(tx, ty, 37, 16, .{ .r = 50, .g = 80, .b = 56, .a = 255 });
+        }
     }
-    for (session.units[1]) |u| {
-        if (!u.active) continue;
-        const px = 40 + @min(@as(i32, 14), @as(i32, u.x)) * 38;
-        const py = 62 + @min(@as(i32, 11), @as(i32, u.y)) * 17;
-        rl.drawRectangle(px, py, 30, 13, .{ .r = 210, .g = 60, .b = 60, .a = 255 });
-        context.numberText("{d}", .{u.hp}, px + 10, py + 1, 11, .ray_white);
+    for (0..2) |side| {
+        for (session.units[side], 0..) |u, idx| {
+            if (!u.active) continue;
+            const px = 31 + @min(@as(i32, 14), @as(i32, u.x)) * 38;
+            const py = 59 + @min(@as(i32, 11), @as(i32, u.y)) * 17;
+            const fill: rl.Color = if (side == 0) .{ .r = 45, .g = 110, .b = 210, .a = 255 } else .{ .r = 195, .g = 55, .b = 55, .a = 255 };
+            rl.drawRectangle(px, py, 35, 14, fill);
+            rl.drawRectangleLines(px, py, 35, 14, if (idx == 0) .gold else .light_gray);
+            const raw_name = u.name();
+            const short_name = raw_name[0..@min(raw_name.len, 5)];
+            context.text(short_name, px + 2, py + 1, 9, .ray_white);
+            const max_hp = @max(@as(i16, 1), u.max_hp);
+            const bar_w: i32 = @intCast(@divTrunc(@max(@as(i32, 0), @as(i32, u.hp)) * 33, @as(i32, max_hp)));
+            rl.drawRectangle(px + 1, py + 11, 33, 2, .dark_gray);
+            rl.drawRectangle(px + 1, py + 11, bar_w, 2, if (side == 0) .sky_blue else .orange);
+        }
     }
 
     context.window(12, 278, 616, 52);
@@ -597,13 +640,33 @@ fn drawS2WarScene(context: *const ui.Context, session: *const journey.war.s2.Ses
     for (cmds, 0..) |label, idx| {
         const selected = session.command_index == idx;
         const row_y = 348 + @as(i32, @intCast(idx)) * 28;
-        if (selected) context.selection(22, row_y - 4, 220, 24);
+        if (selected) context.selection(22, row_y - 4, 210, 24);
         context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, 30, row_y, 16, if (selected) .gold else .ray_white);
     }
     if (session.phase == .result) {
         const won = session.outcome == .side0_victory;
         context.panel(290, 364, 320, 64);
         context.text(if (won) "War Battle Victory!\nPress Z or Enter to continue." else "War Battle Defeat.\nPress Z or Enter to continue.", 306, 380, 15, .gold);
+    } else {
+        context.panel(244, 344, 372, 116);
+        context.text("Allied", 254, 350, 12, .sky_blue);
+        context.text("Enemy", 434, 350, 12, .orange);
+        var a_row: usize = 0;
+        for (session.units[0]) |u| {
+            if (!u.active or a_row >= 4) continue;
+            const ry: i32 = 368 + @as(i32, @intCast(a_row)) * 22;
+            const nm = u.name();
+            context.numberText("{s} {d}/{d} A{d}", .{ nm[0..@min(nm.len, 8)], u.hp, u.max_hp, u.attack }, 254, ry, 11, .ray_white);
+            a_row += 1;
+        }
+        var e_row: usize = 0;
+        for (session.units[1]) |u| {
+            if (!u.active or e_row >= 4) continue;
+            const ry: i32 = 368 + @as(i32, @intCast(e_row)) * 22;
+            const nm = u.name();
+            context.numberText("{s} {d}/{d} A{d}", .{ nm[0..@min(nm.len, 8)], u.hp, u.max_hp, u.attack }, 434, ry, 11, .ray_white);
+            e_row += 1;
+        }
     }
 }
 

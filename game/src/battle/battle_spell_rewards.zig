@@ -252,6 +252,7 @@ pub fn applySpell(self: *State, effect: *Effect) void {
             const aff: systems.Affinity = if (spell.element) |el| self.enemyAffinity(enemy_idx, el) else .neutral;
             const dmg: u16 = @intCast(@min(@as(u32, self.enemy_hp[enemy_idx]), systems.elementalDamage(spell.power, self.stats(effect.actor).magic, aff)));
             self.enemy_hp[enemy_idx] -= dmg;
+            if (dmg > 0) effect.spell_hp_loss |= @as(u16, 1) << @intCast(target);
             effect.amounts[target] = dmg;
             continue;
         }

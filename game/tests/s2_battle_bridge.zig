@@ -938,3 +938,216 @@ test "s2 pause menu uses Medicine from party bag, equips BOGU armor with DEF inc
     try std.testing.expect(s.combat.rune(0) == null);
     try std.testing.expectEqual(@as(u8, 2), s.menu.s2_bag_len);
 }
+
+test "s2 battle exports real decoded enemy sprites and non-flat backdrop floor" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+
+    // Verify battle/floor.png exists and is larger than the old 836-byte flat green placeholder.
+    const floor_candidates = [_][]const u8{
+        "kit/work/scratch/s2-opening/battle/floor.png",
+        "../kit/work/scratch/s2-opening/battle/floor.png",
+        "../../scratch/s2-opening/battle/floor.png",
+        "../../../scratch/s2-opening/battle/floor.png",
+    };
+    const floor_size: u64 = for (floor_candidates) |cand| {
+        if (std.Io.Dir.cwd().openFile(io, cand, .{})) |f| {
+            defer f.close(io);
+            const stat = try f.stat(io);
+            break stat.size;
+        } else |_| {}
+    } else return error.MissingS2BattleFloor;
+    try std.testing.expect(floor_size > 2048);
+
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const jowy_rect = s.combat.content.partyProfile("jowy").?.sprite.rect;
+    var has_distinct_mat_enemy = false;
+    for (s.combat.content.enemies) |e| {
+        if (std.mem.startsWith(u8, e.id, "s2_mat_") and !std.meta.eql(e.sprite.rect, jowy_rect)) {
+            has_distinct_mat_enemy = true;
+            break;
+        }
+    }
+    try std.testing.expect(has_distinct_mat_enemy);
+
+    try triggerVa01EventBattle(s);
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expect(s.s2_active_battle != null);
+    try std.testing.expect(!s.s2_active_battle.?.fallback_only);
+    try std.testing.expect(!std.meta.eql(s.combat.enemy(0).sprite.rect, jowy_rect));
+    try std.testing.expect(!std.mem.eql(u8, s.combat.content.encounters[0].title, "Battle"));
+}
+
+test "s2 live battle casts offensive s2_magi_* spell and executes Buddy Attack unite" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    // Enroll Jowy as active party member 1 alongside Riou so Buddy Attack unite is eligible.
+    {
+        const vm = &s.s2_vm.?;
+        vm.fibers = @splat(.{});
+        vm.active_dialogue = null;
+        vm.active_choice = null;
+        vm.pending_battle = null;
+        var snap = try journey.Snapshot.capture(s);
+        const jowy_prof = s.combat.content.partyProfile("jowy").?;
+        snap.party_count = 2;
+        snap.party[1] = snap.party[0];
+        snap.party[1].id = "jowy";
+        snap.party[1].name = jowy_prof.name;
+        snap.party[1].max_hp = 999;
+        snap.party[1].hp = 999;
+        snap.levels[1] = snap.levels[0];
+        snap.stats[1] = snap.stats[0];
+        snap.experience[1] = snap.experience[0];
+        snap.weapon_levels.?[1] = snap.weapon_levels.?[0];
+        snap.formation = .{ 0, 1, 2, 3, 4, 5 };
+        if (snap.s2_events) |*ev| {
+            if (ev.character_status) |*cs| cs.active_slot_mask = 3;
+        }
+        try snap.apply(s);
+    }
+
+    const sys = s.combat.content.systems.?;
+    var off_rune_idx: ?usize = null;
+    var off_spell_idx: ?usize = null;
+    var off_tier: usize = 0;
+    for (sys.runes, 0..) |r, ri| {
+        for (r.spells, 0..) |maybe_sp, tier| {
+            const sp = maybe_sp orelse continue;
+            if (sys.spells[sp].kind == .damage and !sys.spells[sp].allies and std.mem.startsWith(u8, sys.spells[sp].id, "s2_magi_")) {
+                off_rune_idx = ri;
+                off_spell_idx = sp;
+                off_tier = tier;
+                break;
+            }
+        }
+        if (off_rune_idx != null) break;
+    }
+    try std.testing.expect(off_rune_idx != null);
+    try std.testing.expect(off_spell_idx != null);
+
+    // Attach offensive S2 rune to Riou and grant magic charges + stats.
+    s.combat.characterMut(0).rune = off_rune_idx.?;
+    s.combat.progress.party.at(0).rune_charges = .{ 3, 3, 3, 3 };
+    s.combat.progress.party.at(0).max_rune_charges = .{ 3, 3, 3, 3 };
+    s.combat.characterMut(0).stats.magic = 80;
+    s.combat.progress.party.at(0).max_hp = 999;
+    s.combat.progress.party.at(0).hp = 999;
+    if (s.combat.partyCount() > 1) {
+        s.combat.progress.party.at(1).max_hp = 999;
+        s.combat.progress.party.at(1).hp = 999;
+    }
+    s.syncProgressToField();
+
+    try triggerVa01EventBattle(s);
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.battle, s.mode);
+    // Keep enemy alive across both offensive spell and Unite verification rounds.
+    s.combat.enemy_hp[0] = 500;
+
+    try std.testing.expect(s.combat.canUnite(0));
+    try std.testing.expectEqualStrings("Buddy Attack", s.combat.uniteName(0));
+
+    var ticks: usize = 0;
+    while (s.combat.phase == .entering and ticks < 400) : (ticks += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expectEqual(@as(@TypeOf(s.combat.phase), .battle_menu), s.combat.phase);
+
+    // Enter Fight -> command picker, then cast the offensive S2 spell on enemy 0.
+    _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    try std.testing.expectEqual(@as(@TypeOf(s.combat.phase), .command), s.combat.phase);
+    try std.testing.expect(s.combat.hasMagic(0));
+    try std.testing.expect(s.combat.canCast(0, off_spell_idx.?));
+
+    const charge_before = s.combat.progress.party.at(0).rune_charges[off_tier];
+    const hp_before_spell = s.combat.enemy_hp[0];
+
+    s.combat.queue(.{ .spell = .{ .index = off_spell_idx.?, .target = 0 } });
+    while (s.combat.phase == .command) {
+        s.combat.queue(.defend);
+    }
+    try std.testing.expectEqual(@as(@TypeOf(s.combat.phase), .confirm_round), s.combat.phase);
+    _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+
+    var res_ticks: usize = 0;
+    while (s.combat.phase == .resolving and res_ticks < 2000) : (res_ticks += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expectEqual(@as(@TypeOf(s.combat.phase), .battle_menu), s.combat.phase);
+    try std.testing.expect(s.combat.enemy_hp[0] < hp_before_spell);
+    try std.testing.expectEqual(charge_before - 1, s.combat.progress.party.at(0).rune_charges[off_tier]);
+
+    // Round 2: execute Buddy Attack unite (Riou + Jowy) cleanly.
+    const hp_before_unite = s.combat.enemy_hp[0];
+    _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    try std.testing.expectEqual(@as(@TypeOf(s.combat.phase), .command), s.combat.phase);
+    s.combat.queue(.{ .unite = 0 });
+    while (s.combat.phase == .command) {
+        s.combat.queue(.defend);
+    }
+    try std.testing.expectEqual(@as(@TypeOf(s.combat.phase), .confirm_round), s.combat.phase);
+    _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+
+    res_ticks = 0;
+    while (s.combat.phase == .resolving and res_ticks < 2000) : (res_ticks += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expect(s.combat.enemy_hp[0] < hp_before_unite);
+}
+
+test "s2 duel cue follows s2_context and s2Objective describes special condition" {
+    const duel = journey.duel;
+    const prog = duel.s2.Program{
+        .selector = 0,
+        .program = .{ .path = "CDROM/260_IKKI/IPRG_B2.BIN", .lba = 0, .bytes = 0 },
+        .program_base = 0x800f0000,
+        .previously_loaded = false,
+        .next_context = .{ .consumer = 0, .table = 0, .contexts = .{ .{ 1, 2, 0 }, .{ 0, 1, 2 }, .{ 2, 0, 1 } } },
+        .round_end = .{ .ko_dispatch = 0, .extra = .{ .dealt_damage_at_least = 50 } },
+        .material_owner = .selector_disc_read,
+        .data_file = null,
+        .data_base = 0x8002b000,
+        .material = .{
+            .root_offset = 0,
+            .raw_return_flag = 0,
+            .stage_offset = 0,
+            .player = .{ .offset = 0, .native_id = 1, .initial_hp = 100, .maximum_hp = 100, .native_stats = .{ 20, 10, 10, 10, 10, 10, 10 }, .contexts = @splat(@splat(.{ .offset = 0, .bytes = 0 })) },
+            .opponent = .{ .offset = 0, .native_id = 83, .initial_hp = 300, .maximum_hp = 300, .native_stats = .{ 20, 10, 10, 10, 10, 10, 10 }, .contexts = @splat(@splat(.{ .offset = 0, .bytes = 0 })) },
+            .opponent_selector_offset = 0,
+            .opponent_policy = null,
+        },
+    };
+    var d = try duel.State.initS2(
+        prog,
+        .{ "Riou", "Flik" },
+        .{
+            .{ .maximum_hp = 200, .hp = 200, .attack = 120, .defense = 50 },
+            .{ .maximum_hp = 300, .hp = 300, .attack = 40, .defense = 20 },
+        },
+        .{ .bios_state = 1 },
+    );
+    try std.testing.expectEqualStrings("Land a decisive blow to end the duel.", d.s2Objective().?);
+    const c0 = d.cue();
+    d.s2_context = 2;
+    const c2 = d.cue();
+    try std.testing.expect(!std.mem.eql(u8, c0, c2));
+}
