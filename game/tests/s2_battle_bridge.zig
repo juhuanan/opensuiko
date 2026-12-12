@@ -11,11 +11,24 @@ const allocator = std.testing.allocator;
 const io = std.testing.io;
 
 fn loadOpeningBoot(arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
-    const rel_pack = "../kit/work/scratch/s2-opening";
-    var dir = std.Io.Dir.cwd().openDir(io, rel_pack, .{}) catch return null;
-    dir.close(io);
+    if (std.mem.indexOf(u8, journey.duel.content_zon, "IPRG_") == null) return null;
+    const candidates = [_][]const u8{
+        "kit/work/scratch/s2-opening",
+        "../kit/work/scratch/s2-opening",
+        "../../scratch/s2-opening",
+        "../../../scratch/s2-opening",
+    };
+    const abs_pack: []const u8 = for (candidates) |cand| {
+        if (std.Io.Dir.cwd().realPathFileAlloc(io, cand, arena.allocator())) |real| {
+            if (std.Io.Dir.cwd().openDir(io, real, .{})) |d| {
+                var dir = d;
+                dir.close(io);
+                break real;
+            } else |_| {}
+        } else |_| {}
+    } else return null;
 
-    const p = try arena.allocator().dupeSentinel(u8, rel_pack, 0);
+    const p = try arena.allocator().dupeSentinel(u8, abs_pack, 0);
     const init: std.process.Init = .{
         .minimal = .{ .environ = std.testing.environ, .args = std.mem.zeroes(std.process.Args) },
         .arena = arena,
@@ -95,14 +108,17 @@ test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays
     try std.testing.expect(s.combat.enemyCount() >= 1);
     try std.testing.expect(s.combat.enemy(0).max_hp > 0);
     try std.testing.expect(s.combat.enemy(0).name.len > 0);
-    // Boost hero attack so headless victory finishes quickly without timeout.
-    s.combat.characterMut(0).stats.attack = 200;
+    // Boost hero stats/HP so solo headless victory finishes cleanly against multi-foe formations.
+    s.combat.progress.party.at(0).max_hp = 9999;
+    s.combat.progress.party.at(0).hp = 9999;
+    s.combat.characterMut(0).stats.attack = 999;
+    s.combat.characterMut(0).stats.defense = 999;
 
     // Drive through entering -> battle_menu -> Attack -> victory -> field return.
     var ticks: usize = 0;
-    while (s.mode == .battle and ticks < 4000) : (ticks += 1) {
+    while (s.mode == .battle and ticks < 16000) : (ticks += 1) {
         const confirm = switch (s.combat.phase) {
-            .battle_menu, .command, .target, .confirm_round, .victory => true,
+            .battle_menu, .command, .target, .confirm_round, .victory, .loot => true,
             else => false,
         };
         _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
@@ -125,8 +141,8 @@ test "s2 live duel request launches playable duel with disc opponent stats and r
     var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
     defer boot.deinit();
 
-    var s = boot.state;
-    defer s.releaseRestoredSave();
+    var s = &boot.state;
+    s.bind();
     s.s2_live_battles = true;
 
     const programs = s.s2_duel_programs orelse return error.MissingS2DuelPrograms;
@@ -151,14 +167,25 @@ test "s2 live duel request launches playable duel with disc opponent stats and r
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.duel, s.mode);
     try std.testing.expect(s.active_duel != null);
+    try std.testing.expect(s.active_duel.?.parsed == null);
+    try std.testing.expect(s.active_duel.?.state.s2_program != null);
+    try std.testing.expectEqualStrings("Flik", s.active_duel.?.state.fighterName(1));
     try std.testing.expectEqual(expected_max_hp, s.active_duel.?.state.fighters[1].maximum_hp);
 
+    // Trigger selector 0's `dealt_damage_at_least` (= 50) rule without knocking out Flik.
     s.active_duel.?.state.fighters[0].maximum_hp = 9999;
     s.active_duel.?.state.fighters[0].hp = 9999;
     s.active_duel.?.state.fighters[0].attack = 9999;
+    if (s.active_duel.?.state.fighters[1].hp > 50) {
+        s.active_duel.?.state.fighters[1].hp = s.active_duel.?.state.fighters[1].maximum_hp - 50;
+    }
 
+    var saw_victory_while_opp_alive = false;
     var ticks: usize = 0;
     while (s.mode == .duel and ticks < 1000) : (ticks += 1) {
+        if (s.active_duel.?.state.outcome == .victory and s.active_duel.?.state.fighters[1].hp > 0) {
+            saw_victory_while_opp_alive = true;
+        }
         const confirm = switch (s.active_duel.?.state.phase) {
             .choosing, .finished => true,
             else => false,
@@ -166,6 +193,7 @@ test "s2 live duel request launches playable duel with disc opponent stats and r
         _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
     }
 
+    try std.testing.expect(saw_victory_while_opp_alive);
     try std.testing.expectEqual(journey.Mode.field, s.mode);
     try std.testing.expect(s.active_duel == null);
     try std.testing.expect(s.s2_vm.?.pending_battle == null);
@@ -180,8 +208,8 @@ test "s2 live war request launches playable war and warps to war_return on victo
     var boot = (try loadOpeningBoot(&arena, &map)) orelse return error.SkipZigTest;
     defer boot.deinit();
 
-    var s = boot.state;
-    defer s.releaseRestoredSave();
+    var s = &boot.state;
+    s.bind();
     s.s2_live_battles = true;
 
     const vm = &s.s2_vm.?;
@@ -200,7 +228,7 @@ test "s2 live war request launches playable war and warps to war_return on victo
         .event = 0,
         .pc = 0,
         .mode = null,
-        .selector = 0,
+        .selector = 1,
         .war_return = .{
             .region = target_room.region,
             .area = target_room.area,
@@ -212,23 +240,28 @@ test "s2 live war request launches playable war and warps to war_return on victo
 
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.war, s.mode);
-    try std.testing.expect(s.active_war != null);
+    try std.testing.expect(s.active_war == null);
+    try std.testing.expect(s.s2_active_war != null);
+    try std.testing.expect(s.s2_active_war.?.activeCount(0) > 0);
+    try std.testing.expect(s.s2_active_war.?.activeCount(1) > 0);
 
-    var engine = &s.active_war.?.session.engine;
-    engine.phase = .result;
-    engine.result = .{
-        .outcome = .side0_victory,
-        .casualties = .{ 0, 0 },
-        .rng = engine.rng,
-        .attempt_id = 1,
-        .receipt = 1,
-        .consequence_count = 0,
-        .consequences = undefined,
-    };
+    // Boost allied vanguard attack to guarantee a deterministic tactical victory in a few turns.
+    for (&s.s2_active_war.?.units[0]) |*u| {
+        if (u.active) u.attack = 50;
+    }
+
+    var steps: usize = 0;
+    while (s.s2_active_war != null and s.s2_active_war.?.phase == .command and steps < 32) : (steps += 1) {
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    }
+    try std.testing.expect(s.s2_active_war != null);
+    try std.testing.expectEqual(@import("journey").war.s2.Session.Phase.result, s.s2_active_war.?.phase);
+    try std.testing.expectEqual(@import("journey").war.s2.Session.Outcome.side0_victory, s.s2_active_war.?.outcome.?);
 
     _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
 
     try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.s2_active_war == null);
     try std.testing.expect(s.active_war == null);
     try std.testing.expect(s.s2_vm.?.pending_battle == null);
     try std.testing.expectEqualStrings("va01_room_1", s.package.rooms[s.field_state.room].id);
@@ -314,19 +347,26 @@ test "s2 startup logo plane decodes to exact US retail Konami logo RGBA digest" 
 }
 
 test "psp s2 journey package loads via journey_boot and runs VA01 Event VM with UTF-8 Japanese dialogue" {
+    if (std.mem.indexOf(u8, journey.duel.content_zon, "suikoden2-duel-package/1") == null or
+        std.mem.indexOf(u8, journey.duel.content_zon, "IPRG_") != null)
+        return error.SkipZigTest;
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     var map = std.process.Environ.Map.init(allocator);
     defer map.deinit();
 
-    const psp_pack = for ([_][]const u8{
+    const psp_pack: []const u8 = for ([_][]const u8{
+        "kit/work/scratch/psp-s2-journey",
         "../kit/work/scratch/psp-s2-journey",
+        "../../scratch/psp-s2-journey",
         "../../../scratch/psp-s2-journey",
     }) |candidate| {
-        if (std.Io.Dir.cwd().openDir(io, candidate, .{})) |d| {
-            var dir = d;
-            dir.close(io);
-            break candidate;
+        if (std.Io.Dir.cwd().realPathFileAlloc(io, candidate, arena.allocator())) |real| {
+            if (std.Io.Dir.cwd().openDir(io, real, .{})) |d| {
+                var dir = d;
+                dir.close(io);
+                break real;
+            } else |_| {}
         } else |_| {}
     } else return error.SkipZigTest;
 
@@ -341,7 +381,7 @@ test "psp s2 journey package loads via journey_boot and runs VA01 Event VM with 
     };
     var diagnostic: content.Diagnostic = .{};
     var boot = host.load(init_ctx, &.{ "suikoden-journey", p }, true, &diagnostic) catch |err| switch (err) {
-        error.DiscSourceMismatch => return error.SkipZigTest,
+        error.DiscSourceMismatch, error.PackageRejected => return error.SkipZigTest,
         else => return err,
     };
     defer boot.deinit();

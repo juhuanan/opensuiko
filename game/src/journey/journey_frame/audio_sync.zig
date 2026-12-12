@@ -53,7 +53,9 @@ pub fn syncTickAudio(state: *journey.State, package: field.Package, audio_player
     };
     audio_player.menu_theme = if (state.field_state.progress.story.scenario) |story| story.sound_theme else .standard;
     if (state.mode == .war) {
-        if (state.active_war) |*active| try audio_player.updateWar(&active.session) else return error.InvalidWarState;
+        if (state.active_war) |*active| {
+            try audio_player.updateWar(&active.session);
+        } else if (state.s2_active_war == null) return error.InvalidWarState;
     }
     if (dice.won) audio_player.playSounds(&[_]struct { id: u16 }{.{ .id = audio_route.SoundContent.dice_win }});
     const field_sound = sounds.field;

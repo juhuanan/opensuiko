@@ -527,19 +527,25 @@ fn drawCrossingScene(boot_state: *const boot.Boot, res: *resources_mod.Resources
 
 fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state: *const journey.State, res: *resources_mod.Resources) void {
     const active = &(state.active_duel orelse return);
+    const left_name = active.state.fighterName(0);
+    const right_name = active.state.fighterName(1);
     context.window(12, 6, 616, 38);
     context.numberText("{s} vs {s}   Round {d}", .{
-        active.state.duel.fighters[0].name,
-        active.state.duel.fighters[1].name,
+        left_name,
+        right_name,
         active.state.round,
     }, 24, 16, 16, .gold);
-    if (res.duel_atlas) |texture| {
-        drawDuelStage(context, boot_state.bundle.duel_art.?.scene(active.state.duel.id).?, texture, active.state, state.elapsed_ticks);
+    const duel_scene = if (res.duel_atlas != null and boot_state.bundle.duel_art != null)
+        boot_state.bundle.duel_art.?.scene(active.state.duel.id)
+    else
+        null;
+    if (duel_scene) |scene| {
+        drawDuelStage(context, scene, res.duel_atlas.?, active.state, state.elapsed_ticks);
     } else {
         const left_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "pahn_teo")) "portrait_006_pahn" else "portrait_008_hero";
         const right_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "shu_kwanda")) "portrait_025_kwanda" else "portrait_110_teo";
-        drawDuelFighterCard(context, 12, 48, 304, 154, active.state.duel.fighters[0].name, active.state.fighters[0], res.atlas, findPortraitRect(state.room_battles, left_prefix), true);
-        drawDuelFighterCard(context, 324, 48, 304, 154, active.state.duel.fighters[1].name, active.state.fighters[1], res.atlas, findPortraitRect(state.room_battles, right_prefix), false);
+        drawDuelFighterCard(context, 12, 48, 304, 154, left_name, active.state.fighters[0], res.atlas, findPortraitRect(state.room_battles, left_prefix), true);
+        drawDuelFighterCard(context, 324, 48, 304, 154, right_name, active.state.fighters[1], res.atlas, findPortraitRect(state.room_battles, right_prefix), false);
     }
     context.window(12, 208, 616, 114);
     context.multilineText(context.label(.duel, active.state.cue(), active.state.cue()), 26, 224, 22, 16, .ray_white);
@@ -555,6 +561,49 @@ fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state
         const won = (active.state.outcome orelse .defeat) == .victory;
         context.panel(300, 356, 312, 64);
         context.text(if (won) "Duel won!\nPress Z or Enter to continue." else "Duel lost!\nPress Z or Enter to continue.", 316, 372, 15, .gold);
+    }
+}
+
+fn drawS2WarScene(context: *const ui.Context, session: *const journey.war.s2.Session) void {
+    context.window(12, 6, 616, 38);
+    context.numberText("S2 Tactical War #{d}   Turn {d}   Allies {d} vs Enemies {d}", .{
+        session.selector,
+        session.turn,
+        session.activeCount(0),
+        session.activeCount(1),
+    }, 24, 16, 15, .gold);
+
+    context.window(12, 48, 616, 224);
+    for (session.units[0]) |u| {
+        if (!u.active) continue;
+        const px = 40 + @min(@as(i32, 14), @as(i32, u.x)) * 38;
+        const py = 62 + @min(@as(i32, 11), @as(i32, u.y)) * 17;
+        rl.drawRectangle(px, py, 30, 13, .{ .r = 45, .g = 120, .b = 220, .a = 255 });
+        context.numberText("{d}", .{u.hp}, px + 10, py + 1, 11, .ray_white);
+    }
+    for (session.units[1]) |u| {
+        if (!u.active) continue;
+        const px = 40 + @min(@as(i32, 14), @as(i32, u.x)) * 38;
+        const py = 62 + @min(@as(i32, 11), @as(i32, u.y)) * 17;
+        rl.drawRectangle(px, py, 30, 13, .{ .r = 210, .g = 60, .b = 60, .a = 255 });
+        context.numberText("{d}", .{u.hp}, px + 10, py + 1, 11, .ray_white);
+    }
+
+    context.window(12, 278, 616, 52);
+    context.text(session.summary(), 24, 296, 15, .ray_white);
+
+    context.window(12, 336, 616, 132);
+    const cmds = [_][]const u8{ "Advance", "Hold", "Charge", "Retreat" };
+    for (cmds, 0..) |label, idx| {
+        const selected = session.command_index == idx;
+        const row_y = 348 + @as(i32, @intCast(idx)) * 28;
+        if (selected) context.selection(22, row_y - 4, 220, 24);
+        context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, 30, row_y, 16, if (selected) .gold else .ray_white);
+    }
+    if (session.phase == .result) {
+        const won = session.outcome == .side0_victory;
+        context.panel(290, 364, 320, 64);
+        context.text(if (won) "War Battle Victory!\nPress Z or Enter to continue." else "War Battle Defeat.\nPress Z or Enter to continue.", 306, 380, 15, .gold);
     }
 }
 
@@ -641,7 +690,9 @@ fn drawActiveScene(
         },
         .duel => drawDuelScene(context, boot_state, state, res),
         .war => {
-            if (state.active_war != null) {
+            if (state.s2_active_war) |*s2_war| {
+                drawS2WarScene(context, s2_war);
+            } else if (state.active_war != null) {
                 rl.drawTexturePro(
                     res.war_renderer.canvas.texture,
                     .{ .x = 0, .y = 0, .width = @floatFromInt(war_view.width), .height = -@as(f32, @floatFromInt(war_view.height)) },

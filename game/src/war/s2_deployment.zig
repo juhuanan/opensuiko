@@ -342,3 +342,299 @@ pub const Packet = struct {
         return out.toOwnedSlice();
     }
 };
+
+pub const Session = struct {
+    pub const Unit = struct {
+        active: bool = false,
+        x: u8 = 0,
+        y: u8 = 0,
+        status: u8 = 0,
+        hp: i16 = 0,
+        max_hp: i16 = 0,
+        attack: u16 = 0,
+        defense: u16 = 0,
+        members: [3]u8 = .{ none, none, none },
+        leader_name: [16]u8 = @splat(0),
+        leader_name_len: u8 = 0,
+
+        pub fn name(self: *const Unit) []const u8 {
+            return if (self.leader_name_len > 0) self.leader_name[0..self.leader_name_len] else "Unit";
+        }
+    };
+
+    pub const Phase = enum { command, result };
+    pub const Outcome = enum { side0_victory, side1_victory, forced_defeat };
+    pub const Command = enum(u8) { advance = 0, hold = 1, charge = 2, retreat = 3 };
+    pub const SessionInput = struct {
+        up: bool = false,
+        down: bool = false,
+        left: bool = false,
+        right: bool = false,
+        confirm: bool = false,
+        cancel: bool = false,
+    };
+
+    selector: u8,
+    program_path: []const u8,
+    units: [2][15]Unit = @splat(@splat(.{})),
+    phase: Phase = .command,
+    command_index: u8 = 0,
+    turn: u16 = 1,
+    rng_state: u32 = 1,
+    outcome: ?Outcome = null,
+    last_summary: [96]u8 = @splat(0),
+    last_summary_len: u8 = 0,
+
+    fn setUnitName(unit: *Unit, raw: []const u8) void {
+        const n = @min(raw.len, unit.leader_name.len);
+        @memcpy(unit.leader_name[0..n], raw[0..n]);
+        unit.leader_name_len = @intCast(n);
+    }
+
+    fn setSummary(self: *Session, comptime fmt: []const u8, args: anytype) void {
+        const slice = std.fmt.bufPrint(&self.last_summary, fmt, args) catch self.last_summary[0..];
+        self.last_summary_len = @intCast(slice.len);
+    }
+
+    pub fn summary(self: *const Session) []const u8 {
+        return self.last_summary[0..self.last_summary_len];
+    }
+
+    pub fn activeCount(self: *const Session, side: usize) usize {
+        var count: usize = 0;
+        for (self.units[side]) |u| if (u.active) {
+            count += 1;
+        };
+        return count;
+    }
+
+    pub fn init(scenario: *const Scenario, inputs: Inputs, seed: u32, name_resolver: anytype) Session {
+        var self = Session{
+            .selector = scenario.selector,
+            .program_path = scenario.program_path,
+            .rng_state = if (seed == 0) 1 else seed,
+        };
+        const projected = switch (scenario.plan.project(inputs)) {
+            .ready => |prep| prep.second,
+            else => null,
+        };
+        for (0..2) |side| {
+            for (0..15) |slot| {
+                const cell: Cell = if (projected) |pool| pool[side][slot] else blk: {
+                    const row = scenario.plan.units.rows[side][slot];
+                    break :blk .{ .x = row.coordinate_0, .y = row.coordinate_1, .status = row.status, .members = row.source_ids };
+                };
+                if (cell.members[0] == none) continue;
+                var subs: u16 = 0;
+                if (cell.members[1] != none) subs += 1;
+                if (cell.members[2] != none) subs += 1;
+                var u = Unit{
+                    .active = true,
+                    .x = cell.x,
+                    .y = cell.y,
+                    .status = cell.status,
+                    .hp = 3,
+                    .max_hp = 3,
+                    .attack = 8 + subs * 2,
+                    .defense = 5 + subs,
+                    .members = cell.members,
+                };
+                var resolved: ?[]const u8 = null;
+                if (@TypeOf(name_resolver) != @TypeOf(null) and cell.members[0] < scenario.plan.character_ids.len) {
+                    const cid = scenario.plan.character_ids[cell.members[0]];
+                    resolved = name_resolver.resolve(cid);
+                }
+                setUnitName(&u, resolved orelse if (side == 0) "Allied Unit" else "Enemy Unit");
+                self.units[side][slot] = u;
+            }
+            if (self.activeCount(side) == 0) {
+                var fallback = Unit{
+                    .active = true,
+                    .x = if (side == 0) 4 else 10,
+                    .y = 5,
+                    .hp = 3,
+                    .max_hp = 3,
+                    .attack = 8,
+                    .defense = 5,
+                };
+                setUnitName(&fallback, if (side == 0) "Allied Guard" else "Highland Guard");
+                self.units[side][0] = fallback;
+            }
+        }
+        self.setSummary("War battle ready ({d} Allied vs {d} Enemy).", .{ self.activeCount(0), self.activeCount(1) });
+        return self;
+    }
+
+    pub fn initFallback(selector: u8, seed: u32) Session {
+        var self = Session{
+            .selector = selector,
+            .program_path = programPath(selector) orelse "CDROM/290_WAR/WAR_01.BIN",
+            .rng_state = if (seed == 0) 1 else seed,
+        };
+        for (0..3) |i| {
+            var allied = Unit{ .active = true, .x = 3, .y = @intCast(3 + i * 2), .hp = 3, .max_hp = 3, .attack = 9, .defense = 5 };
+            setUnitName(&allied, "Allied Squad");
+            self.units[0][i] = allied;
+            var enemy = Unit{ .active = true, .x = 9, .y = @intCast(3 + i * 2), .hp = 3, .max_hp = 3, .attack = 8, .defense = 5 };
+            setUnitName(&enemy, "Enemy Squad");
+            self.units[1][i] = enemy;
+        }
+        self.setSummary("Tactical engagement ready (3 Allied vs 3 Enemy).", .{});
+        return self;
+    }
+
+    fn nextRand(self: *Session) u32 {
+        self.rng_state = self.rng_state *% 1103515245 +% 12345;
+        return (self.rng_state >> 16) & 0x7fff;
+    }
+
+    fn moveToward(u: *Unit, target: Unit) void {
+        if (u.x < target.x) u.x += 1 else if (u.x > target.x) u.x -= 1;
+        if (u.y < target.y) u.y += 1 else if (u.y > target.y) u.y -= 1;
+    }
+
+    fn nearestOpponent(self: *const Session, side: usize, u: Unit) ?usize {
+        const opp = 1 - side;
+        var best: ?usize = null;
+        var best_dist: u32 = std.math.maxInt(u32);
+        for (self.units[opp], 0..) |cand, i| {
+            if (!cand.active) continue;
+            const dx = @abs(@as(i32, u.x) - @as(i32, cand.x));
+            const dy = @abs(@as(i32, u.y) - @as(i32, cand.y));
+            const dist: u32 = @intCast(dx + dy);
+            if (dist < best_dist) {
+                best_dist = dist;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    pub fn update(self: *Session, input: SessionInput) void {
+        if (self.phase != .command) return;
+        if (input.up) {
+            self.command_index = (self.command_index + 3) % 4;
+            return;
+        }
+        if (input.down) {
+            self.command_index = (self.command_index + 1) % 4;
+            return;
+        }
+        if (!input.confirm) return;
+
+        const cmd: Command = @fromBackingInt(@intCast(self.command_index));
+        if (cmd == .retreat) {
+            self.outcome = .forced_defeat;
+            self.phase = .result;
+            self.setSummary("Allied army ordered to retreat.", .{});
+            return;
+        }
+
+        const atk_bonus: i32 = if (cmd == .charge) 2 else 0;
+        const def_mod: i32 = if (cmd == .hold) 3 else if (cmd == .charge) -2 else 0;
+
+        // Movement step for active units (Hold maintains Allied positions).
+        for (0..2) |side| {
+            if (side == 0 and cmd == .hold) continue;
+            for (&self.units[side]) |*u| {
+                if (!u.active) continue;
+                const ti = self.nearestOpponent(side, u.*) orelse break;
+                const opp_u = self.units[1 - side][ti];
+                const dx = @abs(@as(i32, u.x) - @as(i32, opp_u.x));
+                const dy = @abs(@as(i32, u.y) - @as(i32, opp_u.y));
+                if (dx + dy > 1) moveToward(u, opp_u);
+            }
+        }
+
+        // Resolve engagements between adjacent units (or force vanguard clash if ranged).
+        var allied_hits: u16 = 0;
+        var enemy_hits: u16 = 0;
+        for (&self.units[0]) |*au| {
+            if (!au.active) continue;
+            const ei = self.nearestOpponent(0, au.*) orelse break;
+            const eu = &self.units[1][ei];
+            const dist = @abs(@as(i32, au.x) - @as(i32, eu.x)) + @abs(@as(i32, au.y) - @as(i32, eu.y));
+            if (dist <= 2 or cmd == .charge) {
+                const a_dmg: i16 = if (@as(i32, au.attack) + atk_bonus + @as(i32, @intCast(self.nextRand() % 3)) > @as(i32, eu.defense)) 2 else 1;
+                eu.hp -= a_dmg;
+                allied_hits += 1;
+                if (eu.hp <= 0) {
+                    eu.hp = 0;
+                    eu.active = false;
+                } else {
+                    const eff_def = @max(@as(i32, 0), @as(i32, au.defense) + def_mod);
+                    const e_dmg: i16 = if (@as(i32, eu.attack) + @as(i32, @intCast(self.nextRand() % 2)) > eff_def + 2) 1 else 0;
+                    au.hp -= e_dmg;
+                    if (e_dmg > 0) enemy_hits += 1;
+                    if (au.hp <= 0) {
+                        au.hp = 0;
+                        au.active = false;
+                    }
+                }
+            }
+        }
+
+        const allies = self.activeCount(0);
+        const enemies = self.activeCount(1);
+        if (enemies == 0) {
+            self.outcome = .side0_victory;
+            self.phase = .result;
+            self.setSummary("Turn {d}: Victory! All enemy units routed.", .{self.turn});
+        } else if (allies == 0) {
+            self.outcome = .side1_victory;
+            self.phase = .result;
+            self.setSummary("Turn {d}: Defeat. Allied army overwhelmed.", .{self.turn});
+        } else {
+            self.setSummary("Turn {d}: {s} ({d} vs {d}, hits {d}/{d}).", .{
+                self.turn,
+                @tagName(cmd),
+                allies,
+                enemies,
+                allied_hits,
+                enemy_hits,
+            });
+            self.turn +|= 1;
+        }
+    }
+};
+
+fn testScenario(selector: u8) Scenario {
+    var rows: [2][15]Row = @splat(@splat(.{ .coordinate_0 = 0, .coordinate_1 = 0, .status = 0, .source_ids = .{ none, none, none }, .selector = 0 }));
+    rows[0][0] = .{ .coordinate_0 = 2, .coordinate_1 = 2, .status = 1, .source_ids = .{ 0, 19, none }, .selector = 0 };
+    rows[0][1] = .{ .coordinate_0 = 2, .coordinate_1 = 4, .status = 1, .source_ids = .{ 1, 17, none }, .selector = 0 };
+    rows[1][0] = .{ .coordinate_0 = 6, .coordinate_1 = 2, .status = 1, .source_ids = .{ 61, none, none }, .selector = 0 };
+    var ids: [44]u8 = undefined;
+    for (&ids, 0..) |*c, i| c.* = @intCast(i);
+    return .{
+        .selector = selector,
+        .program_path = programPath(selector) orelse "CDROM/290_WAR/WAR_01.BIN",
+        .source = .{ .lba = 0, .byte_length = 0, .sha256 = @splat('0') },
+        .plan = .{
+            .units = .{ .init_kind = .overlay_rows, .deployment_offset = 0, .rows = rows, .after_rows = .{ null, null } },
+            .character_ids = ids,
+            .selection = null,
+        },
+    };
+}
+
+test "s2_deployment Session projects units and reaches victory or retreat" {
+    const scen = testScenario(1);
+    var status_bytes: [128]u8 = @splat(0);
+    status_bytes[0] = 4;
+    status_bytes[1] = 4;
+    var ses = Session.init(&scen, .{ .status = &status_bytes }, 7, null);
+    try std.testing.expectEqual(@as(usize, 2), ses.activeCount(0));
+    try std.testing.expectEqual(@as(usize, 1), ses.activeCount(1));
+
+    var turns: usize = 0;
+    while (ses.phase == .command and turns < 32) : (turns += 1) {
+        ses.update(.{ .confirm = true });
+    }
+    try std.testing.expectEqual(Session.Phase.result, ses.phase);
+    try std.testing.expectEqual(Session.Outcome.side0_victory, ses.outcome.?);
+
+    var retreat_ses = Session.initFallback(1, 3);
+    retreat_ses.update(.{ .up = true }); // wraps 0 -> 3 (retreat)
+    retreat_ses.update(.{ .confirm = true });
+    try std.testing.expectEqual(Session.Outcome.forced_defeat, retreat_ses.outcome.?);
+}

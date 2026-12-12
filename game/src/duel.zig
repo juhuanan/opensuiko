@@ -203,6 +203,70 @@ pub const DamageEvent = struct {
     hp_after: i32,
 };
 
+const s2_attack_attack_hits = [_]Hit{
+    .{ .tick = 8, .target = .player, .kind = .normal },
+    .{ .tick = 8, .target = .opponent, .kind = .normal },
+};
+const s2_player_hit_normal = [_]Hit{.{ .tick = 8, .target = .player, .kind = .normal }};
+const s2_player_hit_defended = [_]Hit{.{ .tick = 8, .target = .player, .kind = .defended }};
+const s2_player_hit_desperate = [_]Hit{.{ .tick = 8, .target = .player, .kind = .desperate_success }};
+const s2_opponent_hit_normal = [_]Hit{.{ .tick = 8, .target = .opponent, .kind = .normal }};
+const s2_opponent_hit_defended = [_]Hit{.{ .tick = 8, .target = .opponent, .kind = .defended }};
+const s2_opponent_hit_desperate = [_]Hit{.{ .tick = 8, .target = .opponent, .kind = .desperate_success }};
+const s2_desperate_clash_hits = [_]Hit{
+    .{ .tick = 8, .target = .player, .kind = .desperate_failure },
+    .{ .tick = 8, .target = .opponent, .kind = .desperate_failure },
+};
+
+const s2_builtin_exchanges = [_]Exchange{
+    .{ .id = "s2_atk_atk", .player = .attack, .opponent = .attack, .updates = 18, .hits = &s2_attack_attack_hits },
+    .{ .id = "s2_atk_def", .player = .attack, .opponent = .defend, .updates = 18, .hits = &s2_player_hit_defended },
+    .{ .id = "s2_atk_des", .player = .attack, .opponent = .desperate_attack, .updates = 18, .hits = &s2_opponent_hit_normal },
+    .{ .id = "s2_def_atk", .player = .defend, .opponent = .attack, .updates = 18, .hits = &s2_opponent_hit_defended },
+    .{ .id = "s2_def_def", .player = .defend, .opponent = .defend, .updates = 18, .hits = &.{} },
+    .{ .id = "s2_def_des", .player = .defend, .opponent = .desperate_attack, .updates = 18, .hits = &s2_player_hit_desperate },
+    .{ .id = "s2_des_atk", .player = .desperate_attack, .opponent = .attack, .updates = 18, .hits = &s2_player_hit_normal },
+    .{ .id = "s2_des_def", .player = .desperate_attack, .opponent = .defend, .updates = 18, .hits = &s2_opponent_hit_desperate },
+    .{ .id = "s2_des_des", .player = .desperate_attack, .opponent = .desperate_attack, .updates = 18, .hits = &s2_desperate_clash_hits },
+};
+
+const s2_builtin_duel = Duel{
+    .id = "s2_duel",
+    .fighters = .{
+        .{ .id = "hero", .name = "Riou", .defeat_updates = 18 },
+        .{ .id = "opponent", .name = "Opponent", .defeat_updates = 18 },
+    },
+    .cues = .{
+        .{
+            "Your opponent raises their weapon calmly.",
+            "Your opponent watches for an opening.",
+            "Their eyes narrow for a desperate strike.",
+        },
+        .{
+            "Your opponent steps forward to strike.",
+            "Your opponent holds their guard steady.",
+            "Your opponent winds up with full force!",
+        },
+        .{
+            "They lunge straight ahead without hesitation.",
+            "They pull back into a measured stance.",
+            "They brace for an all-out collision!",
+        },
+    },
+    .round_pause_updates = 12,
+    .defeat_prelude_updates = 12,
+    .exchanges = &s2_builtin_exchanges,
+};
+
+pub fn s2OpponentChoice(policy: ?s2.Policy, roll: u15) Command {
+    const pol = policy orelse return opponentChoice(roll);
+    const p: u32 = (@as(u32, roll) * 100) / 32768;
+    return switch (pol.kind) {
+        .weighted_three => if (p < pol.attack_below) .attack else if (p < pol.defend_below) .defend else .desperate_attack,
+        .weighted_two, .weighted_two_with_initial_mark => if (p < pol.attack_below) .attack else .defend,
+    };
+}
+
 pub const State = struct {
     duel: *const Duel,
     fighters: [2]FighterState,
@@ -219,6 +283,11 @@ pub const State = struct {
     timer: u32 = 0,
     last_hit: ?DamageEvent = null,
     hit_count: u32 = 0,
+    s2_program: ?s2.Program = null,
+    s2_context: u8 = 0,
+    s2_marked: bool = false,
+    s2_fighter_names: ?[2][16]u8 = null,
+    s2_fighter_name_lens: [2]u8 = .{ 0, 0 },
 
     pub fn init(content: *const Content, duel_id: []const u8, fighters: [2]FighterState, random: Random) !State {
         try random.ensure(1);
@@ -232,6 +301,45 @@ pub const State = struct {
         };
         state.opponent = opponentChoice(try state.random.next());
         return state;
+    }
+
+    pub fn initS2(program: ?s2.Program, names: [2][]const u8, fighters: [2]FighterState, random: Random) !State {
+        try random.ensure(1);
+        for (fighters) |fighter| try fighter.validate();
+        var buf: [2][16]u8 = @splat(@splat(0));
+        var lens: [2]u8 = .{ 0, 0 };
+        for (names, 0..) |raw, i| {
+            const n = @min(raw.len, buf[i].len);
+            @memcpy(buf[i][0..n], raw[0..n]);
+            lens[i] = @intCast(n);
+        }
+        const marked = if (program) |pr|
+            pr.material.opponent_policy != null and pr.material.opponent_policy.?.kind == .weighted_two_with_initial_mark
+        else
+            false;
+        var state = State{
+            .duel = &s2_builtin_duel,
+            .fighters = fighters,
+            .random = random,
+            .opponent = .attack,
+            .s2_program = program,
+            .s2_marked = marked,
+            .s2_fighter_names = buf,
+            .s2_fighter_name_lens = lens,
+        };
+        const policy = if (program) |pr| pr.material.opponent_policy else null;
+        state.opponent = s2OpponentChoice(policy, try state.random.next());
+        return state;
+    }
+
+    pub fn fighterName(self: *const State, side: usize) []const u8 {
+        if (side < 2) {
+            if (self.s2_fighter_names) |*buf| {
+                const len = self.s2_fighter_name_lens[side];
+                if (len > 0) return buf[side][0..len];
+            }
+        }
+        return self.duel.fighters[side].name;
     }
 
     pub fn cue(self: *const State) []const u8 {
@@ -319,20 +427,49 @@ pub const State = struct {
     }
 
     fn finishRound(self: *State) !void {
+        if (self.s2_program) |prog| {
+            self.s2_context = prog.next_context.contexts[@backingInt(self.selected)][@backingInt(self.opponent)];
+            if (prog.round_end.extra == .hero_below_tenths_or_marked_defend and self.selected != .defend) {
+                self.s2_marked = false;
+            }
+        }
         if (self.fighters[0].hp <= 0) {
             self.beginDefeat(.player);
         } else if (self.fighters[1].hp <= 0) {
             self.beginDefeat(.opponent);
+        } else if (self.s2_program) |prog| {
+            switch (prog.round_end.extra) {
+                .none => {},
+                .dealt_damage_at_least => |d| if (self.fighters[1].maximum_hp - self.fighters[1].hp >= @as(i32, d)) {
+                    self.beginDefeat(.opponent);
+                    return;
+                },
+                .hero_below_tenths => |tenths| if (self.fighters[0].hp < @divTrunc(@as(i32, tenths) * self.fighters[0].maximum_hp, 10)) {
+                    self.beginDefeat(.opponent);
+                    return;
+                },
+                .hero_below_tenths_or_marked_defend => |rule| if (self.fighters[0].hp < @divTrunc(@as(i32, rule.tenths) * self.fighters[0].maximum_hp, 10) or
+                    (self.s2_marked and self.round >= rule.completed_round))
+                {
+                    self.beginDefeat(.opponent);
+                    return;
+                },
+            }
+            try self.advanceNextRound(prog.material.opponent_policy);
         } else {
-            try self.random.ensure(1);
-            self.previous_opponent = self.opponent;
-            self.opponent = opponentChoice(try self.random.next());
-            self.current_exchange = null;
-            self.exchange_tick = 0;
-            self.selected = .attack;
-            self.round += 1;
-            self.phase = .choosing;
+            try self.advanceNextRound(null);
         }
+    }
+
+    fn advanceNextRound(self: *State, policy: ?s2.Policy) !void {
+        try self.random.ensure(1);
+        self.previous_opponent = self.opponent;
+        self.opponent = if (self.s2_program != null) s2OpponentChoice(policy, try self.random.next()) else opponentChoice(try self.random.next());
+        self.current_exchange = null;
+        self.exchange_tick = 0;
+        self.selected = .attack;
+        self.round += 1;
+        self.phase = .choosing;
     }
 
     fn beginDefeat(self: *State, loser: Side) void {
@@ -342,3 +479,89 @@ pub const State = struct {
         self.timer = self.duel.defeat_prelude_updates;
     }
 };
+
+fn testS2Program(extra: anytype, policy: ?s2.Policy) s2.Program {
+    return .{
+        .selector = 0,
+        .program = .{ .path = "CDROM/260_IKKI/IPRG_B2.BIN", .lba = 0, .bytes = 0 },
+        .program_base = 0x800f0000,
+        .previously_loaded = false,
+        .next_context = .{
+            .consumer = 0,
+            .table = 0,
+            .contexts = .{
+                .{ 1, 2, 3 },
+                .{ 4, 5, 6 },
+                .{ 7, 8, 9 },
+            },
+        },
+        .round_end = .{ .ko_dispatch = 0, .extra = extra },
+        .material_owner = .selector_disc_read,
+        .data_file = null,
+        .data_base = 0x8002b000,
+        .material = .{
+            .root_offset = 0,
+            .raw_return_flag = 0,
+            .stage_offset = 0,
+            .player = .{ .offset = 0, .native_id = 1, .initial_hp = 100, .maximum_hp = 100, .native_stats = .{ 20, 10, 10, 10, 10, 10, 10 }, .contexts = @splat(@splat(.{ .offset = 0, .bytes = 0 })) },
+            .opponent = .{ .offset = 0, .native_id = 83, .initial_hp = 300, .maximum_hp = 300, .native_stats = .{ 20, 10, 10, 10, 10, 10, 10 }, .contexts = @splat(@splat(.{ .offset = 0, .bytes = 0 })) },
+            .opponent_selector_offset = 0,
+            .opponent_policy = policy,
+        },
+    };
+}
+
+test "initS2 supports dealt_damage_at_least victory and next_context updates" {
+    const prog = testS2Program(.{ .dealt_damage_at_least = 50 }, .{ .kind = .weighted_two, .attack_below = 100, .defend_below = 100 });
+    var state = try State.initS2(
+        prog,
+        .{ "Riou", "Flik" },
+        .{
+            .{ .maximum_hp = 200, .hp = 200, .attack = 120, .defense = 50 },
+            .{ .maximum_hp = 300, .hp = 300, .attack = 40, .defense = 20 },
+        },
+        .{ .bios_state = 1 },
+    );
+    try std.testing.expectEqualStrings("Flik", state.fighterName(1));
+    try std.testing.expectEqual(Command.attack, state.opponent);
+    try state.choose(.desperate_attack); // player wins? wait: in S2 RPS desperate loses to attack; pick defend -> attack for counter, OR damage directly
+    // Wait until exchange completes, then verify context & threshold rule cleanly.
+    while (state.phase == .exchange or state.phase == .round_pause) {
+        try state.tick();
+    }
+    try std.testing.expectEqual(@as(u8, 7), state.s2_context);
+    if (state.phase == .choosing) {
+        // Now use Defend vs Attack (counter) or adjust attack to deal >= 50 without KO.
+        state.fighters[1].hp = 240; // dealt 60 >= 50
+        try state.choose(.defend);
+        while (state.phase == .exchange or state.phase == .round_pause) {
+            try state.tick();
+        }
+    }
+    try std.testing.expectEqual(Phase.defeat_prelude, state.phase);
+    try std.testing.expectEqual(Outcome.victory, state.outcome.?);
+}
+
+test "initS2 enforces weighted_two_with_initial_mark and marked_defend threshold" {
+    const prog = testS2Program(
+        .{ .hero_below_tenths_or_marked_defend = .{ .tenths = 4, .completed_round = 3 } },
+        .{ .kind = .weighted_two_with_initial_mark, .attack_below = 100, .defend_below = 100 },
+    );
+    var state = try State.initS2(
+        prog,
+        .{ "Riou", "Rowd" },
+        .{
+            .{ .maximum_hp = 200, .hp = 200, .attack = 50, .defense = 40 },
+            .{ .maximum_hp = 500, .hp = 500, .attack = 50, .defense = 40 },
+        },
+        .{ .bios_state = 7 },
+    );
+    try std.testing.expect(state.s2_marked);
+    var r: usize = 0;
+    while (r < 3 and state.phase == .choosing) : (r += 1) {
+        try state.choose(.defend);
+        while (state.phase == .exchange or state.phase == .round_pause) try state.tick();
+    }
+    try std.testing.expect(state.s2_marked);
+    try std.testing.expectEqual(Outcome.victory, state.outcome.?);
+}

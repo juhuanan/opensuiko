@@ -12,10 +12,11 @@ const endings = @import("endings");
 const ending_data = @import("ending_data");
 const journey = @import("journey.zig");
 const exploration = @import("exploration.zig");
+const s2_battle_bridge = @import("s2_battle_bridge.zig");
 
 pub fn deinitActiveModes(state: *journey.State) void {
     if (state.active_duel) |*active| {
-        active.parsed.deinit();
+        if (active.parsed) |parsed| parsed.deinit();
         state.active_duel = null;
     }
     if (state.active_war) |*active| {
@@ -23,6 +24,7 @@ pub fn deinitActiveModes(state: *journey.State) void {
         if (active.parsed) |parsed| parsed.deinit();
         state.active_war = null;
     }
+    state.s2_active_war = null;
     if (state.active_ending) |*active| {
         active.parsed.deinit();
         state.active_ending = null;
@@ -30,7 +32,7 @@ pub fn deinitActiveModes(state: *journey.State) void {
 }
 
 pub fn startDuelById(state: *journey.State, allocator: std.mem.Allocator, duel_id: []const u8) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
     const player = blk: {
         const target_id = if (std.mem.eql(u8, duel_id, "pahn_teo")) "pahn" else "hero";
         for (state.combat.progress.party.items(), 0..) |member, index| {
@@ -58,13 +60,28 @@ pub fn startDuel(state: *journey.State, allocator: std.mem.Allocator, duel_id: [
 }
 
 fn startDuelWithOpponent(state: *journey.State, allocator: std.mem.Allocator, duel_id: []const u8, player: duel.FighterState, opponent: ?duel.FighterState, random: duel.Random) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
     var parsed = try duel.load(allocator, duel.content_zon);
     errdefer parsed.deinit();
     const entry = duel.findDuel(&parsed.value, duel_id) orelse return error.UnknownDuel;
     const initial_opponent = opponent orelse entry.initial_opponent orelse return error.InvalidDuelContent;
     const duel_state = try duel.State.init(&parsed.value, duel_id, .{ player, initial_opponent }, random);
     state.active_duel = .{ .parsed = parsed, .state = duel_state };
+    state.mode = .duel;
+    state.field_state.walking = false;
+    state.field_state.action_pending = false;
+}
+
+pub fn startS2Duel(
+    state: *journey.State,
+    program: ?duel.s2.Program,
+    names: [2][]const u8,
+    fighters: [2]duel.FighterState,
+    random: duel.Random,
+) !void {
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
+    const duel_state = try duel.State.initS2(program, names, fighters, random);
+    state.active_duel = .{ .parsed = null, .state = duel_state };
     state.mode = .duel;
     state.field_state.walking = false;
     state.field_state.action_pending = false;
@@ -96,7 +113,7 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
                     scripted.confirmed = if (!won and state.defeatContinuesScene()) .defeat else .victory;
                     return;
                 }
-                active.parsed.deinit();
+                if (active.parsed) |parsed| parsed.deinit();
                 state.active_duel = null;
                 state.checkpoint = null;
                 state.field_event = null;
@@ -104,7 +121,7 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
                 state.mode = .game_over;
                 return;
             }
-            active.parsed.deinit();
+            if (active.parsed) |parsed| parsed.deinit();
             state.active_duel = null;
             if (state.s2_vm) |*vm| vm.pending_battle = null;
             state.mode = if (won) .field else .defeat;
@@ -114,7 +131,7 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
 }
 
 pub fn startEnding(state: *journey.State, allocator: std.mem.Allocator) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
     var parsed = try endings.openZon(allocator, ending_data.zon);
     errdefer parsed.deinit();
     var recruit_flags: [108]u8 = @splat(0);
@@ -150,7 +167,7 @@ pub fn tickEnding(state: *journey.State, up: bool, down: bool, confirm: bool) !v
 }
 
 pub fn startWar(state: *journey.State, allocator: std.mem.Allocator, entry: war_session.Entry) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
     const session = try war_session.Session.init(allocator, entry);
     state.active_war = .{ .session = session };
     state.mode = .war;
@@ -158,8 +175,16 @@ pub fn startWar(state: *journey.State, allocator: std.mem.Allocator, entry: war_
     state.field_state.action_pending = false;
 }
 
+pub fn startS2War(state: *journey.State, session: war.s2.Session) !void {
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
+    state.s2_active_war = session;
+    state.mode = .war;
+    state.field_state.walking = false;
+    state.field_state.action_pending = false;
+}
+
 pub fn startWarById(state: *journey.State, allocator: std.mem.Allocator, scenario_id: []const u8, rng_state: u32) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
     const parsed = try war.load(allocator, war_scenarios_data.zon);
     errdefer parsed.deinit();
     const scenario = for (parsed.value.scenarios) |row| {
@@ -172,8 +197,53 @@ pub fn startWarById(state: *journey.State, allocator: std.mem.Allocator, scenari
     state.field_state.action_pending = false;
 }
 
+fn applyS2WarReturnWarp(state: *journey.State, maybe_return: anytype) !void {
+    if (maybe_return) |wr| if (state.s2_vm) |vm| {
+        for (vm.packet.rooms) |room| {
+            if (room.region == wr.region and room.area == wr.area and room.scene_index == wr.scene) {
+                if (state.package.roomIndex(room.room_id)) |dest_idx| {
+                    const dest_room = state.package.rooms[dest_idx];
+                    const max_x = @max(@as(i32, 0), dest_room.width - 16);
+                    const max_y = @max(@as(i32, 0), dest_room.height - 16);
+                    state.field_state.enterRoom(dest_idx, .{
+                        .x = std.math.clamp(@as(i32, wr.hx) * 16, 0, max_x),
+                        .y = std.math.clamp(@as(i32, wr.hy) * 16, 0, max_y),
+                    });
+                    try exploration.onRoomChange(state, false);
+                }
+                break;
+            }
+        }
+    };
+}
+
 pub fn tickWar(state: *journey.State, input: war_session.Input) !void {
     if (state.mode != .war) return error.NotInWar;
+    if (state.s2_active_war) |*s2_war| {
+        if (s2_war.phase == .result) {
+            if (input.confirm) {
+                const won = s2_war.outcome == .side0_victory;
+                const war_return = if (state.s2_vm) |*vm|
+                    if (vm.pending_battle) |pb| pb.site.war_return else null
+                else
+                    null;
+                if (state.s2_vm) |*vm| vm.pending_battle = null;
+                state.s2_active_war = null;
+                state.mode = if (won) .field else .defeat;
+                if (won) try applyS2WarReturnWarp(state, war_return);
+            }
+            return;
+        }
+        s2_war.update(.{
+            .up = input.up,
+            .down = input.down,
+            .left = input.left,
+            .right = input.right,
+            .confirm = input.confirm,
+            .cancel = input.cancel,
+        });
+        return;
+    }
     const active = &(state.active_war orelse return error.NotInWar);
     if (active.session.engine.phase == .result) {
         if (input.confirm) {
@@ -202,23 +272,7 @@ pub fn tickWar(state: *journey.State, input: war_session.Input) !void {
             if (active.parsed) |parsed| parsed.deinit();
             state.active_war = null;
             state.mode = if (won) .field else .defeat;
-            if (won) if (war_return) |wr| if (state.s2_vm) |vm| {
-                for (vm.packet.rooms) |room| {
-                    if (room.region == wr.region and room.area == wr.area and room.scene_index == wr.scene) {
-                        if (state.package.roomIndex(room.room_id)) |dest_idx| {
-                            const dest_room = state.package.rooms[dest_idx];
-                            const max_x = @max(@as(i32, 0), dest_room.width - 16);
-                            const max_y = @max(@as(i32, 0), dest_room.height - 16);
-                            state.field_state.enterRoom(dest_idx, .{
-                                .x = std.math.clamp(@as(i32, wr.hx) * 16, 0, max_x),
-                                .y = std.math.clamp(@as(i32, wr.hy) * 16, 0, max_y),
-                            });
-                            try exploration.onRoomChange(state, false);
-                        }
-                        break;
-                    }
-                }
-            };
+            if (won) try applyS2WarReturnWarp(state, war_return);
         }
         return;
     }
@@ -246,6 +300,7 @@ pub fn tickDefeat(state: *journey.State, combat_input: battle.Input) void {
 }
 
 pub fn tickBattle(state: *journey.State, combat_input: battle.Input) void {
+    s2_battle_bridge.promoteBackRowIfFrontCleared(state);
     if (state.scripted_battle) |active| if (active.confirmed != null) return;
     const result: ?journey.ScriptedBattleResult = if (combat_input.confirm) switch (state.combat.phase) {
         .victory => if (state.combat.rewardReady()) .victory else null,

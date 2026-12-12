@@ -428,6 +428,7 @@ pub fn build(b: *std.Build) !void {
 
     // Primary native executable (headless diagnostics, journey runtime, war mode).
     const journey_exe = r.addRayExe("suikoden-journey", "src/journey/journey_main.zig", raylib, &.{ "journey_boot", "journey_frame", "journey_content", "journey_persistence", "saturn_package", "psp_package", "war_mode", "raylib" });
+    journey_exe.stack_size = 64 * 1024 * 1024;
     const install_journey = b.addInstallArtifact(journey_exe, .{});
     b.getInstallStep().dependOn(&install_journey.step);
     b.step("build-journey", "Build only the connected game without launching a window").dependOn(&install_journey.step);
@@ -910,7 +911,8 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_slice_tests, "tests/s2_duel_campaign_package.zig", &.{ "journey_content", "duel", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
-    _ = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
+    const s2_bridge_test = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
+    s2_bridge_test.stack_size = 64 * 1024 * 1024;
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");

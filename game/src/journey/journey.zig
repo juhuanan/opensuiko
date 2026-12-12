@@ -160,7 +160,7 @@ pub const TickSounds = struct {
 pub const ModalOwner = dispatch.ModalOwner;
 pub const SimulationInput = dispatch.SimulationInput;
 pub const ActiveDuel = struct {
-    parsed: duel.ParsedContent,
+    parsed: ?duel.ParsedContent = null,
     state: duel.State,
 };
 pub const ActiveWar = struct {
@@ -243,6 +243,7 @@ pub const State = struct {
     boat_data: ?*const travel.BoatData = null,
     active_duel: ?ActiveDuel = null,
     active_war: ?ActiveWar = null,
+    s2_active_war: ?war.s2.Session = null,
     active_ending: ?ActiveEnding = null,
     scripted_battle: ?struct { owner: *field_events.Session, request: field_events.BattleRequest, opening: bool = false, confirmed: ?ScriptedBattleResult = null } = null,
     suppressed_trigger: ?usize = null,

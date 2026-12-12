@@ -10,6 +10,7 @@ const std = @import("std");
 const battle = @import("battle");
 const battle_flow = @import("journey_battle");
 const duel = @import("duel");
+const war = @import("war");
 const journey = @import("journey.zig");
 const modes = @import("modes.zig");
 const s2_event_runtime = @import("s2_event_runtime");
@@ -37,7 +38,7 @@ pub fn begin(
     vm: *s2_event_runtime.State,
     request: *s2_event_runtime.PendingBattle,
 ) !bool {
-    if (state.mode != .field or state.s2_active_battle != null or state.active_duel != null or state.active_war != null) return false;
+    if (state.mode != .field or state.s2_active_battle != null or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return false;
 
     // Ensure any mid-tile field movement settles cleanly before entering combat.
     state.field_state.walking = false;
@@ -48,13 +49,11 @@ pub fn begin(
 
     const site = request.site;
     if (site.mode == 2) {
-        try beginDuel(state, site.selector);
+        try beginDuel(state, vm, site.selector);
         return true;
     }
     if (site.war_return != null) {
-        const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
-        const scenario_id = journey.Data.default_s1_wars[site.selector % journey.Data.default_s1_wars.len];
-        try modes.startWarById(state, std.heap.page_allocator, scenario_id, seed);
+        try beginWar(state, vm, site.selector);
         return true;
     }
 
@@ -146,13 +145,44 @@ pub fn begin(
     }
 
     try battle_flow.beginCombat(state, 0);
+    promoteBackRowIfFrontCleared(state);
     return true;
 }
 
-fn beginDuel(state: *journey.State, selector: u8) !void {
+pub fn promoteBackRowIfFrontCleared(state: *journey.State) void {
+    const stored = &(state.s2_active_battle orelse return);
+    if (stored.fallback_only or stored.enemy_count == 0) return;
+    for (0..stored.enemy_count) |i| {
+        if (stored.enemy_rows[i] == .front and state.combat.enemy_hp[i] > 0) return;
+    }
+    for (0..stored.enemy_count) |i| {
+        if (stored.enemy_rows[i] == .back and state.combat.enemy_hp[i] > 0) {
+            stored.enemy_rows[i] = .front;
+            stored.enemy_positions[i].x = -120;
+        }
+    }
+}
+
+const S2NameResolver = struct {
+    vm: *const s2_event_runtime.State,
+    buf: [32]u8 = @splat(0),
+
+    pub fn resolve(self: *@This(), cid: u8) ?[]const u8 {
+        const sample = self.vm.currentName(cid) orelse return null;
+        const slice = sample.text.slice();
+        if (slice.len == 0) return null;
+        const n = @min(slice.len, self.buf.len);
+        @memcpy(self.buf[0..n], slice[0..n]);
+        return self.buf[0..n];
+    }
+};
+
+fn beginDuel(state: *journey.State, vm: *const s2_event_runtime.State, selector: u8) !void {
     const items = state.combat.progress.party.items();
+    var player_name: []const u8 = "Riou";
     const player: duel.FighterState = if (items.len > 0) blk: {
         const hero = items[0];
+        if (hero.name.len > 0) player_name = hero.name;
         const stats = state.combat.stats(0);
         const max_hp: i32 = @max(@as(i32, hero.max_hp), 1);
         break :blk .{
@@ -163,20 +193,58 @@ fn beginDuel(state: *journey.State, selector: u8) !void {
         };
     } else .{ .maximum_hp = 240, .hp = 240, .attack = 160, .defense = 80 };
 
+    const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
+    var opp_buf: [32]u8 = @splat(0);
+    var opp_name: []const u8 = "Opponent";
+    var opp_fighter: duel.FighterState = .{ .maximum_hp = 240, .hp = 240, .attack = 140, .defense = 70 };
+    var program: ?duel.s2.Program = null;
+
     if (state.s2_duel_programs) |packet| {
         if (packet.program(selector) orelse packet.program(0)) |entry| {
+            program = entry.rules;
             const opp = entry.rules.material.opponent;
             const max_hp: i32 = @max(@as(i32, 1), @as(i32, opp.maximum_hp));
-            const opponent: duel.FighterState = .{
+            opp_fighter = .{
                 .maximum_hp = max_hp,
                 .hp = std.math.clamp(@as(i32, opp.initial_hp), 1, max_hp),
                 .attack = @max(@as(u16, 1), opp.native_stats[0]),
                 .defense = opp.native_stats[3],
             };
-            const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
-            try modes.startDuel(state, std.heap.page_allocator, "shu_kwanda", .{ player, opponent }, .{ .bios_state = seed });
+            if (vm.currentName(opp.native_id)) |sample| {
+                const slice = sample.text.slice();
+                if (slice.len > 0) {
+                    const n = @min(slice.len, opp_buf.len);
+                    @memcpy(opp_buf[0..n], slice[0..n]);
+                    opp_name = opp_buf[0..n];
+                }
+            }
+        }
+    }
+    try modes.startS2Duel(state, program, .{ player_name, opp_name }, .{ player, opp_fighter }, .{ .bios_state = seed });
+}
+
+fn beginWar(state: *journey.State, vm: *const s2_event_runtime.State, selector: u8) !void {
+    const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
+    if (state.s2_war_plans) |packet| {
+        if (packet.scenario(selector) orelse packet.scenario(1)) |scenario| {
+            var draws: [64]u15 = undefined;
+            var r = seed;
+            for (&draws) |*d| {
+                r = r *% 1103515245 +% 12345;
+                d.* = @intCast((r >> 16) & 0x7fff);
+            }
+            const default_assignments: war.s2.Assignments = @splat(0xff);
+            const inputs: war.s2.Inputs = .{
+                .status = if (vm.character_status) |*cs| &cs.flags else null,
+                .assignments = &default_assignments,
+                .story = &vm.story,
+                .draws = &draws,
+            };
+            var resolver = S2NameResolver{ .vm = vm };
+            const session = war.s2.Session.init(scenario, inputs, seed, &resolver);
+            try modes.startS2War(state, session);
             return;
         }
     }
-    try modes.startDuelById(state, std.heap.page_allocator, "shu_kwanda");
+    try modes.startS2War(state, war.s2.Session.initFallback(selector, seed));
 }
