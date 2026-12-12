@@ -733,10 +733,12 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/title_art.zig",
         "src/compiler/str_stream.zig",
         "src/compiler/str_package.zig",
+        "src/movie_archive.zig",
         "src/compiler/ui_art.zig",
         "src/compiler/portrait_art.zig",
         "src/compiler/ending_source.zig",
     }, &.{}, false);
+    _ = r.addTest(ui_media_tests, "src/title.zig", &.{ "field", "s2_title_name_input", "clear_data", "gallery" }, false);
     compiler_tests.dependOn(ui_media_tests);
 
     _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn_main.zig", &.{ "character_ids", "growth_content", "character_content" });

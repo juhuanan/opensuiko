@@ -63,15 +63,17 @@ fn frameName(buf: []u8, i: usize) ![]const u8 {
     return std.fmt.bufPrint(buf, "{d:0>4}.png", .{i});
 }
 
-fn checkedPng(bytes: []const u8) !void {
+const Format = struct { width: u16 = str.width, height: u16 = str.height, fps: u16 = str.fps };
+
+fn checkedPng(bytes: []const u8, format: Format) !void {
     if (bytes.len < 33 or !std.mem.eql(u8, bytes[0..16], "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR") or
-        std.mem.readInt(u32, bytes[16..20], .big) != str.width or
-        std.mem.readInt(u32, bytes[20..24], .big) != str.height or
+        std.mem.readInt(u32, bytes[16..20], .big) != format.width or
+        std.mem.readInt(u32, bytes[20..24], .big) != format.height or
         !std.mem.endsWith(u8, bytes, "\x00\x00\x00\x00IEND\xae\x42\x60\x82"))
         return error.InvalidStrPngFrame;
 }
 
-fn writePack(io: std.Io, allocator: Allocator, scratch: std.Io.Dir, root: std.Io.Dir, output: []const u8, count: u32) ![64]u8 {
+fn writePack(io: std.Io, allocator: Allocator, scratch: std.Io.Dir, root: std.Io.Dir, output: []const u8, count: u32, format: Format) ![64]u8 {
     // There must be exactly the expected sequence of numbered codec frames.
     var iter = scratch.iterate();
     var found: usize = 0;
@@ -94,9 +96,9 @@ fn writePack(io: std.Io, allocator: Allocator, scratch: std.Io.Dir, root: std.Io
     defer header.deinit();
     const w = &header.writer;
     try w.writeAll("SJV1");
-    try w.writeInt(u16, str.width, .little);
-    try w.writeInt(u16, str.height, .little);
-    try w.writeInt(u16, str.fps, .little);
+    try w.writeInt(u16, format.width, .little);
+    try w.writeInt(u16, format.height, .little);
+    try w.writeInt(u16, format.fps, .little);
     try w.writeInt(u32, count, .little);
     var offset: u32 = 14 + 8 * count;
     for (sizes) |size| {
@@ -114,7 +116,7 @@ fn writePack(io: std.Io, allocator: Allocator, scratch: std.Io.Dir, root: std.Io
         const bytes = try scratch.readFileAlloc(io, try frameName(&name_buf, i), allocator, .limited(1024 * 1024));
         defer allocator.free(bytes);
         if (bytes.len != size) return error.InvalidStrPngFrameSize;
-        try checkedPng(bytes);
+        try checkedPng(bytes, format);
         sha.update(bytes);
         try file.writeStreamingAll(io, bytes);
     }
@@ -190,7 +192,7 @@ pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.
             .duration_ms = (frames * 1000 + str.fps / 2) / str.fps,
             .next_stage = spec.next,
             .video_path = video_path,
-            .video_sha256 = try allocator.dupe(u8, &try writePack(io, allocator, scratch, root, video_path, frames)),
+            .video_sha256 = try allocator.dupe(u8, &try writePack(io, allocator, scratch, root, video_path, frames, .{})),
             .audio_path = audio_path,
             .audio_sha256 = try zon.sha256HexAlloc(allocator, wav),
         };
@@ -218,7 +220,59 @@ pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.
     });
 }
 
+/// US PS1 selector 10: export the physical stream for the shared SJV
+/// reader. The native stop marker is separate metadata, not the codec
+/// frame count, an elapsed timer, or permission to advance game ticks.
+pub fn compileS2Opening(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.Image, lba: u32, sectors: u32, native_stop: u32) !void {
+    const physical_frames = 2382;
+    const xa_sectors = 2959;
+    const digest = "14dfd9e0d418179d66c65b6401155126a339c392ecb5d5b841f22a078a820aaa";
+    const format: Format = .{ .height = 224 };
+    if (!image.geometry.isRaw() or lba != 179959 or sectors != 23820 or native_stop != 2377)
+        return error.UnqualifiedS2OpeningStream;
+    const raw = try image.extractRawSectors(io, allocator, lba, sectors);
+    defer allocator.free(raw);
+    if (!std.mem.eql(u8, &catalog.sha256Hex(raw), digest)) return error.UnqualifiedS2OpeningStream;
+
+    try root.createDir(io, "video", .default_dir);
+    errdefer root.deleteTree(io, "video") catch |err| std.log.warn("partial movie output cleanup failed: {s}", .{@errorName(err)});
+    try root.createDir(io, ".codec", .default_dir);
+    defer root.deleteTree(io, ".codec") catch |err| std.log.warn("codec scratch cleanup failed: {s}", .{@errorName(err)});
+    var scratch = try root.openDir(io, ".codec", .{ .iterate = true });
+    defer scratch.close(io);
+    try scratch.writeFile(io, .{ .sub_path = "movie.str", .data = raw });
+    allocator.free(try ffmpeg(allocator, io, scratch, &video_args));
+    allocator.free(try ffmpeg(allocator, io, scratch, &audio_args));
+    const wav = try scratch.readFileAlloc(io, "movie.wav", allocator, .limited(32 * 1024 * 1024));
+    defer allocator.free(wav);
+    const samples = try sampleFrames(wav);
+    if (samples != xa_sectors * 2016) return error.UnexpectedDecodedStrAudioLength;
+    const video_path = "video/s2-opening.sjv";
+    const audio_path = "video/s2-opening.wav";
+    const video_hash = try writePack(io, allocator, scratch, root, video_path, physical_frames, format);
+    try root.writeFile(io, .{ .sub_path = audio_path, .data = wav });
+    const audio_hash = catalog.sha256Hex(wav);
+    try cli_paths.writeZon(io, allocator, root, "video/s2-opening-source.zon", .{
+        .schema = "suikoden2-opening-movie/1",
+        .selector = @as(u8, 10),
+        .lba = lba,
+        .raw_sectors = sectors,
+        .raw_sha256 = digest[0..],
+        .native_stop_marker = native_stop,
+        .codec_frames = @as(u32, physical_frames),
+        .fps = format.fps,
+        .width = format.width,
+        .height = format.height,
+        .sample_rate_hz = @as(u32, str.sample_rate),
+        .pcm_sample_frames = samples,
+        .video_path = video_path[0..],
+        .video_sha256 = video_hash[0..],
+        .audio_path = audio_path[0..],
+        .audio_sha256 = audio_hash[0..],
+    });
+}
+
 test "SJV frame validation rejects a truncated PNG and WAV parser rejects a truncated file" {
-    try std.testing.expectError(error.InvalidStrPngFrame, checkedPng("\x89PNG\r\n\x1a\n"));
+    try std.testing.expectError(error.InvalidStrPngFrame, checkedPng("\x89PNG\r\n\x1a\n", .{}));
     try std.testing.expectError(error.InvalidStrWav, sampleFrames("RIFF\x0f\x00\x00\x00WAVE"));
 }

@@ -27,6 +27,7 @@ pub const Boot = struct {
     party: ?party_content.Content,
     seed: ?new_game.Parsed = null,
     hero_name_override: ?[]u8 = null,
+    s2_opening_media: bool = false,
     members: []battle.Member,
     state: engine.State,
 
@@ -63,7 +64,12 @@ pub const Boot = struct {
         state.awaiting_start = true;
         state.setNamingDefault(self.namingDefault());
         state.s2_name_keys = self.titleNameProfile();
-        if (state.s2_name_keys != null) {
+        if (self.s2_opening_media) {
+            state.s2_opening_media = true;
+            state.movie_stage = .opening;
+            state.phase = .movie;
+            state.attract_idle_limit = 0;
+        } else if (state.s2_name_keys != null) {
             // MovieSpec/attract are S1 assets. Present the port title shell
             // until the S2 streams/BOOT scheduler have an actual owner.
             state.phase = .title;
@@ -223,6 +229,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     var bundle = try journey_content.Bundle.loadNative(allocator, init.io, directory, diagnostic);
     errdefer bundle.deinit();
     const is_s2 = bundle.data.isSuikoden2();
+    var s2_opening_media = false;
     if (!is_s2) {
         if (!pc_profile) {
             directory.access(init.io, "battle/field_events.zon", .{}) catch |err| {
@@ -244,15 +251,31 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
                 },
             }
         }
-    } else if (check_journey_files) {
-        if (directory.access(init.io, "video/movies.zon", .{})) |_| {
-            try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+    } else {
+        if (directory.access(init.io, journey_content.s2_opening_movie_path, .{})) |_| {
+            if (!bundle.s2_retail_start_origin) {
+                diagnostic.* = .{ .path = journey_content.s2_opening_movie_path, .cause = error.PreviewCannotLoadRetailOpeningMovie };
+                return error.PreviewCannotLoadRetailOpeningMovie;
+            }
+            try journey_content.checkS2OpeningMovie(allocator, init.io, directory, diagnostic);
+            s2_opening_media = true;
         } else |err| switch (err) {
             error.FileNotFound => {},
             else => {
-                diagnostic.* = .{ .path = "video/movies.zon", .cause = err };
+                diagnostic.* = .{ .path = journey_content.s2_opening_movie_path, .cause = err };
                 return err;
             },
+        }
+        if (check_journey_files) {
+            if (directory.access(init.io, "video/movies.zon", .{})) |_| {
+                try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+            } else |err| switch (err) {
+                error.FileNotFound => {},
+                else => {
+                    diagnostic.* = .{ .path = "video/movies.zon", .cause = err };
+                    return err;
+                },
+            }
         }
     }
     const seed = loadSeedForJourney(allocator, init.io, directory, bundle.package, bundle.data) catch |err| {
@@ -275,7 +298,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     };
     errdefer if (save_path) |save| allocator.free(save);
     if (save_path == null) save_path = defaultSaveDirectory(allocator, init.environ_map, is_s2) catch null;
-    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .members = members, .state = undefined };
+    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .members = members, .state = undefined };
     result.state = try result.newState();
     return result;
 }

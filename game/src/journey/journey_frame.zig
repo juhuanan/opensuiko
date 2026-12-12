@@ -186,7 +186,7 @@ const App = struct {
                 _ = self.title.advanceFrame(.{});
             }
             const vol = self.state.menu.preferences.musicVolume();
-            self.resources.movie_player.sync(self.title.phase == .movie, self.title.movie_stage, self.title.movie_tick, vol);
+            self.resources.movie_player.sync(self.title.phase == .movie, self.title.currentMovie(), self.title.movie_tick, vol);
             self.resources.title_media.syncAudio(self.title.phase != .movie, vol);
         }
         return true;
@@ -326,5 +326,8 @@ pub fn run(init: std.process.Init, boot_state: *boot.Boot) !void {
         const step = try app.update(rl.getFrameTime());
         if (!step.running) break;
         try app.presentation.present(boot_state, &app.state, app.title, &app.resources, &app.input.recovery, step.gameplay_ticks, app.input.collision);
+        if (app.resources.movie_player.has_video_frame) {
+            if (app.resources.movie_player.loaded_frame) |id| _ = app.title.finishS2OpeningPresentation(id);
+        }
     }
 }

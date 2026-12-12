@@ -70,6 +70,49 @@ pub fn checkMovies(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.D
     }
 }
 
+pub const s2_opening_movie_path = "video/s2-opening-source.zon";
+
+pub fn checkS2OpeningMovie(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !void {
+    const Manifest = struct {
+        schema: []const u8,
+        selector: u8,
+        lba: u32,
+        raw_sectors: u32,
+        raw_sha256: []const u8,
+        native_stop_marker: u32,
+        codec_frames: u32,
+        fps: u16,
+        width: u16,
+        height: u16,
+        sample_rate_hz: u32,
+        pcm_sample_frames: u32,
+        video_path: []const u8,
+        video_sha256: []const u8,
+        audio_path: []const u8,
+        audio_sha256: []const u8,
+    };
+    const path = s2_opening_movie_path;
+    const bytes = try read(allocator, io, directory, path, 4096, diagnostic);
+    defer allocator.free(bytes);
+    const manifest = zon_load.parseFromSlice(Manifest, allocator, bytes, .{}) catch |err| return diagnostic.record(path, err);
+    defer manifest.deinit();
+    const v = manifest.value;
+    if (!std.mem.eql(u8, v.schema, "suikoden2-opening-movie/1") or v.selector != 10 or v.lba != 179959 or
+        v.raw_sectors != 23820 or !std.mem.eql(u8, v.raw_sha256, "14dfd9e0d418179d66c65b6401155126a339c392ecb5d5b841f22a078a820aaa") or
+        v.native_stop_marker != 2377 or v.codec_frames != 2382 or v.fps != 15 or v.width != 320 or v.height != 224 or
+        v.sample_rate_hz != 37800 or v.pcm_sample_frames != 5965344)
+        return diagnostic.record(path, error.InvalidMovieManifest);
+    inline for (.{
+        .{ "video/s2-opening.sjv", v.video_path, v.video_sha256 },
+        .{ "video/s2-opening.wav", v.audio_path, v.audio_sha256 },
+    }) |resource| {
+        const expected_path, const declared_path, const expected_hash = resource;
+        if (!std.mem.eql(u8, expected_path, declared_path)) return diagnostic.record(path, error.InvalidMoviePath);
+        const actual = @import("journey_manifest").hashFile(directory, io, expected_path) catch |err| return diagnostic.record(expected_path, err);
+        if (!std.mem.eql(u8, &actual, expected_hash)) return diagnostic.record(expected_path, error.MovieHashMismatch);
+    }
+}
+
 // One owner; state borrows these values and must end before deinit.
 pub const Bundle = struct {
     arena: *std.heap.ArenaAllocator,

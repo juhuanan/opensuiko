@@ -401,6 +401,8 @@ fn bindExit(a: std.mem.Allocator, list: []BuiltRoom, index: usize, region: u8, a
     // Not a real in-scope recipient. Never jump to its first room instead.
 }
 
+pub const ExportOptions = struct { opening_movie: bool = false };
+
 pub fn exportCampaignPackage(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -411,6 +413,7 @@ pub fn exportCampaignPackage(
     scope: CampaignScope,
     scope_label: []const u8,
     out_dir: std.Io.Dir,
+    options: ExportOptions,
 ) !CampaignExportSummary {
     var top_arena = std.heap.ArenaAllocator.init(gpa);
     defer top_arena.deinit();
@@ -508,6 +511,10 @@ pub fn exportCampaignPackage(
         if (!scopeIncludesArea(scope, boot_area)) return error.CanonicalStartAreaMissing;
         break :request start;
     } else null;
+    if (options.opening_movie) {
+        if (native_start == null) return error.PreviewCannotExportRetailOpeningMovie;
+        if (id.id != .north_america_1_0) return error.UnqualifiedS2OpeningStream;
+    }
     var retail_room: ?usize = null;
 
     var field_dir = try out_dir.createDirPathOpen(io, "field", .{});
@@ -1204,6 +1211,10 @@ pub fn exportCampaignPackage(
     try war_dir.writeFile(io, .{ .sub_path = "resources.zon", .data = ".{}\n" });
     const war_stamp = try @import("s2_war_scenarios.zig").writeCampaign(io, gpa, image, slus_bytes, entries, war_dir, native_start != null);
     try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
+
+    if (options.opening_movie) {
+        try @import("str_package.zig").compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377);
+    }
 
     const summary = CampaignExportSummary{
         .release = @tagName(id.id),

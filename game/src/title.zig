@@ -46,6 +46,14 @@ pub const movie_specs = [_]MovieSpec{
     .{ .stage = .opening, .id = "opening", .disc_path = "DEMO/SUIKODEN.STR", .frames = 1647, .ticks_60hz = 1647 * ticks_per_movie_frame, .next = null },
     .{ .stage = .attract, .id = "attract", .disc_path = "OPEN15MX.STR", .frames = 1688, .ticks_60hz = 1688 * ticks_per_movie_frame, .next = null },
 };
+pub const s2_opening = MovieSpec{
+    .stage = .opening,
+    .id = "s2-opening",
+    .disc_path = "CDROM/300_MOVI/OP_US.STR",
+    .frames = 2377,
+    .ticks_60hz = 2377 * ticks_per_movie_frame,
+    .next = null,
+};
 pub fn movieSpec(stage: MovieStage) MovieSpec {
     return movie_specs[@backingInt(stage)];
 }
@@ -86,6 +94,7 @@ pub const State = struct {
     gallery_effect: gallery.Effect = .none,
     movie_stage: MovieStage = .logo,
     movie_tick: u32 = 0,
+    s2_opening_media: bool = false,
     title_ticks: u32 = 0,
     title_idle_ticks: u32 = 0,
     attract_idle_limit: u32 = 900,
@@ -122,6 +131,7 @@ pub const State = struct {
         return .{ .phase = .movie, .movie_stage = .logo };
     }
     pub fn currentMovie(self: State) MovieSpec {
+        if (self.s2_opening_media and self.movie_stage == .opening) return s2_opening;
         return movieSpec(self.movie_stage);
     }
     pub fn applyClearData(self: *State, unlocks: clear_data.GalleryUnlocks, ending: clear_data.EndingKind) void {
@@ -144,7 +154,10 @@ pub const State = struct {
                 const spec = self.currentMovie();
                 if (self.movie_tick >= spec.ticks_60hz) {
                     self.movie_tick = 0;
-                    if (spec.next) |next_stage| {
+                    if (self.s2_opening_media and self.movie_stage == .opening) {
+                        // Hold the terminal frame until presentation draws it.
+                        self.movie_tick = spec.ticks_60hz - 1;
+                    } else if (spec.next) |next_stage| {
                         self.movie_stage = next_stage;
                     } else {
                         self.phase = .title;
@@ -169,6 +182,16 @@ pub const State = struct {
         }
         return .none;
     }
+
+    pub fn finishS2OpeningPresentation(self: *State, frame_index: usize) bool {
+        if (!self.s2_opening_media or self.phase != .movie or self.movie_stage != .opening or
+            frame_index != s2_opening.frames - 1 or self.movie_tick < s2_opening.ticks_60hz - 1) return false;
+        self.phase = .title;
+        self.movie_tick = 0;
+        self.title_idle_ticks = 0;
+        return true;
+    }
+
     pub fn tick(self: *State, sample: Input) Effect {
         var input = sample;
         if (self.s2_name_keys != null) {
@@ -433,4 +456,26 @@ test "title gallery stays hidden by default and unlocks 4th menu item on clear d
     _ = unlocked.tick(.{ .down = true });
     try std.testing.expectEqual(@as(usize, 3), unlocked.selection);
     try std.testing.expectEqual(Effect.quit, unlocked.tick(.{ .confirm = true }));
+}
+
+test "retail S2 opening uses its own last frame and waits for a draw" {
+    const std = @import("std");
+    var s2 = State{ .phase = .movie, .movie_stage = .opening, .s2_opening_media = true };
+    try std.testing.expectEqualStrings("s2-opening", s2.currentMovie().id);
+    try std.testing.expect(!s2.finishS2OpeningPresentation(2376)); // too early
+    s2.movie_tick = s2_opening.ticks_60hz - 2;
+    for (0..10) |_| _ = s2.advanceFrame(.{});
+    try std.testing.expect(s2.phase == .movie);
+    try std.testing.expectEqual(@as(u32, 2376), s2.currentMovie().frameAtTick(s2.movie_tick));
+    try std.testing.expect(!s2.finishS2OpeningPresentation(2375));
+    try std.testing.expect(!s2.finishS2OpeningPresentation(2377)); // first disc tail frame
+    try std.testing.expect(s2.finishS2OpeningPresentation(2376));
+    try std.testing.expect(s2.phase == .title);
+    try std.testing.expect(!s2.finishS2OpeningPresentation(2376));
+
+    var s1 = State{ .phase = .movie, .movie_stage = .opening };
+    try std.testing.expectEqualStrings("opening", s1.currentMovie().id);
+    s1.movie_tick = s1.currentMovie().ticks_60hz - 1;
+    _ = s1.advanceFrame(.{});
+    try std.testing.expect(s1.phase == .title);
 }

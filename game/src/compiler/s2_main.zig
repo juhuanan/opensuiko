@@ -86,17 +86,24 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdExportVa01Package(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "export-s2-opening-movie")) {
+        if (args.len != 4) return usage();
+        return cmdExportS2OpeningMovie(init, arena, args[2], args[3]);
+    }
     if (std.mem.eql(u8, args[1], "export-s2-campaign")) {
         if (args.len < 4) return usage();
         var scope_raw: []const u8 = "chapter1";
+        var opening_movie = false;
         var i: usize = 4;
         while (i < args.len) : (i += 1) {
             if (std.mem.eql(u8, args[i], "--scope") and i + 1 < args.len) {
                 scope_raw = args[i + 1];
                 i += 1;
-            }
+            } else if (std.mem.eql(u8, args[i], "--opening-movie")) {
+                opening_movie = true;
+            } else return error.InvalidArguments;
         }
-        return cmdExportS2Campaign(init, arena, args[2], args[3], scope_raw);
+        return cmdExportS2Campaign(init, arena, args[2], args[3], scope_raw, .{ .opening_movie = opening_movie });
     }
     if (std.mem.eql(u8, args[1], "extract-all")) {
         if (args.len < 4) return usage();
@@ -121,7 +128,8 @@ fn usage() !void {
         \\  extract-kdt2 <disc.bin|iso> <out_dir>
         \\  extract-va01-bundle <disc.bin|iso> <out_dir>
         \\  export-va01-package <disc.bin|iso> <out_dir>
-        \\  export-s2-campaign <disc.bin|iso> <out_dir> [--scope opening|chapter1|all|<areas>]
+        \\  export-s2-opening-movie <disc.bin> <new_out_dir>
+        \\  export-s2-campaign <disc.bin|iso> <out_dir> [--scope opening|chapter1|all|<areas>] [--opening-movie]
         \\  extract-all <disc.bin|iso> <out_dir>
         \\
     , .{});
@@ -390,12 +398,25 @@ fn cmdExportVa01Package(init: std.process.Init, arena: std.mem.Allocator, disc_p
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 
+fn cmdExportS2OpeningMovie(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
+    if (id.id != .north_america_1_0) return error.UnqualifiedS2OpeningStream;
+    var out = try openCandidateDir(ctx.io, arena, out_path);
+    defer out.close(ctx.io);
+    try @import("str_package.zig").compileS2Opening(ctx.io, init.gpa, out, &image, 179959, 23820, 2377);
+}
+
 fn cmdExportS2Campaign(
     init: std.process.Init,
     arena: std.mem.Allocator,
     disc_path: []const u8,
     out_path: []const u8,
     scope_raw: []const u8,
+    options: s2_campaign_export.ExportOptions,
 ) !void {
     const ctx = compilerContext(init, arena);
     var image = try disc.resolve(ctx, disc_path);
@@ -406,7 +427,7 @@ fn cmdExportS2Campaign(
 
     var out_dir = try openCandidateDir(ctx.io, arena, out_path);
     defer out_dir.close(ctx.io);
-    const summary = try s2_campaign_export.exportCampaignPackage(ctx.io, init.gpa, arena, &image, entries, id, scope, scope_raw, out_dir);
+    const summary = try s2_campaign_export.exportCampaignPackage(ctx.io, init.gpa, arena, &image, entries, id, scope, scope_raw, out_dir, options);
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 
