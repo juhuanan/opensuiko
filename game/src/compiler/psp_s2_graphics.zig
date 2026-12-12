@@ -207,7 +207,7 @@ pub fn resolvePlayerPortraitClut(char_id: u32, pixels: []const u8, cluts: []cons
     return best_idx;
 }
 
-fn loadMainSlot4Cluts(
+pub fn loadMainSlot4Cluts(
     io: std.Io,
     allocator: std.mem.Allocator,
     iso: *psp_iso.PspIso,
@@ -522,13 +522,40 @@ pub fn exportS2Font(
     };
 }
 
-fn renderTiledPagesPng(
+pub const RgbaImage = struct {
+    width: u32,
+    height: u32,
+    pixels: []rgba_png.Pixel,
+
+    pub fn deinit(self: *RgbaImage, allocator: std.mem.Allocator) void {
+        allocator.free(self.pixels);
+    }
+};
+
+pub fn renderPortraitRgba(
+    allocator: std.mem.Allocator,
+    indices: []const u8,
+    clut: []const u8,
+) ![]rgba_png.Pixel {
+    if (clut.len < clut256_bytes) return error.ClutOutOfBounds;
+    if (indices.len < portrait_bytes) return error.PixelsTooShort;
+    var pal: [256]rgba_png.Pixel = undefined;
+    for (0..256) |i| {
+        const o = i * 4;
+        pal[i] = .{ clut[o], clut[o + 1], clut[o + 2], normalizeAlpha(@intCast(i), clut[o + 3], false) };
+    }
+    const pixels = try allocator.alloc(rgba_png.Pixel, portrait_bytes);
+    for (0..portrait_bytes) |i| pixels[i] = pal[indices[i]];
+    return pixels;
+}
+
+pub fn renderTiledPagesRgba(
     allocator: std.mem.Allocator,
     sec1: []const u8,
     pix_tbl: usize,
     clut_tbl: usize,
     page_count: u32,
-) ![]u8 {
+) !RgbaImage {
     const clut_off = try readU32(sec1, clut_tbl);
     if (@as(usize, clut_off) + clut256_bytes > sec1.len) return error.ClutOutOfBounds;
     const clut = sec1[clut_off .. clut_off + clut256_bytes];
@@ -545,7 +572,7 @@ fn renderTiledPagesPng(
     const out_h: u32 = rows * 128;
 
     const pixels = try allocator.alloc(rgba_png.Pixel, @as(usize, out_w) * out_h);
-    defer allocator.free(pixels);
+    errdefer allocator.free(pixels);
     @memset(pixels, .{ 0, 0, 0, 0 });
 
     for (0..page_count) |pi| {
@@ -560,7 +587,19 @@ fn renderTiledPagesPng(
             for (0..128) |x| dst[x] = pal[src[x]];
         }
     }
-    return rgba_png.encode(allocator, out_w, out_h, pixels);
+    return .{ .width = out_w, .height = out_h, .pixels = pixels };
+}
+
+fn renderTiledPagesPng(
+    allocator: std.mem.Allocator,
+    sec1: []const u8,
+    pix_tbl: usize,
+    clut_tbl: usize,
+    page_count: u32,
+) ![]u8 {
+    var img = try renderTiledPagesRgba(allocator, sec1, pix_tbl, clut_tbl, page_count);
+    defer img.deinit(allocator);
+    return rgba_png.encode(allocator, img.width, img.height, img.pixels);
 }
 
 pub fn exportS2CharactersAndPortraits(

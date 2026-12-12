@@ -8,6 +8,8 @@ const psp_mwo3 = @import("psp_mwo3.zig");
 const psp_package = @import("psp_package.zig");
 const psp_rooms = @import("psp_rooms.zig");
 const psp_s2_graphics = @import("psp_s2_graphics.zig");
+const psp_s2_journey = @import("psp_s2_journey.zig");
+const psp_s2_rooms = @import("psp_s2_rooms.zig");
 const psp_text = @import("psp_text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -105,6 +107,12 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "compile-s2-package")) {
         return cmdExtract(init, arena, iso_path, out_path, .s2_package, extra_args);
     }
+    if (std.mem.eql(u8, cmd, "extract-s2-rooms")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_rooms, extra_args);
+    }
+    if (std.mem.eql(u8, cmd, "export-s2-journey")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s2_journey, extra_args);
+    }
     if (std.mem.eql(u8, cmd, "extract-all")) {
         return cmdExtract(init, arena, iso_path, out_path, .all, extra_args);
     }
@@ -113,7 +121,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() error{InvalidArguments} {
     std.log.err(
-        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|compile-s2|compile-s2-package|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
+        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|extract-s2-rooms|compile-s2|compile-s2-package|export-s2-journey|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--scope opening|all|<areas>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
         .{},
     );
     return error.InvalidArguments;
@@ -292,8 +300,10 @@ const Mode = enum {
     s2_font,
     s2_characters,
     s2_snapshots,
+    s2_rooms,
     s2_all,
     s2_package,
+    s2_journey,
     all,
 };
 
@@ -365,6 +375,31 @@ fn cmdExtract(
         try w.print(
             "package: overlays={d} event_rooms={d} actors={d} vb6_inn={} (price={d}) rooms={d} npcs={d} portraits={d} char_sheets={d} screens={d} world={d} minigames={d} font={d} duels={d} war={d} text={d} bgm={d} sfx={d} movies={d} snapshots={d}\n",
             .{ s.overlays_verified, s.event_rooms, s.total_actors, s.vb6_inn_verified, s.vb6_inn_price, s.rooms_rendered, s.npc_sheets_written, s.portraits_written, s.character_sheets_written, s.screens_written, s.world_minimaps_written, s.minigame_sheets_written, s.font_glyphs, s.duels_written, s.war_images_written, s.text_files_written, s.bgm_tracks_written, s.sfx_wavs_written, s.movies_written, s.event_snapshots },
+        );
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_rooms) {
+        const s = try psp_s2_rooms.exportS2Rooms(init.io, arena, &iso, out_dir, parseAreaFilter(extra));
+        try w.print("s2-rooms: areas={d} rendered={d} PNGs\n", .{ s.areas_processed, s.rooms_rendered });
+        try w.flush();
+        return;
+    }
+    if (mode == .s2_journey) {
+        var scope_raw: []const u8 = "opening";
+        var ei: usize = 0;
+        while (ei < extra.len) : (ei += 1) {
+            if (std.mem.eql(u8, extra[ei], "--scope") and ei + 1 < extra.len) {
+                scope_raw = extra[ei + 1];
+                ei += 1;
+            } else if (std.mem.startsWith(u8, extra[ei], "--scope=")) {
+                scope_raw = extra[ei]["--scope=".len..];
+            }
+        }
+        const s = try psp_s2_journey.exportS2JourneyPackage(init.io, init.gpa, &iso, out_dir, scope_raw);
+        try w.print(
+            "s2-journey: release={s} scope={s} areas={d} rooms={d} events={d} dialogues={d} bgm={d}\n",
+            .{ s.release, s.scope, s.areas_exported, s.rooms_exported, s.events_exported, s.dialogue_lines, s.bgm_tracks },
         );
         try w.flush();
         return;

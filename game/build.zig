@@ -798,6 +798,8 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/psp_text.zig",
         "src/compiler/psp_graphics.zig",
         "src/compiler/psp_s2_graphics.zig",
+        "src/compiler/psp_s2_rooms.zig",
+        "src/compiler/psp_s2_journey.zig",
         "src/compiler/psp_audio.zig",
         "src/compiler/psp_mwo3.zig",
         "src/compiler/psp_rooms.zig",

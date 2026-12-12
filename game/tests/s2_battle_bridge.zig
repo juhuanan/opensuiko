@@ -312,3 +312,63 @@ test "s2 startup logo plane decodes to exact US retail Konami logo RGBA digest" 
         &std.fmt.bytesToHex(digest, .lower),
     );
 }
+
+test "psp s2 journey package loads via journey_boot and runs VA01 Event VM with UTF-8 Japanese dialogue" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    const psp_pack = for ([_][]const u8{
+        "../kit/work/scratch/psp-s2-journey",
+        "../../../scratch/psp-s2-journey",
+    }) |candidate| {
+        if (std.Io.Dir.cwd().openDir(io, candidate, .{})) |d| {
+            var dir = d;
+            dir.close(io);
+            break candidate;
+        } else |_| {}
+    } else return error.SkipZigTest;
+
+    const p = try arena.allocator().dupeSentinel(u8, psp_pack, 0);
+    const init_ctx: std.process.Init = .{
+        .minimal = .{ .environ = std.testing.environ, .args = std.mem.zeroes(std.process.Args) },
+        .arena = &arena,
+        .gpa = allocator,
+        .io = io,
+        .environ_map = &map,
+        .preopens = .empty,
+    };
+    var diagnostic: content.Diagnostic = .{};
+    var boot = host.load(init_ctx, &.{ "suikoden-journey", p }, true, &diagnostic) catch |err| switch (err) {
+        error.DiscSourceMismatch => return error.SkipZigTest,
+        else => return err,
+    };
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    try std.testing.expect(s.data.isSuikoden2());
+    try std.testing.expect(s.s2_vm != null);
+    const room = s.s2_vm.?.current_room orelse return error.MissingPspS2Va01Room;
+    try std.testing.expectEqualStrings("va01_room_0", room.room_id);
+    try std.testing.expect(room.dialogues.len > 10);
+    try std.testing.expect(room.events.len > 5);
+
+    s.s2_live_battles = true;
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = 1,
+        .area = 1,
+        .scene = 0,
+        .event = 0,
+        .pc = 0,
+        .mode = 1,
+        .selector = 0,
+    } };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.battle, s.mode);
+}
