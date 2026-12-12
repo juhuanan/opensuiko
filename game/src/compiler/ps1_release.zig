@@ -424,11 +424,13 @@ pub const vb6_path = "DATA/02_AREA.B/VB6.BIN";
 pub const FilePin = struct { size: usize, sha256: *const [64]u8 };
 
 pub fn vb6Pin(id: Id) FilePin {
-    if (id == .europe) {
-        if (text.active_pal_translation) |tr| return switch (tr) {
-            .german => .{ .size = 458655, .sha256 = "aabaca935dd3f713a9c643a7a36b39775e4e61ad27e49f884d5158d8f3403130" },
-            .spanish => .{ .size = 458655, .sha256 = "831b2c9a8b385c3f553fad1aa84684f2155fe7c57d09688917d4e7ebe3976afa" },
-            .french => .{ .size = 458655, .sha256 = "ce34c1398e861c28822db3d38fe20719a6d4bc1ad9c13dc7a5b38de9b8e8e9c7" },
+    if (!@inComptime()) {
+        if (text.active_pal_translation) |tr| switch (tr) {
+            .german => if (id == .europe) return .{ .size = 458655, .sha256 = "aabaca935dd3f713a9c643a7a36b39775e4e61ad27e49f884d5158d8f3403130" },
+            .spanish => if (id == .europe) return .{ .size = 458655, .sha256 = "831b2c9a8b385c3f553fad1aa84684f2155fe7c57d09688917d4e7ebe3976afa" },
+            .french => if (id == .europe) return .{ .size = 458655, .sha256 = "ce34c1398e861c28822db3d38fe20719a6d4bc1ad9c13dc7a5b38de9b8e8e9c7" },
+            .italian => if (id == .north_america_1_1) return .{ .size = 458655, .sha256 = "d85649d13626473836339fd1287301da5c408c544566b2ed7ff0d81f4d05ff10" },
+            .indonesian => if (id == .north_america_1_0) return .{ .size = 458503, .sha256 = "4ac17d485a625c72d5675e6512a6c50b97baefde563273344dfd3792789662ab" },
         };
     }
     return switch (id) {
@@ -602,10 +604,13 @@ pub const Probe = struct {
         if (self.known()) |retail| return retail;
         if (!image.allow_patched) return recognize(image, self.boot_path, self.boot.file_sha256, self.main.file_sha256);
         if (image.observed_profile) |*cached| return cached;
-        const id = try patchedLayout(self.boot_path, self.boot.body, self.main.body);
+        const allow_pallizzato_italian = std.mem.eql(u8, self.boot_path, "SLES_005.27") and
+            std.mem.eql(u8, &self.boot.file_sha256, "45fd57e2441b1ef32ac260ca0bdda3b87bf30c1098e4f707cb5e2f6850c81488") and
+            std.mem.eql(u8, &self.main.file_sha256, "b9e7ca2dc9361a5252293935f9f44a80febdebef2f2f6113a3114e2af00537d2");
+        const id = try patchedLayout(if (allow_pallizzato_italian) "SLUS_002.92" else self.boot_path, self.boot.body, self.main.body);
         image.observed_boot = self.boot.file_sha256;
         image.observed_main = self.main.file_sha256;
-        image.observed_profile = .{ .id = id, .boot_path = profileFor(id).boot_path, .boot_sha256 = &image.observed_boot, .main_sha256 = &image.observed_main };
+        image.observed_profile = .{ .id = id, .boot_path = self.boot_path, .boot_sha256 = &image.observed_boot, .main_sha256 = &image.observed_main };
         return &image.observed_profile.?;
     }
 };

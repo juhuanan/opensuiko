@@ -6,14 +6,14 @@
 
 const std = @import("std");
 
-pub const PalTranslation = enum { german, spanish, french };
+pub const PalTranslation = enum { german, spanish, french, italian, indonesian };
 pub const BuiltinPalCharmap = struct { id: PalTranslation, spec: Charmap.Spec };
 
 pub threadlocal var active_charmap: ?*const Charmap = null;
 pub threadlocal var active_charmap_spec: ?Charmap.Spec = null;
 pub threadlocal var active_pal_translation: ?PalTranslation = null;
 
-var cached_pal_storage: [3]?Charmap = @splat(null);
+var cached_pal_storage: [5]?Charmap = @splat(null);
 var cached_pal_arena: ?std.heap.ArenaAllocator = null;
 
 const german_glyphs = [_]Charmap.Glyph{
@@ -83,6 +83,141 @@ const french_glyphs = [_]Charmap.Glyph{
     .{ .byte = 0x86, .text = "ô", .uv = .{ 248, 224 } },
 };
 
+// SadNES cITy Italian v1.1: accented font glyphs in SLUS_002.92 + Gufino2's
+// 103 fixed 2-byte DTE pairs stored at DATA/00_INIT/BATTLE.BIN + 0x16730.
+const italian_glyphs = [_]Charmap.Glyph{
+    .{ .byte = 0x50, .text = "i" },
+    .{ .byte = 0x5D, .text = "i" },
+    .{ .byte = 0x5E, .text = "on" },
+    .{ .byte = 0x5F, .text = "·", .uv = .{ 192, 200 } },
+    .{ .byte = 0x60, .text = " " },
+    .{ .byte = 0x61, .text = "I" },
+    .{ .byte = 0x6A, .text = "i" },
+    .{ .byte = 0x6D, .text = "'" },
+    .{ .byte = 0x77, .text = "i" },
+    .{ .byte = 0x78, .text = "on" },
+    .{ .byte = 0x7A, .text = " " },
+    .{ .byte = 0x7B, .text = "I" },
+    .{ .byte = 0x83, .text = "è", .uv = .{ 224, 224 } },
+    .{ .byte = 0x84, .text = "é", .uv = .{ 232, 224 } },
+    .{ .byte = 0x85, .text = "ò", .uv = .{ 240, 224 } },
+    .{ .byte = 0x86, .text = "à", .uv = .{ 248, 224 } },
+    .{ .byte = 0x87, .text = "ù", .uv = .{ 128, 236 } },
+    .{ .byte = 0x88, .text = "È", .uv = .{ 136, 236 } },
+    .{ .byte = 0x89, .text = "É", .uv = .{ 144, 236 } },
+    .{ .byte = 0x8A, .text = "À", .uv = .{ 152, 236 } },
+    .{ .byte = 0x8B, .text = "ì", .uv = .{ 160, 236 } },
+    .{ .byte = 0x8C, .text = "Ò", .uv = .{ 168, 236 } },
+    .{ .byte = 0x8D, .text = "Ù", .uv = .{ 176, 236 } },
+    .{ .byte = 0x8E, .text = "Ì", .uv = .{ 184, 236 } },
+    .{ .byte = 0x8F, .text = "e" },
+    .{ .byte = 0x90, .text = "i " },
+    .{ .byte = 0x91, .text = "e " },
+    .{ .byte = 0x92, .text = "o " },
+    .{ .byte = 0x93, .text = "a " },
+    .{ .byte = 0x94, .text = "er" },
+    .{ .byte = 0x95, .text = "re" },
+    .{ .byte = 0x96, .text = "on" },
+    .{ .byte = 0x97, .text = " d" },
+    .{ .byte = 0x98, .text = " s" },
+    .{ .byte = 0x99, .text = " c" },
+    .{ .byte = 0x9A, .text = "te" },
+    .{ .byte = 0x9B, .text = "to" },
+    .{ .byte = 0x9C, .text = "di" },
+    .{ .byte = 0x9D, .text = ", " },
+    .{ .byte = 0x9E, .text = " p" },
+    .{ .byte = 0x9F, .text = "ra" },
+    .{ .byte = 0xA0, .text = " a" },
+    .{ .byte = 0xA1, .text = "co" },
+    .{ .byte = 0xA2, .text = "no" },
+    .{ .byte = 0xA3, .text = "ar" },
+    .{ .byte = 0xA4, .text = "en" },
+    .{ .byte = 0xA5, .text = "an" },
+    .{ .byte = 0xA6, .text = "n " },
+    .{ .byte = 0xA7, .text = "ta" },
+    .{ .byte = 0xA8, .text = "st" },
+    .{ .byte = 0xA9, .text = ".." },
+    .{ .byte = 0xAA, .text = "at" },
+    .{ .byte = 0xAB, .text = "ia" },
+    .{ .byte = 0xAC, .text = "or" },
+    .{ .byte = 0xAD, .text = "ro" },
+    .{ .byte = 0xAE, .text = "ch" },
+    .{ .byte = 0xAF, .text = "in" },
+    .{ .byte = 0xB0, .text = "ti" },
+    .{ .byte = 0xB1, .text = "es" },
+    .{ .byte = 0xB2, .text = "pe" },
+    .{ .byte = 0xB3, .text = "de" },
+    .{ .byte = 0xB4, .text = " i" },
+    .{ .byte = 0xB5, .text = "nt" },
+    .{ .byte = 0xB6, .text = "al" },
+    .{ .byte = 0xB7, .text = "la" },
+    .{ .byte = 0xB8, .text = "ri" },
+    .{ .byte = 0xB9, .text = "in" },
+    .{ .byte = 0xBA, .text = "os" },
+    .{ .byte = 0xBB, .text = "nd" },
+    .{ .byte = 0xBC, .text = " m" },
+    .{ .byte = 0xBD, .text = "tt" },
+    .{ .byte = 0xBE, .text = "se" },
+    .{ .byte = 0xBF, .text = "he" },
+    .{ .byte = 0xC0, .text = "sa" },
+    .{ .byte = 0xC1, .text = " t" },
+    .{ .byte = 0xC2, .text = "ne" },
+    .{ .byte = 0xC3, .text = "ci" },
+    .{ .byte = 0xC4, .text = " n" },
+    .{ .byte = 0xC5, .text = "o." },
+    .{ .byte = 0xC6, .text = "ma" },
+    .{ .byte = 0xC7, .text = "so" },
+    .{ .byte = 0xC8, .text = "me" },
+    .{ .byte = 0xC9, .text = "le" },
+    .{ .byte = 0xCA, .text = "un" },
+    .{ .byte = 0xCB, .text = "si" },
+    .{ .byte = 0xCC, .text = "mi" },
+    .{ .byte = 0xCD, .text = " l" },
+    .{ .byte = 0xCE, .text = "mo" },
+    .{ .byte = 0xCF, .text = "ll" },
+    .{ .byte = 0xD0, .text = "ve" },
+    .{ .byte = 0xD1, .text = "na" },
+    .{ .byte = 0xD2, .text = "ss" },
+    .{ .byte = 0xD3, .text = "el" },
+    .{ .byte = 0xD4, .text = " v" },
+    .{ .byte = 0xD5, .text = " f" },
+    .{ .byte = 0xD6, .text = "qu" },
+    .{ .byte = 0xD7, .text = "do" },
+    .{ .byte = 0xD8, .text = "am" },
+    .{ .byte = 0xD9, .text = "li" },
+    .{ .byte = 0xDA, .text = "tr" },
+    .{ .byte = 0xDB, .text = "e." },
+    .{ .byte = 0xDC, .text = "et" },
+    .{ .byte = 0xDD, .text = "da" },
+    .{ .byte = 0xDE, .text = " l" },
+    .{ .byte = 0xDF, .text = "po" },
+    .{ .byte = 0xE0, .text = "il" },
+    .{ .byte = 0xE1, .text = "it" },
+    .{ .byte = 0xE2, .text = "ad" },
+    .{ .byte = 0xE3, .text = " u" },
+    .{ .byte = 0xE4, .text = "pr" },
+    .{ .byte = 0xE5, .text = "om" },
+    .{ .byte = 0xE6, .text = "o," },
+    .{ .byte = 0xE7, .text = "mp" },
+    .{ .byte = 0xE8, .text = "vi" },
+    .{ .byte = 0xE9, .text = " q" },
+    .{ .byte = 0xEA, .text = "ol" },
+    .{ .byte = 0xEB, .text = "as" },
+    .{ .byte = 0xEC, .text = "pa" },
+    .{ .byte = 0xED, .text = "lo" },
+    .{ .byte = 0xEE, .text = "ue" },
+    .{ .byte = 0xEF, .text = "ca" },
+    .{ .byte = 0xF0, .text = "im" },
+    .{ .byte = 0xF1, .text = "ai" },
+    .{ .byte = 0xF2, .text = "em" },
+    .{ .byte = 0xF3, .text = "r " },
+    .{ .byte = 0xF4, .text = "vo" },
+    .{ .byte = 0xF5, .text = "tu" },
+    .{ .byte = 0xF6, .text = "nc" },
+};
+
+const indonesian_glyphs = [_]Charmap.Glyph{};
+
 pub fn builtinPalCharmap(boot_sha256: []const u8, main_sha256: []const u8) ?BuiltinPalCharmap {
     if (std.mem.eql(u8, boot_sha256, "016c5a0c0cfa59b6747c021d2093ea435ad488830582704898a0bdf87dc4fa1b") and
         std.mem.eql(u8, main_sha256, "33157d0057c25366a4ae5b22b2502e68bca82232dfc5e7edd4631b117948124a"))
@@ -121,6 +256,34 @@ pub fn builtinPalCharmap(boot_sha256: []const u8, main_sha256: []const u8) ?Buil
                 .boot_sha256 = "3de00f6c191af74fd346d23f4c27c3c465bdc4de163667eca3068f8b34471851",
                 .main_sha256 = "4773cc96ab22e3422618df4ff8529c0b94c79800bf118ccb18498b34bad1dfdf",
                 .glyphs = &french_glyphs,
+            },
+        };
+    }
+    if ((std.mem.eql(u8, boot_sha256, "40ec5003b71d4d903ed80a57c2aa3d54621c881330fa7634ad05d13850dc2173") and
+        std.mem.eql(u8, main_sha256, "6cb7ec121f980da15a881dfd4bf97911737879a72d89eba073b893857ad5f3d4")) or
+        (std.mem.eql(u8, boot_sha256, "45fd57e2441b1ef32ac260ca0bdda3b87bf30c1098e4f707cb5e2f6850c81488") and
+            std.mem.eql(u8, main_sha256, "b9e7ca2dc9361a5252293935f9f44a80febdebef2f2f6113a3114e2af00537d2")))
+    {
+        return .{
+            .id = .italian,
+            .spec = .{
+                .schema = "suikoden-ps1-charmap/1",
+                .boot_sha256 = boot_sha256,
+                .main_sha256 = main_sha256,
+                .glyphs = &italian_glyphs,
+            },
+        };
+    }
+    if (std.mem.eql(u8, boot_sha256, "4e877e1d644a895f4574cab01bef0e308edb1bf60e51964cb7f638beb7c03fbe") and
+        std.mem.eql(u8, main_sha256, "9505f2629074d89f1a7a9808d851519c52c8ad3acf1ced3fc0bdc4594d40bb6b"))
+    {
+        return .{
+            .id = .indonesian,
+            .spec = .{
+                .schema = "suikoden-ps1-charmap/1",
+                .boot_sha256 = "4e877e1d644a895f4574cab01bef0e308edb1bf60e51964cb7f638beb7c03fbe",
+                .main_sha256 = "9505f2629074d89f1a7a9808d851519c52c8ad3acf1ced3fc0bdc4594d40bb6b",
+                .glyphs = &indonesian_glyphs,
             },
         };
     }

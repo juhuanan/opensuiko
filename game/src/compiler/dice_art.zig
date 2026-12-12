@@ -96,7 +96,7 @@ fn checkDigest(bytes: []const u8, expected: []const u8) !void {
 
 fn extract(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, proof: Origin, release: ps1.Id) ![]const u8 {
     const extent = try catalog.findEntry(entries, proof.file);
-    if ((release == .north_america_1_1 and extent.lba != proof.lba) or extent.size != proof.size) return error.InvalidDiceSourceExtent;
+    if ((release == .north_america_1_1 and proof.lba != 0 and extent.lba != proof.lba) or extent.size != proof.size) return error.InvalidDiceSourceExtent;
     const bytes = try image.extract(io, allocator, extent.lba, extent.size);
     try checkDigest(bytes, proof.sha256);
     return bytes;
@@ -114,7 +114,7 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
     const profile = try ps1.identify(io, a, image, entries);
     _ = try ps1.MainLayout.forRelease(profile.id);
     const jp = profile.id.isJapanese();
-    const pal_tr = if (profile.id == .europe) text.active_pal_translation else null;
+    const pal_tr = text.active_pal_translation;
     const vb2_origin: Origin = if (profile.id == .japan_original) .{
         .file = proof.source.file,
         .lba = 0,
@@ -133,6 +133,8 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
             .german => "9780206831ca422d569fc38b4e09a048c43493d263fed31288ad85742fcfcbd5",
             .spanish => "86ddd60bdd349039857ef217f5939cbb1f939cc5406dca5a72437a932a334375",
             .french => "fa3ccb588c0f0fc2eab0c0a60f732c0c70503a1ebd694748f04c44521eb8c939",
+            .italian => "2654d597a92cc788d210620b45a09f442ab399cc33e61e461d7cb5520ca2f30e",
+            .indonesian => "274e6a77e680bb2c6916b895079cb277dab1ef8175755abb430a4adbf985d406",
         },
     } else proof.source;
     const shu_origin: Origin = if (jp) .{
@@ -142,7 +144,7 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
         .sha256 = "4ee3eb5d5114718c72ee0f8cd93d82e3bb69fe9ff0b38660319469bffb502fb3",
     } else proof.portrait_evidence.hero_source;
     const vb2 = try extract(io, a, image, entries, vb2_origin, profile.id);
-    if (profile.id == .north_america_1_1) {
+    if (profile.id == .north_america_1_1 and pal_tr == null) {
         _ = try extract(io, a, image, entries, proof.main_source, profile.id);
     }
     const shu = try extract(io, a, image, entries, shu_origin, profile.id);

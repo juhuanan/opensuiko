@@ -709,7 +709,9 @@ pub fn graphOverlayFacility(data: []const u8, main: []const u8, index: u8, exten
     const extent = graphServiceExtent(data, main, index) orelse return null;
     inline for (.{ "storage", "tablet", "library" }) |name| {
         if (@field(extents, name)) |expected| {
-            if (extent.lba == expected.lba and extent.size == expected.size) return @field(ServiceKind, name);
+            const size_ok = extent.size == expected.size or
+                (std.mem.eql(u8, name, "tablet") and text.active_pal_translation == .italian and extent.size == 141092 and expected.size == 141312);
+            if (extent.lba == expected.lba and size_ok) return @field(ServiceKind, name);
         }
     }
     return null;

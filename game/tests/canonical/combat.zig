@@ -241,10 +241,20 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
             }
         };
         if (spell_tier == null) spell_tier = strongestDamageSpellTier(combat, late_encounter or region_d or region_e or region_f);
-        if ((!late_encounter or palace_guards or moravia) and spell_tier == null and std.mem.eql(u8, rune.id, "soul_eater")) {
-            if (rune.spells[0]) |index| if (combat.canSelectSpell(index)) {
-                spell_tier = 0;
-            };
+        if (spell_tier == null and std.mem.eql(u8, rune.id, "soul_eater")) {
+            const stranded_vs_mortal = combat.firstAttackTarget(combat.actor) == null and for (0..combat.enemyCount()) |slot| {
+                if (combat.enemy_hp[slot] > 0 and !(combat.enemy(slot).death_immune orelse false)) break true;
+            } else false;
+            if (!late_encounter or palace_guards or moravia or stranded_vs_mortal) {
+                if (rune.spells[0]) |index| if (combat.canSelectSpell(index)) {
+                    spell_tier = 0;
+                };
+                if (spell_tier == null and stranded_vs_mortal) {
+                    if (rune.spells[2]) |index| if (combat.canSelectSpell(index)) {
+                        spell_tier = 2;
+                    };
+                }
+            }
         }
         if (group_spell != null and !((pirates or golden_hydra) and spell_tier == 3)) spell_tier = group_spell;
         if (golden_hydra and (std.mem.eql(u8, rune.id, "fire") or std.mem.eql(u8, rune.id, "rage"))) {

@@ -219,6 +219,8 @@ pub fn decode(allocator: Allocator, overlay: source.Overlay) !Fields {
         .german => "\x35\x1f\x1d\x1d\xd7\x14\xd7\xba\xdb\xc7\xe2\xbd",
         .spanish => "\x3e\x94\x91\x92\x83\x95\x10\x86\x87\x8e\x10\x31\x87\x90\x87\x94\x83\x8e",
         .french => "\x31\x22\x1f\x25\x20\x15\x10\x2d\x1f\x1d\x1d\x11\x1e\x14\x11\x1e\x24",
+        .italian => "\x3d\x21\x25\x11\x14\x22\x11\x10\x14\x15\x1c\x10\x2d\x1f\x1d\x11\x1e\x14\x11\x1e\x24\x15",
+        .indonesian => "\x3e\x19\x1d\x10\x35\x1f\x1d\x11\x1e\x14\x11\x1e",
     } else roster_anchor;
     const first = std.mem.indexOf(u8, raw, active_roster_anchor) orelse return error.WarRosterAnchorMissing;
     var fields: Fields = undefined;
@@ -235,6 +237,8 @@ pub fn decode(allocator: Allocator, overlay: source.Overlay) !Fields {
             .german => "\x3d\x13\x18\x11\xce\x1e\xda\x22",
             .spanish => "\x2e\x83\x96\x91\x95",
             .french => "\x3c\x11\x20\x20\x1f\x22\x24",
+            .italian => "\x3c\x19\x23\x25\x1c\xa7\xb0",
+            .indonesian => "\x32\x11\x23\x19\x1c",
         };
         const ui0_off = std.mem.indexOf(u8, raw, ui0_anchor) orelse return error.WarUiAnchorMissing;
         const deltas = [_]usize{ 0x00, 0x08, 0x10, 0x20, 0x30, 0x44, 0x54 };

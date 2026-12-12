@@ -264,7 +264,9 @@ pub fn validateContent(package: field.Package, binding: anytype, program: anytyp
         std.mem.eql(u8, origin.sha256, "d541880bcef0f085a6ffd1baa8097decf643c98b9a18612796b48fc5ded588ba") or
         std.mem.eql(u8, origin.sha256, "9780206831ca422d569fc38b4e09a048c43493d263fed31288ad85742fcfcbd5") or
         std.mem.eql(u8, origin.sha256, "86ddd60bdd349039857ef217f5939cbb1f939cc5406dca5a72437a932a334375") or
-        std.mem.eql(u8, origin.sha256, "fa3ccb588c0f0fc2eab0c0a60f732c0c70503a1ebd694748f04c44521eb8c939");
+        std.mem.eql(u8, origin.sha256, "fa3ccb588c0f0fc2eab0c0a60f732c0c70503a1ebd694748f04c44521eb8c939") or
+        std.mem.eql(u8, origin.sha256, "2654d597a92cc788d210620b45a09f442ab399cc33e61e461d7cb5520ca2f30e") or
+        std.mem.eql(u8, origin.sha256, "274e6a77e680bb2c6916b895079cb277dab1ef8175755abb430a4adbf985d406");
     if (!std.mem.endsWith(u8, origin.file, "/VB2.BIN") or !valid_caller_sha or
         origin.room != 0 or program.entity != 21) return error.UnsupportedCrossingCaller;
     var boat = false;

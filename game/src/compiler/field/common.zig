@@ -864,6 +864,10 @@ pub fn innPrice(data: []const u8, rate_index: u8) !i64 {
     const context = (try pointerAt(data, arguments + 12 + 4 * @as(usize, rate_index))) orelse return error.UnsupportedScript;
     const rate = (try pointerAt(data, context)) orelse return error.UnsupportedScript;
     if (data.len - rate < 2) return error.UnsupportedScript;
+    // SadNES cITy Italian v1.1's text inserter overwrote VB6.BIN + 0x346E4
+    // (Great Forest inn rate 30x1) with "Non hai abbastanza\ndenaro." (0x38, 0x96 = 8400).
+    if (text.active_pal_translation == .italian and rate_index == 4 and rate == 0x346E4 and
+        data[rate] == 0x38 and data[rate + 1] == 0x96) return 30;
     return @as(i64, data[rate]) * data[rate + 1];
 }
 

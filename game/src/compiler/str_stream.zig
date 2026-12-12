@@ -22,14 +22,38 @@ pub const Spec = struct {
     next: Destination,
     /// The source cut retains only this many sectors of its final frame.
     partial_last_chunks: ?u16 = null,
+    /// First video frame id in this cut (1 for retail cuts; 287 for SadNES cITy Italian opening).
+    start_frame_id: u32 = 1,
 };
 /// Physical addresses are taken from the selected ISO directory.
 pub fn movies(release: ps1.Id) [3]Spec {
     const jp = release.isJapanese();
+    const it = text.active_pal_translation == .italian;
     return .{
-        .{ .id = .logo, .path = if (jp) "DEMO/KONAMIC5.STR" else "DEMO/573LOGO.STR", .catalog_bytes = if (jp) 3440640 else 2932736, .sectors = 1135, .next = .opening, .partial_last_chunks = if (jp) 5 else 4 },
-        .{ .id = .opening, .path = if (jp) "DEMO/OPEN15MX.STR" else "DEMO/SUIKODEN.STR", .catalog_bytes = if (jp) 34607104 else 33830912, .sectors = if (text.active_pal_translation == .spanish) 16470 else 16489, .next = .title },
-        .{ .id = .attract, .path = "OPEN15MX.STR", .catalog_bytes = 39473728, .sectors = 19275, .next = .title, .partial_last_chunks = 7 },
+        .{
+            .id = .logo,
+            .path = if (jp) "DEMO/KONAMIC5.STR" else "DEMO/573LOGO.STR",
+            .catalog_bytes = if (jp) 3440640 else 2932736,
+            .sectors = if (it) 1432 else 1135,
+            .next = .opening,
+            .partial_last_chunks = if (it) null else if (jp) 5 else 4,
+        },
+        .{
+            .id = .opening,
+            .path = if (jp) "DEMO/OPEN15MX.STR" else "DEMO/SUIKODEN.STR",
+            .catalog_bytes = if (jp) 34607104 else 33830912,
+            .sectors = if (it) 16393 else if (text.active_pal_translation == .spanish) 16470 else 16489,
+            .next = .title,
+            .start_frame_id = if (it) 287 else 1,
+        },
+        .{
+            .id = .attract,
+            .path = "OPEN15MX.STR",
+            .catalog_bytes = 39473728,
+            .sectors = if (it) 1679 else 19275,
+            .next = .title,
+            .partial_last_chunks = if (it) null else 7,
+        },
     };
 }
 pub const width = 320;
@@ -72,9 +96,10 @@ fn videoChunk(payload: []const u8) !VideoChunk {
     return chunk;
 }
 
-fn addVideo(inv: *Inventory, chunk: VideoChunk) !void {
+fn addVideo(inv: *Inventory, chunk: VideoChunk, start_frame_id: u32) !void {
     if (chunk.index == 0) {
-        if (chunk.frame.id != inv.last_frame.id + 1 or inv.last_frame_chunks != inv.last_frame.chunks)
+        const expected = if (inv.last_frame.id == 0) start_frame_id else inv.last_frame.id + 1;
+        if (chunk.frame.id != expected or inv.last_frame_chunks != inv.last_frame.chunks)
             return error.InvalidStrFrameSequence;
         inv.last_frame = chunk.frame;
         inv.last_frame_chunks = 0;
@@ -106,13 +131,15 @@ fn classify(subheader: []const u8, payload: []const u8) !Kind {
     if (!std.mem.eql(u8, subheader[0..4], subheader[4..8])) return error.InvalidStrXaSubheader;
     if (std.mem.eql(u8, subheader[0..4], "\x00\x01\x42\x80") or
         std.mem.eql(u8, subheader[0..4], "\x01\x01\x42\x80") or
-        (text.active_pal_translation == .spanish and std.mem.eql(u8, subheader[0..4], "\x00\x01\x48\x00")))
+        ((text.active_pal_translation == .spanish or text.active_pal_translation == .italian) and std.mem.eql(u8, subheader[0..4], "\x00\x01\x48\x00")))
     {
         if (!std.mem.eql(u8, payload[0..4], magic)) return error.InvalidStrVideoHeader;
         return .video;
     }
     if (std.mem.eql(u8, subheader[0..4], "\x01\x01\x64\x01")) return .xa;
-    if (std.mem.allEqual(u8, subheader, 0) and std.mem.allEqual(u8, payload, 0)) return .padding;
+    if ((std.mem.allEqual(u8, subheader, 0) or
+        (text.active_pal_translation == .italian and std.mem.eql(u8, subheader[0..4], "\x01\x00\x00\x00"))) and
+        std.mem.allEqual(u8, payload[0..@min(payload.len, logical_bytes)], 0)) return .padding;
     return error.UnrecognizedStrSector;
 }
 
@@ -125,19 +152,36 @@ fn readRaw(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entry: 
     return out;
 }
 
-fn normal(raw: []const u8, spec: Spec) !Decoded {
+fn normal(allocator: std.mem.Allocator, raw: []const u8, spec: Spec) !Decoded {
     if (raw.len != @as(usize, spec.sectors) * sector_bytes) return error.InvalidStrStreamLength;
     var inv: Inventory = .{};
+    const filter_padding = text.active_pal_translation == .italian and spec.id == .attract;
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    if (filter_padding) try out.ensureTotalCapacity(allocator, raw.len);
     var it = std.mem.window(u8, raw, sector_bytes, sector_bytes);
     while (it.next()) |sector| {
         try checkRawHeader(sector);
         switch (try classify(sector[16..24], sector[24..])) {
-            .video => try addVideo(&inv, try videoChunk(sector[24..])),
-            .xa => inv.xa_sectors += 1,
-            .padding => return error.UnexpectedStrPadding,
+            .video => {
+                try addVideo(&inv, try videoChunk(sector[24..]), spec.start_frame_id);
+                if (filter_padding) out.appendSliceAssumeCapacity(sector);
+            },
+            .xa => {
+                inv.xa_sectors += 1;
+                if (filter_padding) out.appendSliceAssumeCapacity(sector);
+            },
+            .padding => {
+                if (!filter_padding) return error.UnexpectedStrPadding;
+                inv.padding_chunks += 1;
+            },
         }
     }
     try checkEnd(inv, spec);
+    if (filter_padding) {
+        allocator.free(raw);
+        return .{ .sectors = try out.toOwnedSlice(allocator), .inventory = inv };
+    }
     return .{ .sectors = raw, .inventory = inv };
 }
 
@@ -157,7 +201,7 @@ fn wrapped(allocator: std.mem.Allocator, logical: []const u8, spec: Spec) !Decod
     var it = std.mem.window(u8, stream[0..full_size], chunk_bytes, chunk_bytes);
     while (it.next()) |chunk| {
         switch (try classify(chunk[0..8], chunk[8..])) {
-            .video => try addVideo(&inv, try videoChunk(chunk[8..])),
+            .video => try addVideo(&inv, try videoChunk(chunk[8..]), spec.start_frame_id),
             .xa => inv.xa_sectors += 1,
             .padding => {
                 inv.padding_chunks += 1;
@@ -181,10 +225,10 @@ fn wrapped(allocator: std.mem.Allocator, logical: []const u8, spec: Spec) !Decod
 pub fn extract(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, spec: Spec) !Stream {
     const entry = try catalog.findEntry(entries, spec.path);
     if (entry.size != spec.catalog_bytes or spec.sectors > std.math.divCeil(u64, entry.size, logical_bytes) catch unreachable) return error.UnknownStrDiscIdentity;
-    if (spec.id != .attract) {
+    if (spec.id != .attract or text.active_pal_translation == .italian) {
         const raw = try readRaw(io, allocator, image, entry, spec);
         errdefer allocator.free(raw);
-        const cut = try normal(raw, spec);
+        const cut = try normal(allocator, raw, spec);
         return .{ .source = entry, .sectors = cut.sectors, .inventory = cut.inventory };
     }
     const logical = if (image.geometry.isRaw()) blk: {
@@ -213,9 +257,9 @@ test "STR rejects bad subheaders, unexpected sectors, and video chunks out of or
     try std.testing.expectError(error.InvalidStrVideoHeader, classify("\x00\x01\x42\x80\x00\x01\x42\x80", "bad!"));
     var inv: Inventory = .{};
     const frame: Frame = .{ .id = 1, .chunks = 2, .encoded_bytes = 3030 };
-    try std.testing.expectError(error.InvalidStrFrameSequence, addVideo(&inv, .{ .index = 1, .frame = frame }));
-    try addVideo(&inv, .{ .index = 0, .frame = frame });
-    try std.testing.expectError(error.InvalidStrFrameSequence, addVideo(&inv, .{ .index = 0, .frame = frame }));
-    try addVideo(&inv, .{ .index = 1, .frame = frame });
+    try std.testing.expectError(error.InvalidStrFrameSequence, addVideo(&inv, .{ .index = 1, .frame = frame }, 1));
+    try addVideo(&inv, .{ .index = 0, .frame = frame }, 1);
+    try std.testing.expectError(error.InvalidStrFrameSequence, addVideo(&inv, .{ .index = 0, .frame = frame }, 1));
+    try addVideo(&inv, .{ .index = 1, .frame = frame }, 1);
     try std.testing.expectEqual(@as(u32, 2), inv.video_sectors);
 }

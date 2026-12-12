@@ -352,21 +352,28 @@ fn collectPalLocalized(
     azukari: []const u8,
     duel: []const u8,
     war: []const u8,
+    id: ps1.Id,
 ) ![]const Label {
-    const shift: u32 = 0x34;
+    const layout = try ps1.MainLayout.forRelease(id);
     var b: Builder = .{ .allocator = allocator };
 
-    // Title menu and name-entry confirm (SLES_005.27).
-    const title_lines = try splitLines(2, try decodePalBootAt(allocator, boot_body, 0x80042B48));
+    // Title menu and name-entry confirm (SLES_005.27 / SLUS_002.92).
+    const boot_title_va: u32 = switch (id) {
+        .europe => 0x80042B48,
+        .north_america_1_1 => 0x80042490,
+        .north_america_1_0 => 0x800459CC,
+        else => return error.UnsupportedWesternLabelRelease,
+    };
+    const title_lines = try splitLines(2, try decodePalBootAt(allocator, boot_body, boot_title_va));
     try b.add(.menu, "New game", title_lines[0]);
     try b.add(.menu, "New Game", title_lines[0]);
     try b.add(.menu, "Continue game", title_lines[1]);
     try b.add(.menu, "Continue", title_lines[1]);
-    const name_footer = try splitLines(3, try decodePalBootAt(allocator, boot_body, 0x80042739));
+    const name_footer = try splitLines(3, try decodePalBootAt(allocator, boot_body, boot_title_va - 0x40F));
     try b.add(.menu, "START", name_footer[2]);
 
     // Pause menu (6 pointers).
-    const pause = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016A734 + shift, 6);
+    const pause = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016A734), 6);
     try b.add(.menu, "item", pause[0]);
     try b.add(.menu, "strength", pause[1]);
     try b.add(.menu, "Strength", pause[1]);
@@ -379,23 +386,23 @@ fn collectPalLocalized(
     try b.add(.menu, "Setup", pause[5]);
 
     // Item actions: Use, Give, Discard.
-    const item_act = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016A770 + shift, 3);
+    const item_act = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016A770), 3);
     try b.add(.menu, "Use", item_act[0]);
     try b.add(.menu, "Give", item_act[1]);
     try b.add(.menu, "Discard", item_act[2]);
 
     // Equipment slots.
-    const equip = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016A900 + shift, 5);
+    const equip = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016A900), 5);
     try b.add(.menu, "Head", equip[0]);
     try b.add(.menu, "Body", equip[1]);
     try b.add(.menu, "Shield", equip[2]);
     try b.add(.menu, "Accessory 1", equip[3]);
     try b.add(.menu, "Accessory 2", equip[4]);
-    try b.add(.menu, "None", try palMipsString(allocator, main_body, 0x800CF4D0));
-    try b.add(.menu, "bits", try palMipsString(allocator, main_body, 0x800D5A84));
+    try b.add(.menu, "None", try palMipsString(allocator, main_body, layout.shopCode(0x800CF468)));
+    try b.add(.menu, "bits", try palMipsString(allocator, main_body, layout.shopCode(0x800D5A1C)));
 
-    // Stat abbreviations (15-entry pointer table at 0x8017194C + 0x34).
-    const stats = try decodePalTable(allocator, main_body, catalog.main_base, 0x8017194C + shift, 12);
+    // Stat abbreviations (15-entry pointer table at NA 1.1 0x8017194C).
+    const stats = try decodePalTable(allocator, main_body, catalog.main_base, layout.lateData(0x8017194C), 12);
     try b.add(.menu, "PWR", stats[0]);
     try b.add(.menu, "SKL", stats[1]);
     try b.add(.menu, "DEF", stats[2]);
@@ -409,7 +416,7 @@ fn collectPalLocalized(
     try b.add(.menu, "EXP", stats[11]);
 
     // Item overload prompt and actions.
-    const overload = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016B2F8 + shift, 12);
+    const overload = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016B2F8), 12);
     try b.add(.menu, "Overloaded", try singleLine(allocator, overload[0]));
     try b.add(.menu, "Gave up on", try singleLine(allocator, overload[2]));
     try b.add(.menu, "Choose item to discard", try singleLine(allocator, overload[3]));
@@ -420,44 +427,44 @@ fn collectPalLocalized(
     try b.add(.menu, "Don't give up", try singleLine(allocator, overload[11]));
 
     // Battle outcome / bribe / escape notices.
-    try b.add(.menu, "Obtained", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800E9104)));
-    try b.add(.menu, "Escape blocked", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800EE384)));
-    try b.add(.menu, "Paid", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800EE554)));
-    try b.add(.menu, "You failed to make a deal", try singleLine(allocator, try palMipsString(allocator, main_body, 0x800EE528)));
+    try b.add(.menu, "Obtained", try singleLine(allocator, try palMipsString(allocator, main_body, layout.battleCode(0x800E909C))));
+    try b.add(.menu, "Escape blocked", try singleLine(allocator, try palMipsString(allocator, main_body, layout.battleCode(0x800EE31C))));
+    try b.add(.menu, "Paid", try singleLine(allocator, try palMipsString(allocator, main_body, layout.battleCode(0x800EE4EC))));
+    try b.add(.menu, "You failed to make a deal", try singleLine(allocator, try palMipsString(allocator, main_body, layout.battleCode(0x800EE4C0))));
 
     // Shop actions.
-    const shop = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016AE8C + shift, 3);
+    const shop = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016AE8C), 3);
     try b.add(.menu, "Buy", shop[0]);
     try b.add(.menu, "Sell", shop[1]);
     try b.add(.menu, "End", shop[2]);
 
     // Yes / No confirmations.
-    const yes_no = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016AEA0 + shift, 2);
+    const yes_no = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016AEA0), 2);
     try b.add(.menu, "Yes", yes_no[0]);
     try b.add(.menu, "No", yes_no[1]);
 
     // Blacksmith actions.
-    const smith = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016AFE8 + shift, 3);
+    const smith = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016AFE8), 3);
     try b.add(.menu, "Sharpen", smith[0]);
     try b.add(.menu, "Rune fragment", smith[1]);
 
     // Rune master actions.
-    const rune_m = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016B160 + shift, 3);
+    const rune_m = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016B160), 3);
     try b.add(.menu, "Attach crystal", rune_m[0]);
     try b.add(.menu, "Remove rune", rune_m[1]);
     try b.add(.menu, "Remove", rune_m[1]);
 
     // Appraiser actions.
-    const appr = try decodePalTable(allocator, main_body, catalog.main_base, 0x8016B21C + shift, 3);
+    const appr = try decodePalTable(allocator, main_body, catalog.main_base, layout.data(0x8016B21C), 3);
     try b.add(.menu, "Appraise", appr[0]);
 
-    // Battle party menu and 5-command block (via PAL MAIN.EXE MIPS address pairs).
-    try b.add(.menu, "Fight", try palMipsString(allocator, main_body, 0x800EF0A0));
-    try b.add(.menu, "Let go", try palMipsString(allocator, main_body, 0x800EF0C0));
-    try b.add(.menu, "Run", try palMipsString(allocator, main_body, 0x800EF104));
-    try b.add(.menu, "Bribe", try palMipsString(allocator, main_body, 0x800EF128));
-    try b.add(.menu, "Free Will", try palMipsString(allocator, main_body, 0x800EF14C));
-    const b_cmds = try splitLines(5, try palMipsString(allocator, main_body, 0x800EF400));
+    // Battle party menu and 5-command block (via MAIN.EXE MIPS address pairs).
+    try b.add(.menu, "Fight", try palMipsString(allocator, main_body, layout.battleCode(0x800EF038)));
+    try b.add(.menu, "Let go", try palMipsString(allocator, main_body, layout.battleCode(0x800EF058)));
+    try b.add(.menu, "Run", try palMipsString(allocator, main_body, layout.battleCode(0x800EF09C)));
+    try b.add(.menu, "Bribe", try palMipsString(allocator, main_body, layout.battleCode(0x800EF0C0)));
+    try b.add(.menu, "Free Will", try palMipsString(allocator, main_body, layout.battleCode(0x800EF0E4)));
+    const b_cmds = try splitLines(5, try palMipsString(allocator, main_body, layout.battleCode(0x800EF398)));
     try b.add(.menu, "Attack", b_cmds[0]);
     try b.add(.menu, "Defend", b_cmds[1]);
     try b.add(.menu, "Rune", b_cmds[2]);
@@ -465,7 +472,8 @@ fn collectPalLocalized(
     try b.add(.menu, "Unite", b_cmds[4]);
 
     // Storage (AZUKARI.BIN).
-    const azu = try decodePalTable(allocator, azukari, overlay_base, overlay_base + 0x5778, 4);
+    const azu_off: u32 = if (id == .north_america_1_0) 0x5724 else 0x5778;
+    const azu = try decodePalTable(allocator, azukari, overlay_base, overlay_base + azu_off, 4);
     try b.add(.menu, "Deposit", azu[0]);
     try b.add(.menu, "Withdraw", azu[1]);
 
@@ -496,7 +504,7 @@ pub fn compile(
     field_events_bytes: []const u8,
 ) !?Translation {
     const is_jp = exe.profile.id.isJapanese();
-    const is_pal_localized = exe.profile.id == .europe and text.active_pal_translation != null;
+    const is_pal_localized = text.active_pal_translation != null;
     if (!is_jp and !is_pal_localized) return null;
 
     const azukari = try readDiscFile(io, allocator, image, entries, azukari_path);
@@ -506,7 +514,7 @@ pub fn compile(
     const labels = if (is_jp)
         try collectJapanese(allocator, exe.boot.body, exe.main.body, azukari, duel, war, exe.profile.id)
     else
-        try collectPalLocalized(allocator, exe.boot.body, exe.main.body, azukari, duel, war);
+        try collectPalLocalized(allocator, exe.boot.body, exe.main.body, azukari, duel, war, exe.profile.id);
 
     const field_sha = try allocator.dupe(u8, &catalog.sha256Hex(field_events_bytes));
     const main_sha = try allocator.dupe(u8, &exe.main.file_sha256);

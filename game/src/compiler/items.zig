@@ -644,7 +644,9 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, ent
     defer input.deinit(allocator);
     const layout = try Layout.forRelease(input.report.release);
     const entry = try catalog.findEntry(entries, battle_path);
-    const valid_battle_size = entry.size == battle_size or (text.active_pal_translation == .german and entry.size == 92160);
+    const valid_battle_size = entry.size == battle_size or
+        (text.active_pal_translation == .german and entry.size == 92160) or
+        (text.active_pal_translation == .italian and entry.size == 92158);
     if (!valid_battle_size) return error.SourceSizeMismatch;
     const battle: ps1.SourceFile = .{ .entry = entry, .data = try image.extract(io, allocator, entry.lba, entry.size) };
     defer allocator.free(battle.data);

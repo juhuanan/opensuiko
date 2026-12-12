@@ -60,7 +60,7 @@ fn finish(allocator: std.mem.Allocator, out: *std.ArrayList(u8), consumed: usize
 /// Shared core. `strict = false` (exploratory candidate scanning only)
 /// stops at a mid-token shortage and returns the partial output; production
 /// callers always use the strict entry points.
-fn decodeImpl(allocator: std.mem.Allocator, payload: []const u8, strict: bool) (Error || std.mem.Allocator.Error)!Decoded {
+fn decodeImpl(allocator: std.mem.Allocator, payload: []const u8, strict: bool, rle_zero_runs: bool) (Error || std.mem.Allocator.Error)!Decoded {
     const n = payload.len;
     var hist: [hist_size]u8 = @splat(0);
     var hpos: usize = hist_start;
@@ -100,6 +100,12 @@ fn decodeImpl(allocator: std.mem.Allocator, payload: []const u8, strict: bool) (
                 const length: usize = @as(usize, (t0 & 0x30) >> 4) + 2;
                 const offset: usize = (hpos -% (t0 & 0x0F)) & 0x3FF;
                 try copyMatch(allocator, &out, &hist, &hpos, offset, length);
+            } else if (rle_zero_runs) {
+                // SadNES cITy Italian RLE extension (MAIN.EXE 0x80168300..0x801683F0):
+                // when bit 31 of the container length header is set, control >= 0xC0
+                // emits (t0 & 0x3F) + 2 zero bytes without updating the history ring.
+                const length: usize = @as(usize, t0 & 0x3F) + 2;
+                try out.appendNTimes(allocator, 0, length);
             } else {
                 // LITERAL RUN: (t0&0x3F)+8 fresh input bytes (not RLE).
                 const length: usize = @as(usize, t0 & 0x3F) + 8;
@@ -153,14 +159,23 @@ fn copyMatch(allocator: std.mem.Allocator, out: *std.ArrayList(u8), hist: []u8, 
 /// `error.Truncation` if the stream ends mid-token; a well-formed blob
 /// consumes 100% of the input.
 pub fn decode(allocator: std.mem.Allocator, payload: []const u8) (Error || std.mem.Allocator.Error)!Decoded {
-    return decodeImpl(allocator, payload, true);
+    return decodeImpl(allocator, payload, true, false);
 }
 
 /// Decode `payload`, requiring 100% input consumption. Streams ending at a
 /// token boundary with flag bits remaining stop cleanly. Production asset
 /// code must use this entry point.
 pub fn decodeStrict(allocator: std.mem.Allocator, payload: []const u8) (Error || std.mem.Allocator.Error)![]u8 {
-    const decoded = try decodeImpl(allocator, payload, true);
+    const decoded = try decodeImpl(allocator, payload, true, false);
+    if (decoded.consumed != payload.len) {
+        allocator.free(decoded.output);
+        return error.TrailingBytes;
+    }
+    return decoded.output;
+}
+
+fn decodeStrictRle(allocator: std.mem.Allocator, payload: []const u8) (Error || std.mem.Allocator.Error)![]u8 {
+    const decoded = try decodeImpl(allocator, payload, true, true);
     if (decoded.consumed != payload.len) {
         allocator.free(decoded.output);
         return error.TrailingBytes;
@@ -230,11 +245,16 @@ fn decodeTwistedPhoenix(allocator: std.mem.Allocator, blob: []const u8, offset: 
 /// consumption of that region. Returns output and `4 + comp_len`.
 pub fn decodeContainer(allocator: std.mem.Allocator, blob: []const u8, offset: usize) (Error || std.mem.Allocator.Error)!Container {
     if (offset + 4 > blob.len) return error.Truncation;
-    const comp_len: usize = std.mem.readInt(u32, blob[offset..][0..4], .little);
-    if (comp_len == 0x00408000) return decodeTwistedPhoenix(allocator, blob, offset);
+    const raw_header = std.mem.readInt(u32, blob[offset..][0..4], .little);
+    if (raw_header == 0x00408000) return decodeTwistedPhoenix(allocator, blob, offset);
+    const rle_zero_runs = (raw_header & 0x80000000) != 0;
+    const comp_len: usize = raw_header & 0x7FFFFFFF;
     const start = offset + 4;
     if (start + comp_len > blob.len) return error.Truncation;
-    const output = try decodeStrict(allocator, blob[start .. start + comp_len]);
+    const output = if (rle_zero_runs)
+        try decodeStrictRle(allocator, blob[start .. start + comp_len])
+    else
+        try decodeStrict(allocator, blob[start .. start + comp_len]);
     return .{ .output = output, .used = 4 + comp_len };
 }
 
@@ -361,4 +381,14 @@ test "container with trailing bytes raises TrailingBytes" {
     blob[7] = 0xBB;
     blob[8] = 0xCC;
     try std.testing.expectError(error.TrailingBytes, decodeContainerStrict(std.testing.allocator, &blob));
+}
+
+test "SadNES cITy bit-31 RLE-LZSS container emits zero runs without modifying history" {
+    const allocator = std.testing.allocator;
+    // Header: bit 31 set | payload length 5.
+    // Flag byte 0x06 (bits: 0=lit, 1=ctrl 0xC0 -> 2 zeros, 2=ctrl 0xC2 -> 4 zeros, 3=lit).
+    const blob = [_]u8{ 0x05, 0x00, 0x00, 0x80, 0x06, 0xAA, 0xC0, 0xC2, 0xBB };
+    const decoded = try decodeContainerStrict(allocator, &blob);
+    defer allocator.free(decoded);
+    try std.testing.expectEqualSlices(u8, &.{ 0xAA, 0, 0, 0, 0, 0, 0, 0xBB }, decoded);
 }

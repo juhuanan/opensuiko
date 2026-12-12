@@ -170,7 +170,7 @@ pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.
         try scratch.writeFile(io, .{ .sub_path = "movie.str", .data = stream.sectors });
         allocator.free(try ffmpeg(allocator, io, scratch, &video_args));
         allocator.free(try ffmpeg(allocator, io, scratch, &audio_args));
-        const frames = stream.inventory.last_frame.id - @as(u32, if (spec.partial_last_chunks != null) 1 else 0);
+        const frames = (stream.inventory.last_frame.id - spec.start_frame_id + 1) - @as(u32, if (spec.partial_last_chunks != null) 1 else 0);
         const basename = @tagName(spec.id);
         const video_path = try std.fmt.allocPrint(allocator, "video/{s}.sjv", .{basename});
         const audio_path = try std.fmt.allocPrint(allocator, "video/{s}.wav", .{basename});
