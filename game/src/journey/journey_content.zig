@@ -113,6 +113,54 @@ pub fn checkS2OpeningMovie(allocator: std.mem.Allocator, io: std.Io, directory: 
     }
 }
 
+pub const s2_startup_logo_path = "startup_logo.zon";
+pub const s2_logo_plane_path = "startup_logo.psx15";
+pub const s2_logo_width = 320;
+pub const s2_logo_height = 240;
+pub const s2_logo_plane_bytes = s2_logo_width * s2_logo_height * 2;
+
+pub fn checkS2StartupLogo(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !void {
+    const Manifest = struct {
+        schema: []const u8,
+        width: u16,
+        height: u16,
+        plane_path: []const u8,
+        plane_sha256: []const u8,
+    };
+    const path = s2_startup_logo_path;
+    const bytes = try read(allocator, io, directory, path, 4096, diagnostic);
+    defer allocator.free(bytes);
+    const manifest = zon_load.parseFromSlice(Manifest, allocator, bytes, .{}) catch |err| return diagnostic.record(path, err);
+    defer manifest.deinit();
+    const v = manifest.value;
+    if (!std.mem.eql(u8, v.schema, "suikoden2-startup-logo/1") or v.width != s2_logo_width or v.height != s2_logo_height or
+        !std.mem.eql(u8, v.plane_path, s2_logo_plane_path))
+        return diagnostic.record(path, error.InvalidS2StartupLogoManifest);
+    const file = directory.openFile(io, s2_logo_plane_path, .{}) catch |err| return diagnostic.record(s2_logo_plane_path, err);
+    defer file.close(io);
+    const len = file.length(io) catch |err| return diagnostic.record(s2_logo_plane_path, err);
+    if (len != s2_logo_plane_bytes) return diagnostic.record(s2_logo_plane_path, error.InvalidS2StartupLogoPlane);
+    const actual = @import("journey_manifest").hashFile(directory, io, s2_logo_plane_path) catch |err| return diagnostic.record(s2_logo_plane_path, err);
+    if (!std.mem.eql(u8, &actual, v.plane_sha256)) return diagnostic.record(s2_logo_plane_path, error.S2StartupLogoHashMismatch);
+}
+
+fn expand5(v: u5) u8 {
+    const n: u8 = v;
+    return (n << 3) | (n >> 2);
+}
+
+pub fn loadS2StartupLogoRgba(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir) ![]u8 {
+    const plane = try directory.readFileAlloc(io, s2_logo_plane_path, allocator, .limited(s2_logo_plane_bytes + 1));
+    defer allocator.free(plane);
+    if (plane.len != s2_logo_plane_bytes) return error.InvalidS2StartupLogoPlane;
+    const out = try allocator.alloc(u8, s2_logo_width * s2_logo_height * 4);
+    for (0..s2_logo_width * s2_logo_height) |i| {
+        const word = std.mem.readInt(u16, plane[2 * i ..][0..2], .little);
+        out[4 * i ..][0..4].* = .{ expand5(@truncate(word)), expand5(@truncate(word >> 5)), expand5(@truncate(word >> 10)), 255 };
+    }
+    return out;
+}
+
 // One owner; state borrows these values and must end before deinit.
 pub const Bundle = struct {
     arena: *std.heap.ArenaAllocator,

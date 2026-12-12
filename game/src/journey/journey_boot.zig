@@ -14,6 +14,8 @@ const audio_route = @import("audio_route");
 const field_audio = @import("field_audio");
 pub const LevelDraws = battle.systems.Draws;
 pub const ParsedSeed = new_game.Parsed;
+pub const s2_logo_width = journey_content.s2_logo_width;
+pub const s2_logo_height = journey_content.s2_logo_height;
 
 const title_ui = journey_content.title;
 // Borrow Boot's existing opening state; ordinary menu ticks do not copy a Journey.
@@ -28,8 +30,16 @@ pub const Boot = struct {
     seed: ?new_game.Parsed = null,
     hero_name_override: ?[]u8 = null,
     s2_opening_media: bool = false,
+    s2_startup_logo: bool = false,
     members: []battle.Member,
     state: engine.State,
+
+    pub fn s2StartupLogoRgba(self: *const Boot, io: std.Io) !?[]u8 {
+        if (!self.s2_startup_logo or !self.bundle.s2_retail_start_origin) return null;
+        var directory = try std.Io.Dir.cwd().openDir(io, self.path, .{});
+        defer directory.close(io);
+        return try journey_content.loadS2StartupLogoRgba(self.allocator, io, directory);
+    }
 
     pub fn newState(self: *Boot) !engine.State {
         return self.newStateNamed(null);
@@ -66,7 +76,7 @@ pub const Boot = struct {
         state.s2_name_keys = self.titleNameProfile();
         if (self.s2_opening_media) {
             state.s2_opening_media = true;
-            state.movie_stage = .opening;
+            state.movie_stage = if (self.s2_startup_logo) .logo else .opening;
             state.phase = .movie;
             state.attract_idle_limit = 0;
         } else if (state.s2_name_keys != null) {
@@ -234,6 +244,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     errdefer bundle.deinit();
     const is_s2 = bundle.data.isSuikoden2();
     var s2_opening_media = false;
+    var s2_startup_logo = false;
     if (!is_s2) {
         if (!pc_profile) {
             directory.access(init.io, "battle/field_events.zon", .{}) catch |err| {
@@ -256,6 +267,20 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
             }
         }
     } else {
+        if (directory.access(init.io, journey_content.s2_startup_logo_path, .{})) |_| {
+            if (!bundle.s2_retail_start_origin) {
+                diagnostic.* = .{ .path = journey_content.s2_startup_logo_path, .cause = error.PreviewCannotLoadRetailStartupLogo };
+                return error.PreviewCannotLoadRetailStartupLogo;
+            }
+            try journey_content.checkS2StartupLogo(allocator, init.io, directory, diagnostic);
+            s2_startup_logo = true;
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => {
+                diagnostic.* = .{ .path = journey_content.s2_startup_logo_path, .cause = err };
+                return err;
+            },
+        }
         if (directory.access(init.io, journey_content.s2_opening_movie_path, .{})) |_| {
             if (!bundle.s2_retail_start_origin) {
                 diagnostic.* = .{ .path = journey_content.s2_opening_movie_path, .cause = error.PreviewCannotLoadRetailOpeningMovie };
@@ -302,7 +327,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     };
     errdefer if (save_path) |save| allocator.free(save);
     if (save_path == null) save_path = defaultSaveDirectory(allocator, init.environ_map, is_s2) catch null;
-    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .members = members, .state = undefined };
+    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .s2_startup_logo = s2_startup_logo, .members = members, .state = undefined };
     result.state = try result.newState();
     return result;
 }

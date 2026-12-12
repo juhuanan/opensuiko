@@ -81,6 +81,7 @@ pub const Resources = struct {
     audio_player: audio.Player,
     movie_player: movie_player_mod.MoviePlayer,
     title_media: title_view.Media,
+    s2_startup_logo: ?rl.Texture2D = null,
     atlas: rl.Texture2D,
     field_font: ?rl.Texture2D = null,
     s2_actor_effect_atlas: ?rl.Texture2D = null,
@@ -123,6 +124,20 @@ pub const Resources = struct {
 
         var title_media = title_view.Media.init(allocator, path, audio_player.ready);
         errdefer title_media.deinit();
+
+        const s2_startup_logo = if (try boot_state.s2StartupLogoRgba(init_ctx.io)) |pixels| texture: {
+            defer boot_state.allocator.free(pixels);
+            const tex = try rl.loadTextureFromImage(.{
+                .data = pixels.ptr,
+                .width = boot.s2_logo_width,
+                .height = boot.s2_logo_height,
+                .mipmaps = 1,
+                .format = .uncompressed_r8g8b8a8,
+            });
+            rl.setTextureFilter(tex, .point);
+            break :texture tex;
+        } else null;
+        errdefer if (s2_startup_logo) |tex| rl.unloadTexture(tex);
 
         const atlas = try raylib_app.loadPointTexture(allocator, path, "atlas.png");
         errdefer rl.unloadTexture(atlas);
@@ -239,6 +254,7 @@ pub const Resources = struct {
             .audio_player = audio_player,
             .movie_player = movie_player,
             .title_media = title_media,
+            .s2_startup_logo = s2_startup_logo,
             .atlas = atlas,
             .field_font = field_font,
             .s2_actor_effect_atlas = s2_actor_effect_atlas,
@@ -287,6 +303,7 @@ pub const Resources = struct {
         if (self.field_font) |texture| rl.unloadTexture(texture);
         if (self.s2_actor_effect_atlas) |texture| rl.unloadTexture(texture);
         rl.unloadTexture(self.atlas);
+        if (self.s2_startup_logo) |tex| rl.unloadTexture(tex);
         self.title_media.deinit();
         self.movie_player.deinit();
         self.audio_player.deinit();

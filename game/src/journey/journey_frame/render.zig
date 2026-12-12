@@ -619,6 +619,10 @@ fn drawActiveScene(
 ) !void {
     switch (scene) {
         .title => {
+            if (title.phase == .movie and title.movie_stage == .logo) if (res.s2_startup_logo) |logo| {
+                rl.drawTextureEx(logo, .{ .x = 0, .y = 0 }, 0, 2, .white);
+                return;
+            };
             if (title.phase != .movie or !res.movie_player.draw()) {
                 title_view.drawWithMedia(title, state.data.title, context, &res.title_media);
             }

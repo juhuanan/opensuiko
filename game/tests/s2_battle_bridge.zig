@@ -290,3 +290,25 @@ test "s2 A60 inn service enforces potch cost and heals party, and A60 shop opens
     const expected_money: u32 = 100 - 50 * @as(u32, @intCast(s.field_state.progress.party.len));
     try std.testing.expectEqual(expected_money, s.field_state.progress.money);
 }
+
+test "s2 startup logo plane decodes to exact US retail Konami logo RGBA digest" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    try std.testing.expect(boot.s2_startup_logo);
+    const rgba = (try boot.s2StartupLogoRgba(io)) orelse return error.MissingStartupLogo;
+    defer allocator.free(rgba);
+    try std.testing.expectEqual(@as(usize, 320 * 240 * 4), rgba.len);
+
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(rgba, &digest, .{});
+    try std.testing.expectEqualStrings(
+        "e1b524505f7e12ad2b9b479b85e15eae6a52160b4d17751c167c25d217e64fa3",
+        &std.fmt.bytesToHex(digest, .lower),
+    );
+}

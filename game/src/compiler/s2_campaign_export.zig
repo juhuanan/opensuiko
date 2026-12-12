@@ -1212,6 +1212,10 @@ pub fn exportCampaignPackage(
     const war_stamp = try @import("s2_war_scenarios.zig").writeCampaign(io, gpa, image, slus_bytes, entries, war_dir, native_start != null);
     try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
 
+    if (native_start != null and id.id == .north_america_1_0) {
+        _ = try @import("s2_title_logo.zig").writeCampaign(io, gpa, image, entries, out_dir);
+    }
+
     if (options.opening_movie) {
         try @import("str_package.zig").compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377);
     }

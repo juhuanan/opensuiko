@@ -186,7 +186,8 @@ const App = struct {
                 _ = self.title.advanceFrame(.{});
             }
             const vol = self.state.menu.preferences.musicVolume();
-            self.resources.movie_player.sync(self.title.phase == .movie, self.title.currentMovie(), self.title.movie_tick, vol);
+            const s2_logo = self.title.movie_stage == .logo and self.resources.s2_startup_logo != null;
+            self.resources.movie_player.sync(self.title.phase == .movie and !s2_logo, self.title.currentMovie(), self.title.movie_tick, vol);
             self.resources.title_media.syncAudio(self.title.phase != .movie, vol);
         }
         return true;
