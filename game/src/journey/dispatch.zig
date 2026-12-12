@@ -295,9 +295,27 @@ fn tickCore(state: *journey.State, input: pause.Input, combat_input: battle.Inpu
     };
 }
 
+fn findS2MerchantResource(state: *const journey.State, svc: s2_event_runtime.ServiceRequest) ?*const journey.s2_merchants.Resource {
+    const packet = state.s2_merchants orelse return null;
+    for (packet.areas) |*a| {
+        if (a.region == svc.region and a.area == svc.area) {
+            if (a.find(svc.scene, svc.event, svc.pc)) |site| return a.record(site);
+        }
+    }
+    return null;
+}
+
 fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) pause.Effect {
+    const resource = findS2MerchantResource(state, svc);
     switch (svc.kind) {
         .inn => {
+            const rate: u16 = if (resource) |r| r.potch_per_member orelse svc.price_per_member else svc.price_per_member;
+            const cost: u32 = @as(u32, rate) * @as(u32, @intCast(state.field_state.progress.party.len));
+            if (cost > 0 and state.field_state.progress.money < cost) {
+                state.menu.notify("Not enough potch.");
+                return .none;
+            }
+            state.field_state.progress.money -= cost;
             for (0..state.field_state.progress.party.len) |i| {
                 const member = state.field_state.progress.party.at(i);
                 member.hp = member.max_hp;
@@ -317,7 +335,11 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
                 .warehouse => .storage,
                 .save_point, .inn => .save_point,
             };
-            state.field_state.pending_service = .{ .kind = facility, .id = @truncate(svc.id) };
+            const service_id: u8 = if (svc.kind == .blacksmith)
+                if (resource) |r| @max(@as(u8, 1), @min(@as(u8, 16), r.index +| 5)) else @as(u8, 16)
+            else
+                @truncate(svc.id);
+            state.field_state.pending_service = .{ .kind = facility, .id = service_id };
             const effect = state.menu.tickWithArrival(state.package, &state.field_state, .{}, .immediate);
             state.syncProgressFromField();
             return effect;

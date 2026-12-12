@@ -350,6 +350,11 @@ pub const ServiceRequest = struct {
     kind: ServiceKind,
     id: u16 = 0,
     price_per_member: u16 = 0,
+    region: u8 = 0,
+    area: u8 = 0,
+    scene: u8 = 0,
+    event: u16 = 0,
+    pc: u32 = 0,
 };
 
 pub const PartyChangeRequest = struct {
@@ -2536,6 +2541,34 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 const mode = readByte(f) orelse return false;
                 if (mode != 5) _ = readByte(f) orelse return false;
+            },
+            0x60 => { // Service/shop/inn call (`800a056c`): selector, 5 header bytes, tail_len, tail bytes
+                const selector = readByte(f) orelse return false;
+                for (0..5) |_| _ = readByte(f) orelse return false;
+                const tail_len = readByte(f) orelse return false;
+                for (0..tail_len) |_| _ = readByte(f) orelse return false;
+                self.invalidatePartyOrigin();
+                self.direct_quiet = false;
+                const kind: ?ServiceKind = switch (selector) {
+                    7, 8, 31, 32 => .item_shop,
+                    9, 10 => .blacksmith,
+                    11, 12 => .appraisal,
+                    13, 14 => .rune_master,
+                    15, 16 => .inn,
+                    else => null,
+                };
+                if (kind) |k| {
+                    self.pending_service = .{
+                        .kind = k,
+                        .id = selector,
+                        .region = room.region,
+                        .area = room.area,
+                        .scene = room.scene_index,
+                        .event = f.event_index,
+                        .pc = @intCast(opcode_pc),
+                    };
+                    return false;
+                }
             },
             0x61 => { // Chest/event flag OR
                 const idx = readByte(f) orelse return false;

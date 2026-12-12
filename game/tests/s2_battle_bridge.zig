@@ -233,3 +233,60 @@ test "s2 live war request launches playable war and warps to war_return on victo
     try std.testing.expect(s.s2_vm.?.pending_battle == null);
     try std.testing.expectEqualStrings("va01_room_1", s.package.rooms[s.field_state.room].id);
 }
+
+test "s2 A60 inn service enforces potch cost and heals party, and A60 shop opens menu" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    boot.state = try boot.newState();
+    var s = &boot.state;
+    s.bind();
+
+    try std.testing.expect(s.s2_merchants != null);
+    try std.testing.expect(s.s2_item_catalogue != null);
+
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_service = null;
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 0,
+        .pc = 0,
+        .trigger_mask = 1,
+        .script_hex = "6007000000000000fffe",
+    };
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expect(s.s2_vm.?.pending_service == null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+
+    s.menu.phase = .closed;
+    vm.fibers = @splat(.{});
+
+    const hero = s.field_state.progress.party.at(0);
+    hero.hp = 1;
+    s.field_state.progress.money = 5;
+    s.syncProgressFromField();
+    vm.pending_service = .{ .kind = .inn, .price_per_member = 50 };
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(u16, 1), s.field_state.progress.party.at(0).hp);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .notice), s.menu.phase);
+
+    s.menu.phase = .closed;
+    s.field_state.progress.money = 100;
+    s.syncProgressFromField();
+    vm.pending_service = .{ .kind = .inn, .price_per_member = 50 };
+
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(hero.max_hp, s.field_state.progress.party.at(0).hp);
+    const expected_money: u32 = 100 - 50 * @as(u32, @intCast(s.field_state.progress.party.len));
+    try std.testing.expectEqual(expected_money, s.field_state.progress.money);
+}
