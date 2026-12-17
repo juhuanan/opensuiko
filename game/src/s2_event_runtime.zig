@@ -346,7 +346,42 @@ pub const ServiceKind = enum {
     appraisal,
     warehouse,
     save_point,
+    bathhouse,
+    tablet,
+    library,
+    window_styles,
+    sound_themes,
+    music_player,
+    party_change,
+    teleport,
+    ending,
+    dice,
 };
+
+pub fn region13ServiceKind(selector: u8) ?ServiceKind {
+    return switch (selector) {
+        0, 50 => .dice,
+        1 => .warehouse,
+        2 => .tablet,
+        3 => .window_styles,
+        4 => .sound_themes,
+        5, 29, 39 => .party_change,
+        7, 8 => .item_shop,
+        9, 10, 37 => .blacksmith,
+        11, 12, 36 => .appraisal,
+        13, 14, 35 => .rune_master,
+        15, 16, 19 => .inn,
+        17 => .library,
+        24 => .bathhouse,
+        25 => .music_player,
+        31, 32 => .trading_post,
+        33 => .ending,
+        34 => .hq_shop,
+        38 => .teleport,
+        44, 45 => .save_point,
+        else => null,
+    };
+}
 
 pub const ServiceRequest = struct {
     kind: ServiceKind,
@@ -505,6 +540,7 @@ pub const TickInput = struct {
     cancel: bool = false,
     scene_ticks: u32 = 0,
     party_slots: ?[8]u8 = null,
+    live_services: bool = false,
 };
 
 /// Returns the operand byte count (excluding the predicate opcode itself) for
@@ -2832,20 +2868,11 @@ pub const State = struct {
                 for (0..tail_len) |_| _ = readByte(f) orelse return false;
                 self.invalidatePartyOrigin();
                 self.direct_quiet = false;
-                const kind: ?ServiceKind = switch (selector) {
-                    7, 8 => .item_shop,
-                    34 => .hq_shop,
-                    31, 32 => .trading_post,
-                    9, 10, 37 => .blacksmith,
-                    11, 12, 36 => .appraisal,
-                    13, 14, 35 => .rune_master,
-                    15, 16 => .inn,
-                    else => null,
-                };
-                if (kind) |k| {
+                if (region13ServiceKind(selector)) |k| {
                     self.pending_service = .{
                         .kind = k,
                         .id = selector,
+                        .price_per_member = if (selector == 19) 0 else 100,
                         .region = room.region,
                         .area = room.area,
                         .scene = room.scene_index,
@@ -3072,6 +3099,11 @@ pub const State = struct {
                         return true;
                     } else |_| {}
                 }
+                if (input.live_services and !self.portable_stages) {
+                    const count = readByte(f) orelse return false;
+                    for (0..count) |_| _ = readByte(f) orelse return false;
+                    return true;
+                }
                 // Missing/corrupt/old/out-of-mode operands: do not advance
                 // or publish any prefix; this is not a default-width opcode.
                 f.pc = opcode_pc;
@@ -3079,6 +3111,28 @@ pub const State = struct {
                 return false;
             },
             0x46 => {
+                if (input.live_services and !self.portable_stages) {
+                    const slot = readByte(f) orelse return false;
+                    _ = readByte(f) orelse return false;
+                    self.invalidatePartyOrigin();
+                    self.direct_quiet = false;
+                    if (self.staged_areas[@intFromBool(slot != 0)]) |staged| {
+                        if (staged.region == 13) if (region13ServiceKind(staged.area)) |k| {
+                            self.pending_service = .{
+                                .kind = k,
+                                .id = staged.area,
+                                .price_per_member = if (staged.area == 19) 0 else 100,
+                                .region = room.region,
+                                .area = room.area,
+                                .scene = room.scene_index,
+                                .event = f.event_index,
+                                .pc = @intCast(opcode_pc),
+                            };
+                            return false;
+                        };
+                    }
+                    return true;
+                }
                 // 800A0AC8 requests the *live* staged program. Argument
                 // bytes are not a registration, completion, or party change.
                 f.pc = opcode_pc;
@@ -4081,4 +4135,62 @@ test "dynamic S2 dialogue tokens {hero} and {name:1..242} expand and round-trip 
     vm2.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
     try t.expect(vm2.active_dialogue != null);
     try t.expectEqualStrings("リ, リオウ (リオウ) of Liberation Castle & NewState Army! 42x HeroAlias/NanamiAlias via Tir/Toran.{unknown}", vm2.active_dialogue.?.full_text);
+}
+
+test "live_services dispatches region-13 0x1F+0x46 services and preserves conformance holds when false" {
+    const t = std.testing;
+    const areas = [_]AreaEntry{.{ .region = 10, .area = 0, .area_id = "VK01" }};
+    const events = [_]EventEntry{
+        .{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = "8601001f010d26460101fffe" },
+    };
+    const rooms = [_]RoomEvents{.{
+        .room_id = "vk01_room_0",
+        .area_id = "VK01",
+        .region = 10,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{},
+        .events = &events,
+    }};
+    const pkt = Packet{ .schema = "suikoden2-events/1", .areas = &areas, .rooms = &rooms };
+
+    // 1. Default conformance mode (live_services=false) holds at 0x86 as .unbound_write.
+    var strict_vm = State.init(&pkt);
+    strict_vm.enterRoom("vk01_room_0");
+    strict_vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    try t.expectEqual(@as(?@TypeOf(strict_vm.program_hold), .unbound_write), strict_vm.program_hold);
+    try t.expect(strict_vm.takeService() == null);
+
+    // 2. Live mode consumes 0x86 and dispatches all mapped region-13 0x1F+0x46 selectors.
+    const cases = [_]struct { sel: u8, kind: ServiceKind, slot: u8, expected_price: u16 }{
+        .{ .sel = 0, .kind = .dice, .slot = 0, .expected_price = 100 },
+        .{ .sel = 1, .kind = .warehouse, .slot = 0, .expected_price = 100 },
+        .{ .sel = 2, .kind = .tablet, .slot = 0, .expected_price = 100 },
+        .{ .sel = 3, .kind = .window_styles, .slot = 0, .expected_price = 100 },
+        .{ .sel = 4, .kind = .sound_themes, .slot = 0, .expected_price = 100 },
+        .{ .sel = 5, .kind = .party_change, .slot = 1, .expected_price = 100 },
+        .{ .sel = 17, .kind = .library, .slot = 0, .expected_price = 100 },
+        .{ .sel = 19, .kind = .inn, .slot = 1, .expected_price = 0 },
+        .{ .sel = 24, .kind = .bathhouse, .slot = 0, .expected_price = 100 },
+        .{ .sel = 25, .kind = .music_player, .slot = 0, .expected_price = 100 },
+        .{ .sel = 33, .kind = .ending, .slot = 1, .expected_price = 100 },
+        .{ .sel = 38, .kind = .teleport, .slot = 1, .expected_price = 100 },
+        .{ .sel = 44, .kind = .save_point, .slot = 0, .expected_price = 100 },
+    };
+    var hex_buf: [24]u8 = undefined;
+    for (cases, 0..) |c, ci| {
+        const script = try std.fmt.bufPrint(&hex_buf, "8601001f{x:0>2}0d{x:0>2}46{x:0>2}01fffe", .{ c.slot, c.sel, c.slot });
+        var vm = State.init(&pkt);
+        vm.enterRoom("vk01_room_0");
+        vm.fibers = @splat(.{});
+        vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = script };
+        vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = @intCast(ci + 1), .live_services = true });
+        vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = @intCast(ci + 2), .live_services = true });
+        vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = @intCast(ci + 3), .live_services = true });
+        try t.expect(vm.program_hold == null);
+        const svc = vm.takeService() orelse return error.MissingS2Region13Service;
+        try t.expectEqual(c.kind, svc.kind);
+        try t.expectEqual(@as(u16, c.sel), svc.id);
+        try t.expectEqual(c.expected_price, svc.price_per_member);
+    }
 }

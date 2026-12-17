@@ -2200,3 +2200,157 @@ test "pc s2 full-game (--scope all) loads 594 rooms, Gregminster/HQ Castle, and 
     try std.testing.expectEqualStrings("va11_room_0", forest_warp.?.room_id);
     try std.testing.expect(forest_warp.?.x > 0 or forest_warp.?.y > 0);
 }
+
+const S2StepResult = @typeInfo(@typeInfo(@TypeOf(journey.State.advanceSimulation)).@"fn".return_type.?).error_union.payload;
+
+fn stepLiveS2UntilService(s: *journey.State, max_steps: usize) !?S2StepResult {
+    var step_i: usize = 0;
+    while (step_i < max_steps) : (step_i += 1) {
+        const vm = &s.s2_vm.?;
+        const want_confirm = vm.active_dialogue != null or vm.active_choice != null;
+        const res = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = want_confirm } } });
+        if (s.menu.phase != .closed or s.s2_teleport != null or s.mode != .field or s.field_state.rest_ticks > 0) {
+            return res;
+        }
+    }
+    return null;
+}
+
+test "live s2-all executes real Region-13 HQ & field 0x1F+0x46 services through Journey dispatch" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+
+    // 1. SOUKO (warehouse, sel=1): vb14_room_2 ev[5] -> .storage
+    const vb14_idx = s.package.roomIndex("vb14_room_2") orelse return error.MissingVb14Room2;
+    s.field_state.enterRoom(vb14_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 5, .trigger_mask = 1, .script_hex = vm.current_room.?.events[5].script_hex };
+    try std.testing.expect((try stepLiveS2UntilService(s, 120)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .storage), s.menu.phase);
+    s.menu.phase = .closed;
+
+    // 2. SAVE1 (save point, sel=44): vc12_room_6 ev[15] (stage) + ev[14] (save menu) -> .save_slots (.inspect_saves)
+    const vc12_idx = s.package.roomIndex("vc12_room_6") orelse return error.MissingVc12Room6;
+    s.field_state.enterRoom(vc12_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.local_flags = 0;
+    vm.fibers[0] = .{ .active = true, .event_index = 15, .trigger_mask = 1, .script_hex = vm.current_room.?.events[15].script_hex };
+    vm.fibers[1] = .{ .active = true, .event_index = 14, .trigger_mask = 1, .script_hex = vm.current_room.?.events[14].script_hex };
+    const save_step = (try stepLiveS2UntilService(s, 120)) orelse return error.MissingS2SaveService;
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .save_slots), s.menu.phase);
+    try std.testing.expectEqual(@as(@TypeOf(save_step.menu_effect), .inspect_saves), save_step.menu_effect);
+    s.menu.phase = .closed;
+
+    // 3. REST (free HQ rest, sel=19): vk06_room_2 ev[28] (stage) + ev[27] (rest) -> full heal, 0 potch cost
+    const vk06_idx = s.package.roomIndex("vk06_room_2") orelse return error.MissingVk06Room2;
+    s.field_state.enterRoom(vk06_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    s.field_state.progress.party.at(0).hp = 1;
+    const potch_before = s.field_state.progress.money;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 28, .trigger_mask = 1, .script_hex = vm.current_room.?.events[28].script_hex };
+    vm.fibers[1] = .{ .active = true, .event_index = 27, .trigger_mask = 1, .script_hex = vm.current_room.?.events[27].script_hex };
+    try std.testing.expect((try stepLiveS2UntilService(s, 120)) != null);
+    try std.testing.expectEqual(@as(u16, 60), s.field_state.rest_ticks);
+    try std.testing.expectEqual(s.field_state.progress.party.at(0).max_hp, s.field_state.progress.party.at(0).hp);
+    try std.testing.expectEqual(potch_before, s.field_state.progress.money);
+    s.field_state.rest_ticks = 0;
+
+    // 4. TELEPO (Viki teleport, sel=38): vk29_room_0 stages sel=38 + runs 460101 -> s2_teleport warps to vf03_room_0
+    const vk29_idx = s.package.roomIndex("vk29_room_0") orelse return error.MissingVk29Room0;
+    s.field_state.enterRoom(vk29_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d26460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expect(s.s2_teleport != null);
+    while (!std.mem.eql(u8, s.s2_teleport.?.selected().room_id, "vf03_room_0")) {
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    }
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_teleport == null);
+    try std.testing.expectEqualStrings("vf03_room_0", s.package.rooms[s.field_state.room].id);
+    try std.testing.expect(s.package.rooms[s.field_state.room].canStand(s.field_state.x, s.field_state.y));
+
+    // 5. SNDTEST (jukebox, sel=25): vk09_room_0 ev[3] + ev[2] -> .jukebox
+    const vk09_idx = s.package.roomIndex("vk09_room_0") orelse return error.MissingVk09Room0;
+    s.field_state.enterRoom(vk09_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 3, .trigger_mask = 1, .script_hex = vm.current_room.?.events[3].script_hex };
+    vm.fibers[1] = .{ .active = true, .event_index = 2, .trigger_mask = 1, .script_hex = vm.current_room.?.events[2].script_hex };
+    try std.testing.expect((try stepLiveS2UntilService(s, 120)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .jukebox), s.menu.phase);
+    s.menu.phase = .closed;
+
+    // 6. HWINDOW (sel=3) + HSOUND (sel=4): vk14_room_0 ev[46]+ev[45] & staged sel=4 -> .window_style & .sound_theme
+    const vk14_idx = s.package.roomIndex("vk14_room_0") orelse return error.MissingVk14Room0;
+    s.field_state.enterRoom(vk14_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 46, .trigger_mask = 1, .script_hex = vm.current_room.?.events[46].script_hex };
+    vm.fibers[1] = .{ .active = true, .event_index = 45, .trigger_mask = 1, .script_hex = vm.current_room.?.events[45].script_hex };
+    try std.testing.expect((try stepLiveS2UntilService(s, 120)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .window_style), s.menu.phase);
+    s.menu.phase = .closed;
+
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d04460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .sound_theme), s.menu.phase);
+    s.menu.phase = .closed;
+
+    // 7. STONE (108-star tablet, sel=2): ve12_room_0 ev[0] stages sel=2 + 460001 -> .tablet
+    const ve12_idx = s.package.roomIndex("ve12_room_0") orelse return error.MissingVe12Room0;
+    s.field_state.enterRoom(ve12_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f000d02460001fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .tablet), s.menu.phase);
+    try std.testing.expect(s.menu.tablet_view != null);
+    s.menu.phase = .closed;
+
+    // 8. PARTYCHG (sel=5): vb21_room_0 ev[4] -> .formation
+    const vb21_idx = s.package.roomIndex("vb21_room_0") orelse return error.MissingVb21Room0;
+    s.field_state.enterRoom(vb21_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 4, .trigger_mask = 1, .script_hex = vm.current_room.?.events[4].script_hex };
+    try std.testing.expect((try stepLiveS2UntilService(s, 120)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .formation), s.menu.phase);
+    s.menu.phase = .closed;
+
+    // 9. ENDING (sel=33 = 0x21): vc20_room_0 -> s.mode == .ending
+    const vc20_idx = s.package.roomIndex("vc20_room_0") orelse return error.MissingVc20Room0;
+    s.field_state.enterRoom(vc20_idx, .{ .x = 80, .y = 80 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d21460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.ending, s.mode);
+}

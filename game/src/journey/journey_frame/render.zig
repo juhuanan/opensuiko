@@ -66,7 +66,7 @@ fn resolveScene(state: *const journey.State, title: pause.title.State) Scene {
     if (title.phase != .playing) return .title;
     if (state.dice_game != null) return .dice;
     if (state.side_game != null) return .side_game;
-    if (state.teleport_session != null) return .teleport;
+    if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.party_selection != null) return .party_selection;
     if (crossingState(state)) |motion| return .{ .crossing = motion };
     return switch (state.mode) {
@@ -506,6 +506,22 @@ fn drawTeleportOverlay(context: *const ui.Context, session: anytype) void {
     context.text(if (destinations.len > catalogue.rows_per_page) "Left/Right: Page    Cancel: Return" else "Cancel: Return", 126, 379, 16, .gold);
 }
 
+fn drawS2TeleportOverlay(context: *const ui.Context, menu: journey.S2TeleportMenu) void {
+    const items = menu.items();
+    const rows_per_page: usize = 9;
+    const page: usize = menu.cursor / rows_per_page;
+    const start: usize = page * rows_per_page;
+    const end: usize = @min(start + rows_per_page, items.len);
+    context.panel(98, 42, 444, 376);
+    context.text("Viki Teleport", 126, 58, 23, .gold);
+    if (items.len == 0) context.text("No destinations are available yet.", 126, 104, 17, .ray_white);
+    for (items[start..end], start..) |dest, idx| {
+        const row = idx - start;
+        context.numberText("{s}{s}", .{ if (idx == menu.cursor) "> " else "  ", dest.label }, 126, 104 + @as(i32, @intCast(row)) * 28, 18, .ray_white);
+    }
+    context.text("Confirm: Warp    Cancel: Return", 126, 379, 16, .gold);
+}
+
 fn drawPartySelectionScene(context: *const ui.Context, state: *const journey.State, active: anytype, res: *resources_mod.Resources) !void {
     res.party_background.?.draw(active.menu.fade);
     var projection: journey.party_selection.View = .{};
@@ -741,7 +757,13 @@ fn drawActiveScene(
         },
         .dice => try drawDiceScene(context, boot_state, state, state.dice_game.?, res),
         .side_game => side_game_view.draw(context, state),
-        .teleport => drawTeleportOverlay(context, state.teleport_session.?),
+        .teleport => {
+            if (state.s2_teleport) |menu| {
+                drawS2TeleportOverlay(context, menu);
+            } else if (state.teleport_session) |session| {
+                drawTeleportOverlay(context, session);
+            }
+        },
         .party_selection => try drawPartySelectionScene(context, state, state.party_selection.?, res),
         .crossing => |motion| try drawCrossingScene(boot_state, res, motion),
         .field => {

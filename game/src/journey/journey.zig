@@ -209,6 +209,62 @@ pub fn roomId(package: field.Package, index: usize) []const u8 {
     return package.rooms[index].id;
 }
 
+pub const S2TeleportDestination = struct { label: []const u8, room_id: []const u8 };
+
+pub const S2TeleportMenu = struct {
+    pub const catalog = [_]S2TeleportDestination{
+        .{ .label = "HQ Castle", .room_id = "vk01_room_0" },
+        .{ .label = "Kyaro", .room_id = "va03_room_0" },
+        .{ .label = "Ryube", .room_id = "va07_room_0" },
+        .{ .label = "Toto", .room_id = "va12_room_0" },
+        .{ .label = "Muse", .room_id = "vb05_room_0" },
+        .{ .label = "Coronet", .room_id = "vb08_room_0" },
+        .{ .label = "Kuskus", .room_id = "vb14_room_0" },
+        .{ .label = "South Window", .room_id = "vc01_room_0" },
+        .{ .label = "Radat", .room_id = "vc10_room_0" },
+        .{ .label = "Lakewest", .room_id = "vc12_room_0" },
+        .{ .label = "Two River", .room_id = "vd01_room_0" },
+        .{ .label = "Greenhill", .room_id = "ve01_room_0" },
+        .{ .label = "Gregminster", .room_id = "vf03_room_0" },
+        .{ .label = "Matilda", .room_id = "vg01_room_0" },
+        .{ .label = "Tinto", .room_id = "vh01_room_0" },
+        .{ .label = "Rockaxe", .room_id = "vi01_room_0" },
+    };
+
+    destinations: [16]S2TeleportDestination = undefined,
+    len: usize = 0,
+    cursor: usize = 0,
+
+    pub fn open(package: field.Package) ?S2TeleportMenu {
+        var menu: S2TeleportMenu = .{};
+        for (catalog) |dest| {
+            if (package.roomIndex(dest.room_id) != null and menu.len < menu.destinations.len) {
+                menu.destinations[menu.len] = dest;
+                menu.len += 1;
+            }
+        }
+        return if (menu.len == 0) null else menu;
+    }
+
+    pub fn items(self: *const S2TeleportMenu) []const S2TeleportDestination {
+        return self.destinations[0..self.len];
+    }
+
+    pub fn selected(self: *const S2TeleportMenu) S2TeleportDestination {
+        return self.destinations[self.cursor];
+    }
+
+    pub fn moveUp(self: *S2TeleportMenu) void {
+        if (self.len == 0) return;
+        self.cursor = if (self.cursor == 0) self.len - 1 else self.cursor - 1;
+    }
+
+    pub fn moveDown(self: *S2TeleportMenu) void {
+        if (self.len == 0) return;
+        self.cursor = (self.cursor + 1) % self.len;
+    }
+};
+
 pub const State = struct {
     package: field.Package,
     data: Data,
@@ -234,6 +290,7 @@ pub const State = struct {
     s2_war_plans: ?*const war.s2.Packet = null,
     s2_merchants: ?*const s2_merchants.Packet = null,
     s2_item_catalogue: ?*const s2_item_catalogue.Packet = null,
+    s2_teleport: ?S2TeleportMenu = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
     dice_game: ?dice.Active = null,
@@ -495,7 +552,7 @@ pub const State = struct {
     pub fn requireIdleField(self: *const State) !void {
         const world = &self.field_state;
         if (self.mode != .field or self.dice_game != null or self.side_game != null or
-            self.teleport_session != null or self.party_selection != null or self.item_overload != null or
+            self.teleport_session != null or self.s2_teleport != null or self.party_selection != null or self.item_overload != null or
             self.auto_travel != null or world.auto_route_id != null or world.remaining != 0 or
             world.dialogue != null or world.rest_ticks != 0) return error.GameBusy;
     }

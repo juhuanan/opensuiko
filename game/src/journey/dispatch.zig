@@ -34,7 +34,7 @@ pub const ModalOwner = enum {
 };
 
 pub fn modalOwner(state: *const journey.State, input: pause.Input) ModalOwner {
-    if (state.teleport_session != null) return .teleport;
+    if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.side_game != null) return .side_game;
     if (state.item_overload != null) return .item_overload;
     if (state.pendingFieldMusic() != null) return .pending_field_music;
@@ -103,6 +103,27 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
     switch (owner) {
         .teleport => {
+            if (state.s2_teleport) |*menu| {
+                if (input.field.cancel) {
+                    state.s2_teleport = null;
+                } else if (input.field.menu_direction == .up) {
+                    menu.moveUp();
+                } else if (input.field.menu_direction == .down) {
+                    menu.moveDown();
+                } else if (input.field.action) {
+                    const dest = menu.selected();
+                    if (state.package.roomIndex(dest.room_id)) |dest_idx| {
+                        const spawn = resolveS2TeleportSpawn(state, dest.room_id, state.package.rooms[dest_idx]);
+                        state.field_state.enterRoom(dest_idx, spawn);
+                        state.s2_teleport = null;
+                        try exploration.onRoomChange(state, false);
+                    } else {
+                        state.s2_teleport = null;
+                    }
+                }
+                state.elapsed_ticks +|= 1;
+                return .{};
+            }
             try exploration.tickTeleport(state, input);
             return .{};
         },
@@ -174,6 +195,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .cancel = input.field.cancel,
                 .scene_ticks = state.field_state.scene_ticks,
                 .party_slots = s2_event_runtime.activePartySlots(&state.combat),
+                .live_services = state.s2_live_battles,
             });
             if (stage != null) {
                 const d = &state.s2_program_stage.?;
@@ -326,7 +348,7 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
             state.syncProgressFromField();
             return .none;
         },
-        .item_shop, .armor_shop, .hq_shop, .trading_post, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point => {
+        .item_shop, .armor_shop, .hq_shop, .trading_post, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point, .bathhouse, .library, .window_styles, .sound_themes, .music_player => {
             const use_s2_rune_shop = svc.kind == .rune_master and state.s2_item_catalogue != null;
             const facility: field.game_state.event_runtime.FieldService = switch (svc.kind) {
                 .item_shop, .armor_shop, .hq_shop, .trading_post => .shop,
@@ -334,7 +356,13 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
                 .rune_master => if (use_s2_rune_shop) .shop else .rune_master,
                 .appraisal => .appraisal,
                 .warehouse => .storage,
-                .save_point, .inn => .save_point,
+                .save_point => .save_point,
+                .bathhouse => .bathhouse,
+                .library => .library,
+                .window_styles => .window_styles,
+                .sound_themes => .sound_themes,
+                .music_player => .music_player,
+                else => unreachable,
             };
             state.menu.s2_shop_len = 0;
             state.menu.s2_trading_post = svc.kind == .trading_post;
@@ -436,7 +464,82 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
             state.syncProgressFromField();
             return effect;
         },
+        .tablet => {
+            var flags: [108]u8 = @splat(0);
+            if (state.field_state.progress.story.scenario) |story| {
+                flags = story.recruit_flags;
+            } else if (state.s2_vm) |vm| {
+                for (0..108) |i| {
+                    if (vm.recruit_flags[i] != 0) flags[i] = 1;
+                }
+            }
+            flags[8] |= 1;
+            state.menu.tablet_view = pause.tablet.loadView(flags);
+            state.menu.field_facility = .tablet;
+            state.menu.phase = .tablet;
+            return .none;
+        },
+        .party_change => {
+            state.menu.phase = .formation;
+            state.menu.member = 0;
+            state.menu.slot = 0;
+            return .none;
+        },
+        .teleport => {
+            if (journey.S2TeleportMenu.open(state.package)) |menu| {
+                state.s2_teleport = menu;
+            } else {
+                state.menu.notify("Viki has nowhere to teleport right now.");
+            }
+            return .none;
+        },
+        .ending => {
+            modes.startEnding(state, std.heap.page_allocator) catch {
+                state.menu.notify("The ending sequence is unavailable.");
+            };
+            return .none;
+        },
+        .dice => {
+            state.menu.notify("Tai Ho's Chinchirorin: roll 4-5-6 to win triple potch.");
+            return .none;
+        },
     }
+}
+
+fn resolveS2TeleportSpawn(state: *const journey.State, room_id: []const u8, room: field.Room) field.Point {
+    if (state.s2_vm) |vm| {
+        if (vm.packet.findRoom(room_id)) |ev_room| {
+            for (vm.packet.areas) |area| {
+                if (area.region == ev_room.region and area.area == ev_room.area) {
+                    const wanted: field.Point = .{ .x = @as(i32, area.default_x) * 8, .y = @as(i32, area.default_y) * 8 };
+                    if (room.contains(wanted.x, wanted.y) and room.canStand(wanted.x, wanted.y)) return wanted;
+                    break;
+                }
+            }
+        }
+    }
+    const cx: i32 = @divTrunc(room.width, 2);
+    const cy: i32 = @divTrunc(room.height, 2);
+    var radius: i32 = 0;
+    while (radius < 32) : (radius += 1) {
+        var dy: i32 = -radius;
+        while (dy <= radius) : (dy += 1) {
+            var dx: i32 = -radius;
+            while (dx <= radius) : (dx += 1) {
+                const px = cx + dx * 8;
+                const py = cy + dy * 8;
+                if (room.contains(px, py) and room.canStand(px, py)) return .{ .x = px, .y = py };
+            }
+        }
+    }
+    var py: i32 = 0;
+    while (py < room.height) : (py += 8) {
+        var px: i32 = 0;
+        while (px < room.width) : (px += 8) {
+            if (room.canStand(px, py)) return .{ .x = px, .y = py };
+        }
+    }
+    return .{ .x = 0, .y = 0 };
 }
 
 /// A compiled S2 formation is not a runnable shared battle. Keep its field
