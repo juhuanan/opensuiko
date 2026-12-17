@@ -1498,3 +1498,88 @@ test "s2 regional opening packages (jp, eu, fr, de, es, it) load cleanly with lo
         }
     }
 }
+
+test "psp s2 opening and chapter1 packages load cleanly with 2D Japanese dialogue banks, exits, 82-fighter roster, and full audio" {
+    const PspCase = struct {
+        dir_name: []const u8,
+        min_rooms: usize,
+        check_va05: bool,
+        check_va11_gate: bool,
+    };
+    const cases = [_]PspCase{
+        .{ .dir_name = "psp-s2-opening", .min_rooms = 6, .check_va05 = true, .check_va11_gate = false },
+        .{ .dir_name = "psp-s2-chapter1", .min_rooms = 26, .check_va05 = false, .check_va11_gate = true },
+    };
+
+    inline for (cases) |tc| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        if (try openScratchPack(arena.allocator(), tc.dir_name)) |dir_val| {
+            var dir = dir_val;
+            defer dir.close(io);
+
+            var diagnostic: content.Diagnostic = .{};
+            var bundle = try content.Bundle.load(allocator, io, dir, &diagnostic);
+            defer bundle.deinit();
+
+            try std.testing.expect(!bundle.s2_retail_start_origin);
+            try std.testing.expect(bundle.package.rooms.len >= tc.min_rooms);
+            const va01_idx = bundle.package.roomIndex("va01_room_0") orelse return error.MissingVa01Room0;
+            try std.testing.expect(bundle.package.rooms[va01_idx].exits.len > 0);
+            if (tc.check_va05) {
+                try std.testing.expect(bundle.package.roomIndex("va05_room_0") != null);
+            }
+
+            const ev = bundle.s2_events orelse return error.MissingPspS2Events;
+            var found_riou_dlg = false;
+            var found_va11_gate = false;
+            for (ev.rooms) |room| {
+                if (std.mem.eql(u8, room.room_id, "va01_room_0")) {
+                    try std.testing.expect(room.dialogue_banks.len > 0);
+                    for (room.dialogue_banks) |bank| {
+                        for (bank) |line| {
+                            if (std.mem.indexOf(u8, line, "リオウ") != null) {
+                                found_riou_dlg = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (tc.check_va11_gate and std.mem.eql(u8, room.room_id, "va11_room_1")) {
+                    if (room.encounter_gate) |gate| {
+                        try std.testing.expectEqual(@as(u16, 30), gate);
+                        found_va11_gate = true;
+                    }
+                }
+            }
+            try std.testing.expect(found_riou_dlg);
+            if (tc.check_va11_gate) try std.testing.expect(found_va11_gate);
+
+            try std.testing.expectEqual(@as(usize, 82), bundle.combat.party.len);
+            try std.testing.expectEqualStrings("リオウ", bundle.combat.party[0].name);
+            try std.testing.expectEqualStrings("ジョウイ", bundle.combat.party[1].name);
+            try std.testing.expectEqualStrings("ナナミ", bundle.combat.party[2].name);
+
+            const systems = bundle.combat.systems orelse return error.MissingPspCombatSystems;
+            try std.testing.expectEqualStrings("火炎の矢", systems.spells[0].name);
+
+            const bgm = bundle.region_bgm orelse return error.MissingPspRegionBgm;
+            try std.testing.expect(bgm.tracks.len >= 18);
+            try std.testing.expect(bgm.jukebox.len >= 16);
+            try std.testing.expect(bgm.trackForRoom("va01_room_0") != null);
+
+            const aa = arena.allocator();
+            const battle_bytes = try audio_route.readNativeManifest(dir, io, aa, audio_route.battle_manifest_path, 4096);
+            const battle_audio = try audio_route.loadBattle(aa, battle_bytes);
+            try std.testing.expectEqual(@as(usize, 3), battle_audio.value.tracks.len);
+
+            const defeat_bytes = try audio_route.readNativeManifest(dir, io, aa, audio_route.defeat_manifest_path, 4096);
+            const defeat_audio = try audio_route.loadDefeat(aa, defeat_bytes);
+            try std.testing.expectEqual(audio_route.Track.defeat, defeat_audio.value.id);
+
+            const sfx_bytes = try audio_route.readNativeManifest(dir, io, aa, audio_route.SoundContent.manifest_path, audio_route.SoundContent.max_bytes);
+            const sfx_audio = try audio_route.loadSounds(aa, sfx_bytes);
+            try std.testing.expect(sfx_audio.value.cues.len >= 25);
+        }
+    }
+}

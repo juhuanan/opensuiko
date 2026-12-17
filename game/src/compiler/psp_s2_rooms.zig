@@ -44,6 +44,8 @@ pub const ActorSpawn = struct {
     char_id: u16,
     x: i32,
     y: i32,
+    facing: u8 = 0,
+    visible: bool = true,
 };
 
 pub const EventEntry = struct {
@@ -54,6 +56,8 @@ pub const EventEntry = struct {
 
 pub const SceneData = struct {
     scene_index: u8,
+    room_idx: u8 = 0,
+    encounter_gate: u16 = 0,
     actors: []ActorSpawn,
     events: []EventEntry,
 };
@@ -66,6 +70,7 @@ pub const DecodedArea = struct {
     room_ptrs: []u32,
     scenes: []SceneData,
     dialogues: [][]u8,
+    dialogue_banks: [][][]u8,
     raw: []u8,
     arena: std.heap.ArenaAllocator,
 
@@ -183,7 +188,7 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
 
     if (width == 0 or height == 0 or width > 4096 or height > 4096 or (width % 16) != 0 or (height % 16) != 0)
         return error.InvalidPspS2RoomDimensions;
-    if (nlayers == 0 or nlayers > 8 or sheet_count == 0 or sheet_count > 16 or clut_count == 0 or clut_count > 64)
+    if (nlayers == 0 or nlayers > 8 or sheet_count == 0 or sheet_count > 16 or clut_count == 0 or clut_count > 512)
         return error.InvalidPspS2RoomHeader;
     if (@as(usize, off0) + sz0 > sec1.len or @as(usize, off1) + sz1 > sec1.len or @as(usize, off2) + sz2 > sec1.len)
         return error.InvalidPspS2RoomBounds;
@@ -401,61 +406,68 @@ pub fn decodeArea(allocator: std.mem.Allocator, raw: []u8, name: []const u8) !De
         room_ptrs[ri] = readU32(sec1, @as(usize, room_tbl) + ri * 4) orelse return error.InvalidPspS2AreaHeader;
     }
 
-    // Parse area dialogues from the UTF-16LE text section.
+    // Parse area dialogues from the UTF-16LE text section (preserving 1-based line indices).
     var dialogues: std.ArrayList([]u8) = .empty;
+    var raw_lines: std.ArrayList([]const u8) = .empty;
     if (hdr.text.length >= 2) {
         const tx_bytes = try hdr.text.slice(raw);
         const utf8_all = try psp_text.decodeUtf16LeToUtf8(a, tx_bytes);
         var line_it = std.mem.splitScalar(u8, utf8_all, '\n');
-        while (line_it.next()) |line| {
-            const cleaned = try cleanPspDialogue(a, line);
+        while (line_it.next()) |raw_l| {
+            const no_cr = std.mem.trimEnd(u8, raw_l, "\r");
+            try raw_lines.append(a, no_cr);
+            const cleaned = try cleanPspDialogue(a, no_cr);
             if (cleaned.len > 0) try dialogues.append(a, cleaned);
         }
     }
 
-    // Parse scenes from top0 (`[0]=sc_tbl, [1]=dlg_off, [2]=n_scenes`).
+    // Parse scenes and 2D dialogue_banks from top0 (`[0]=sc_tbl, [1]=dlg_off, [2]=n_scenes`).
     var scenes: std.ArrayList(SceneData) = .empty;
+    var dialogue_banks: [][][]u8 = &.{};
     if (top0 > 0 and @as(usize, top0) + 12 <= sec1.len) {
         const sc_tbl = readU32(sec1, top0 + 0) orelse 0;
+        const dlg_off = readU32(sec1, top0 + 4) orelse 0;
         const n_scenes = readU32(sec1, top0 + 8) orelse 0;
+        if (dlg_off > 0 and dlg_off < room_tbl and room_tbl <= sec1.len) {
+            dialogue_banks = try parseDialogueBanks(a, sec1, dlg_off, room_tbl, raw_lines.items);
+        }
         if (sc_tbl > 0 and n_scenes > 0 and n_scenes <= 64 and @as(usize, sc_tbl) + n_scenes * 24 <= sec1.len) {
             for (0..n_scenes) |si| {
                 const base = @as(usize, sc_tbl) + si * 24;
+                const room_idx = sec1[base];
+                const enc_gate = readU16(sec1, base + 2) orelse 0;
+                const act_cnt: usize = @min(@as(usize, sec1[base + 8]), 56);
+                const ev_cnt: usize = @min(@as(usize, readU16(sec1, base + 10) orelse 0), 256);
                 const act_off = readU32(sec1, base + 16) orelse 0;
                 const ev_off = readU32(sec1, base + 20) orelse 0;
 
                 var actors: std.ArrayList(ActorSpawn) = .empty;
                 if (act_off > 0 and act_off < sec1.len) {
-                    var ai: usize = 0;
-                    while (ai < 64) : (ai += 1) {
+                    for (0..act_cnt) |ai| {
                         const ab = @as(usize, act_off) + ai * 20;
                         if (ab + 20 > sec1.len) break;
-                        const w0 = readU32(sec1, ab) orelse break;
-                        if (w0 == 0 or w0 == 0xFFFFFFFF) break;
                         const cid = readU16(sec1, ab + 6) orelse break;
-                        if (cid == 0 or cid == 0xFE61 or cid == 0xFFFF) break;
                         const hx = readU16(sec1, ab + 12) orelse 0;
                         const hy = readU16(sec1, ab + 14) orelse 0;
-                        if (hx == 0 and hy == 0) break;
                         try actors.append(a, .{
-                            .slot = @intCast(8 + actors.items.len),
+                            .slot = @intCast(8 + ai),
                             .char_id = cid,
-                            .x = @as(i32, hx) * 16,
-                            .y = @as(i32, hy) * 16,
+                            .x = @as(i32, hx) * 8,
+                            .y = @as(i32, hy) * 8,
+                            .facing = sec1[ab + 8] & 3,
+                            .visible = sec1[ab + 1] != 0,
                         });
                     }
                 }
 
                 var events: std.ArrayList(EventEntry) = .empty;
                 if (ev_off > 0 and ev_off < sec1.len) {
-                    var ei: usize = 0;
-                    while (ei < 256) : (ei += 1) {
+                    for (0..ev_cnt) |ei| {
                         const eb = @as(usize, ev_off) + ei * 12;
                         if (eb + 12 > sec1.len) break;
                         const trig = readU32(sec1, eb) orelse break;
                         const pred_off = readU32(sec1, eb + 4) orelse break;
                         const script_off = readU32(sec1, eb + 8) orelse break;
-                        if (trig == 0 and pred_off == 0 and script_off == 0) break;
                         if (trig > 0xFF or pred_off == 0 or pred_off >= sec1.len or script_off == 0 or script_off >= sec1.len) break;
 
                         var pe: usize = pred_off;
@@ -476,6 +488,8 @@ pub fn decodeArea(allocator: std.mem.Allocator, raw: []u8, name: []const u8) !De
 
                 try scenes.append(a, .{
                     .scene_index = @intCast(si),
+                    .room_idx = room_idx,
+                    .encounter_gate = enc_gate,
                     .actors = try actors.toOwnedSlice(a),
                     .events = try events.toOwnedSlice(a),
                 });
@@ -494,9 +508,75 @@ pub fn decodeArea(allocator: std.mem.Allocator, raw: []u8, name: []const u8) !De
         .room_ptrs = room_ptrs,
         .scenes = try scenes.toOwnedSlice(a),
         .dialogues = try dialogues.toOwnedSlice(a),
+        .dialogue_banks = dialogue_banks,
         .raw = raw,
         .arena = arena,
     };
+}
+
+pub fn parseDialogueBanks(
+    a: std.mem.Allocator,
+    sec1: []const u8,
+    dlg_off: u32,
+    room_tbl: u32,
+    raw_lines: []const []const u8,
+) ![][][]u8 {
+    if (dlg_off >= room_tbl or room_tbl > sec1.len) return &.{};
+    var min_target: u32 = room_tbl;
+    var scan: u32 = dlg_off;
+    while (scan + 4 <= min_target) : (scan += 4) {
+        const ptr = readU32(sec1, scan) orelse break;
+        if (ptr == 0) continue;
+        if (ptr > dlg_off and ptr < room_tbl and (ptr % 4) == 0) {
+            if (ptr < min_target) min_target = ptr;
+        }
+    }
+    const bank_count: usize = @min(@as(usize, 128), @as(usize, min_target - dlg_off) / 4);
+    if (bank_count == 0) return &.{};
+
+    var uniq: std.ArrayList(u32) = .empty;
+    for (0..bank_count) |bi| {
+        const bp = readU32(sec1, @as(usize, dlg_off) + bi * 4) orelse 0;
+        if (bp > dlg_off and bp < room_tbl and (bp % 4) == 0) {
+            var seen = false;
+            for (uniq.items) |u| if (u == bp) {
+                seen = true;
+                break;
+            };
+            if (!seen) try uniq.append(a, bp);
+        }
+    }
+    try uniq.append(a, room_tbl);
+    std.mem.sort(u32, uniq.items, {}, std.sort.asc(u32));
+
+    const banks = try a.alloc([][]u8, bank_count);
+    for (0..bank_count) |bi| {
+        const bp = readU32(sec1, @as(usize, dlg_off) + bi * 4) orelse 0;
+        if (bp <= dlg_off or bp >= room_tbl or (bp % 4) != 0) {
+            banks[bi] = &.{};
+            continue;
+        }
+        const next_ptr: u32 = for (uniq.items) |u| {
+            if (u > bp) break u;
+        } else room_tbl;
+        var entries_cnt = @as(usize, next_ptr - bp) / 4;
+        while (entries_cnt > 0) {
+            const tail = readU32(sec1, @as(usize, bp) + (entries_cnt - 1) * 4) orelse 0;
+            if (tail != 0) break;
+            entries_cnt -= 1;
+        }
+        const lines = try a.alloc([]u8, entries_cnt);
+        for (0..entries_cnt) |li| {
+            const lid = readU32(sec1, @as(usize, bp) + li * 4) orelse 0;
+            if (lid >= 1 and lid <= raw_lines.len) {
+                lines[li] = try cleanPspDialogue(a, raw_lines[lid - 1]);
+            } else {
+                lines[li] = try a.dupe(u8, "");
+            }
+        }
+        banks[bi] = lines;
+    }
+    return banks;
 }
 
 pub fn exportS2Rooms(
@@ -599,4 +679,36 @@ test "cleanPspDialogue expands hero token and newlines cleanly" {
     const cleaned = try cleanPspDialogue(a, raw);
     defer a.free(cleaned);
     try std.testing.expectEqualStrings("\xe3\x83\xaa\xe3\x82\xaa\xe3\x82\xa6!\n\n---\nOK", cleaned);
+}
+
+test "parseDialogueBanks resolves 1-based line indices, aliased pointers, and empty slots" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var sec1: [96]u8 = @splat(0);
+    const w32 = struct {
+        fn put(buf: []u8, off: usize, v: u32) void {
+            std.mem.writeInt(u32, buf[off..][0..4], v, .little);
+        }
+    }.put;
+    // dlg_off=16: bank0->32, bank1->0, bank2->32 (alias), bank3->44; room_tbl=60
+    w32(&sec1, 16, 32);
+    w32(&sec1, 20, 0);
+    w32(&sec1, 24, 32);
+    w32(&sec1, 28, 44);
+    w32(&sec1, 32, 1);
+    w32(&sec1, 36, 2);
+    w32(&sec1, 40, 0); // trailing alignment pad
+    w32(&sec1, 44, 3);
+
+    const raw_lines = [_][]const u8{ "First\xe2\x88\xa8Page", "Second", "Third" };
+    const banks = try parseDialogueBanks(a, &sec1, 16, 60, &raw_lines);
+    try std.testing.expectEqual(@as(usize, 4), banks.len);
+    try std.testing.expectEqual(@as(usize, 2), banks[0].len);
+    try std.testing.expectEqualStrings("First\n---\nPage", banks[0][0]);
+    try std.testing.expectEqualStrings("Second", banks[0][1]);
+    try std.testing.expectEqual(@as(usize, 0), banks[1].len);
+    try std.testing.expectEqual(@as(usize, 2), banks[2].len);
+    try std.testing.expectEqualStrings("Third", banks[3][0]);
 }

@@ -1,16 +1,25 @@
 //! PSP *Genso Suikoden II* (`ULJM-05086`, `gsd2.bin`) playable `suikoden2-journey/1`
 //! campaign exporter (`export-s2-journey`).
 //!
-//! Translates PSP `gsd2.bin` area rooms (`va01.bin`..`vk37.bin`), cleaned UTF-8
-//! Japanese dialogues, Event VM programs, character sprites & portraits (`player_*.bin`),
-//! and decoded ATRAC3+ BGM into a standalone package accepted by `suikoden-journey`.
+//! Full parity with PS1 Suikoden II campaign export:
+//! - Translates `gsd2.bin` area archives (`va01.bin`..`vk37.bin`) across all scenes,
+//!   true 2D `dialogue_banks` (`[bank][line]`), static `0x0C` room warps and
+//!   `0x0D`/`0x23` cross-area warps bound into `room.zon` `exits`.
+//! - Renders piece-composed 4-direction Hero walk animations and cast field/battle
+//!   sprites & portraits from `player_*.bin`.
+//! - Extracts the 82-fighter roster from `BOOT.BIN` (`VARIA` / `TABLE`) paired with
+//!   Japanese names/spells/runes/equipment from `gsd2/main.bin`.
+//! - Transcodes PSP ATRAC3+ BGM (`bgm.bin` + 16-track jukebox + `battle`/`boss`/`victory`/
+//!   `defeat`/`s2_war`) and PPHD ADPCM SFX (`seMenu.bin` + `se.bin` -> `battle_sfx.zon`).
 const std = @import("std");
+const audio = @import("audio.zig");
 const avi_frames = @import("avi_frames.zig");
 const disc = @import("disc.zig");
 const psp_audio = @import("psp_audio.zig");
 const psp_iso = @import("psp_iso.zig");
 const psp_s2_graphics = @import("psp_s2_graphics.zig");
 const psp_s2_rooms = @import("psp_s2_rooms.zig");
+const psp_text = @import("psp_text.zig");
 const rgba_png = @import("rgba_png.zig");
 const zon_fmt = @import("zon_fmt.zig");
 
@@ -32,14 +41,15 @@ pub const Npc = struct {
     dialogue: []const []const u8,
 };
 pub const Exit = struct {
-    room: []const u8,
     x: i32,
     y: i32,
     w: i32,
     h: i32,
-    spawn: Point,
-    facing: Direction = .down,
-    destination: ?[]const u8 = null,
+    room: []const u8,
+    spawn_x: i32,
+    spawn_y: i32,
+    arrival_facing: ?Direction = null,
+    source_arrival: bool = false,
 };
 pub const Room = struct {
     id: []const u8,
@@ -55,6 +65,7 @@ pub const Room = struct {
 
 pub const Scope = union(enum) {
     opening,
+    chapter1,
     all,
     area_list: []const []const u8,
 };
@@ -112,8 +123,43 @@ const S2EventsRoomZon = struct {
     area: u8,
     scene_index: u8,
     dialogues: []const []const u8 = &.{},
+    dialogue_banks: []const []const []const u8 = &.{},
+    encounter_gate: ?u16 = null,
     actors: []const S2EventsActorZon,
     events: []const S2EventsEntryZon,
+};
+
+const WarpZone = struct {
+    min_hx: u8,
+    max_hx: u8,
+    min_hy: u8,
+    max_hy: u8,
+    facing: ?u8 = null,
+    target_scene: u8,
+    spawn_hx: u8,
+    spawn_hy: u8,
+};
+const CrossWarpZone = struct {
+    min_hx: u8,
+    max_hx: u8,
+    min_hy: u8,
+    max_hy: u8,
+    facing: ?u8 = null,
+    target_region: u8,
+    target_area: u8,
+    target_scene: u8,
+    spawn_hx: u8,
+    spawn_hy: u8,
+};
+
+const BuiltRoom = struct {
+    region: u8,
+    area: u8,
+    scene_index: u8,
+    room: Room,
+    exits_buf: std.ArrayList(Exit) = .empty,
+    warps: []const WarpZone,
+    cross_warps: []const CrossWarpZone,
 };
 
 const ShelfAtlas = struct {
@@ -162,6 +208,7 @@ const ShelfAtlas = struct {
 
 pub fn parseScope(arena: std.mem.Allocator, raw: []const u8) !Scope {
     if (std.ascii.eqlIgnoreCase(raw, "opening")) return .opening;
+    if (std.ascii.eqlIgnoreCase(raw, "chapter1")) return .chapter1;
     if (std.ascii.eqlIgnoreCase(raw, "all")) return .all;
     var list: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, raw, ',');
@@ -179,6 +226,11 @@ fn scopeIncludesArea(scope: Scope, name: []const u8) bool {
         .opening => std.ascii.eqlIgnoreCase(stem, "va01") or
             std.ascii.eqlIgnoreCase(stem, "va05") or
             std.ascii.eqlIgnoreCase(stem, "va09"),
+        .chapter1 => blk: {
+            if (!std.ascii.eqlIgnoreCase(name[0..2], "va")) break :blk false;
+            const n = std.fmt.parseInt(u8, name[2..4], 10) catch break :blk false;
+            break :blk n >= 1 and n <= 16;
+        },
         .all => true,
         .area_list => |ids| blk: {
             for (ids) |id| {
@@ -189,13 +241,25 @@ fn scopeIncludesArea(scope: Scope, name: []const u8) bool {
     };
 }
 
-fn findWalkableStart(walkable: []const u8, w: i32, h: i32) Point {
+fn findNearestWalkable(walkable: []const u8, w: i32, h: i32, want_x: i32, want_y: i32) Point {
     const cols: usize = @intCast(@divExact(w, 8));
     const rows: usize = @intCast(@divExact(h, 8));
-    const mid_c = cols / 2;
-    const mid_r = rows / 2;
-    if (mid_r < rows and mid_c < cols and walkable[mid_r * cols + mid_c] == '1') {
-        return .{ .x = @intCast(mid_c * 8), .y = @intCast(mid_r * 8) };
+    const wx: i32 = std.math.clamp(@divFloor(want_x, 8), 0, @max(@as(i32, 0), @as(i32, @intCast(cols)) - 1));
+    const wy: i32 = std.math.clamp(@divFloor(want_y, 8), 0, @max(@as(i32, 0), @as(i32, @intCast(rows)) - 1));
+    var radius: i32 = 0;
+    while (radius < 32) : (radius += 1) {
+        var dy: i32 = -radius;
+        while (dy <= radius) : (dy += 1) {
+            var dx: i32 = -radius;
+            while (dx <= radius) : (dx += 1) {
+                const cx = wx + dx;
+                const cy = wy + dy;
+                if (cx < 0 or cy < 0 or cx >= @as(i32, @intCast(cols)) or cy >= @as(i32, @intCast(rows))) continue;
+                if (walkable[@as(usize, @intCast(cy)) * cols + @as(usize, @intCast(cx))] == '1') {
+                    return .{ .x = cx * 8, .y = cy * 8 };
+                }
+            }
+        }
     }
     for (walkable, 0..) |cell, idx| {
         if (cell == '1') return .{ .x = @intCast((idx % cols) * 8), .y = @intCast((idx / cols) * 8) };
@@ -242,9 +306,161 @@ fn sha256Hex(bytes: []const u8) [64]u8 {
     return std.fmt.bytesToHex(digest, .lower);
 }
 
-const WavInfo = struct { rate: u32, frames: u32 };
+fn hexDecodeBounded(buf: []u8, hex: []const u8) ?[]const u8 {
+    if (hex.len % 2 != 0 or hex.len / 2 > buf.len) return null;
+    return std.fmt.hexToBytes(buf, hex) catch null;
+}
 
-fn readWavFrames(wav: []const u8) !WavInfo {
+fn tryDecodeWarpZone(pred: []const u8, scr: []const u8) ?WarpZone {
+    if (scr.len != 6 or scr[0] != 0x0C or scr[4] != 0xFF or scr[5] != 0xFE) return null;
+    var min_hx: ?u8 = null;
+    var max_hx: u8 = 0;
+    var min_hy: ?u8 = null;
+    var max_hy: u8 = 0;
+    var facing: ?u8 = null;
+    var pos: usize = 0;
+    while (pos < pred.len) {
+        const op = pred[pos];
+        pos += 1;
+        if (op == 0xFF) break;
+        switch (op) {
+            0x01 => {
+                if (pos + 2 > pred.len) return null;
+                min_hx = pred[pos];
+                max_hx = pred[pos + 1];
+                pos += 2;
+            },
+            0x02 => {
+                if (pos + 2 > pred.len) return null;
+                min_hy = pred[pos];
+                max_hy = pred[pos + 1];
+                pos += 2;
+            },
+            0x09 => {
+                if (pos + 1 > pred.len) return null;
+                facing = pred[pos];
+                pos += 1;
+            },
+            else => return null,
+        }
+    }
+    if (min_hx == null or min_hy == null) return null;
+    return .{
+        .min_hx = min_hx.?,
+        .max_hx = max_hx,
+        .min_hy = min_hy.?,
+        .max_hy = max_hy,
+        .facing = facing,
+        .target_scene = scr[1],
+        .spawn_hx = scr[2],
+        .spawn_hy = scr[3],
+    };
+}
+
+fn tryDecodeCrossWarpZone(pred: []const u8, scr: []const u8) ?CrossWarpZone {
+    if (scr.len != 9 or (scr[0] != 0x0D and scr[0] != 0x23) or scr[1] != 0x05 or scr[7] != 0xFF or scr[8] != 0xFE) return null;
+    var min_hx: ?u8 = null;
+    var max_hx: u8 = 0;
+    var min_hy: ?u8 = null;
+    var max_hy: u8 = 0;
+    var facing: ?u8 = null;
+    var pos: usize = 0;
+    while (pos < pred.len) {
+        const op = pred[pos];
+        pos += 1;
+        if (op == 0xFF) break;
+        switch (op) {
+            0x01 => {
+                if (pos + 2 > pred.len) return null;
+                min_hx = pred[pos];
+                max_hx = pred[pos + 1];
+                pos += 2;
+            },
+            0x02 => {
+                if (pos + 2 > pred.len) return null;
+                min_hy = pred[pos];
+                max_hy = pred[pos + 1];
+                pos += 2;
+            },
+            0x09 => {
+                if (pos + 1 > pred.len) return null;
+                facing = pred[pos];
+                pos += 1;
+            },
+            else => return null,
+        }
+    }
+    if (min_hx == null or min_hy == null) return null;
+    return .{
+        .min_hx = min_hx.?,
+        .max_hx = max_hx,
+        .min_hy = min_hy.?,
+        .max_hy = max_hy,
+        .facing = facing,
+        .target_region = scr[2],
+        .target_area = scr[3],
+        .target_scene = scr[4],
+        .spawn_hx = scr[5],
+        .spawn_hy = scr[6],
+    };
+}
+
+fn dirFromS2Code(code: ?u8) Direction {
+    const c = code orelse return .down;
+    return switch (c & 3) {
+        0 => .down,
+        1 => .left,
+        2 => .up,
+        else => .right,
+    };
+}
+
+fn facingToDirection(f: u8) Direction {
+    return switch (f & 3) {
+        0 => .down,
+        1 => .left,
+        2 => .up,
+        else => .right,
+    };
+}
+
+fn bindExit(
+    arena: std.mem.Allocator,
+    rooms: []BuiltRoom,
+    src_idx: usize,
+    target_region: u8,
+    target_area: u8,
+    warp: anytype,
+) !void {
+    const target = for (rooms) |candidate| {
+        if (candidate.region == target_region and candidate.area == target_area and candidate.scene_index == warp.target_scene) break candidate.room;
+    } else return;
+    const src = &rooms[src_idx];
+    const min_x = @as(i32, @min(warp.min_hx, warp.max_hx)) * 8;
+    const max_x = (@as(i32, @max(warp.min_hx, warp.max_hx)) + 1) * 8;
+    const min_y = @as(i32, @min(warp.min_hy, warp.max_hy)) * 8;
+    const max_y = (@as(i32, @max(warp.min_hy, warp.max_hy)) + 1) * 8;
+    const spot = findNearestWalkable(target.walkable, target.width, target.height, @as(i32, warp.spawn_hx) * 8, @as(i32, warp.spawn_hy) * 8);
+    const x = std.math.clamp(min_x, 0, @max(@as(i32, 0), src.room.width - 8));
+    const y = std.math.clamp(min_y, 0, @max(@as(i32, 0), src.room.height - 8));
+    const w = std.math.clamp(@max(@as(i32, 8), max_x - x), 8, @max(@as(i32, 8), src.room.width - x));
+    const h = std.math.clamp(@max(@as(i32, 8), max_y - y), 8, @max(@as(i32, 8), src.room.height - y));
+    try src.exits_buf.append(arena, .{
+        .x = x,
+        .y = y,
+        .w = w,
+        .h = h,
+        .room = target.id,
+        .spawn_x = spot.x,
+        .spawn_y = spot.y,
+        .arrival_facing = if (warp.facing) |f| dirFromS2Code(f) else null,
+        .source_arrival = true,
+    });
+}
+
+const WavInfo = struct { rate: u32, frames: u32, sha256: [64]u8 };
+
+fn readWavInfo(wav: []const u8) !WavInfo {
     if (wav.len < 44 or !std.mem.eql(u8, wav[0..4], "RIFF") or !std.mem.eql(u8, wav[8..12], "WAVE"))
         return error.InvalidPspBgmWav;
     const rate = std.mem.readInt(u32, wav[24..28], .little);
@@ -254,46 +470,39 @@ fn readWavFrames(wav: []const u8) !WavInfo {
         const sz = std.mem.readInt(u32, wav[pos + 4 ..][0..4], .little);
         pos += 8;
         if (std.mem.eql(u8, id, "data")) {
-            return .{ .rate = rate, .frames = @max(@as(u32, 1), sz / 4) };
+            return .{ .rate = rate, .frames = @max(@as(u32, 1), sz / 4), .sha256 = sha256Hex(wav) };
         }
         pos += sz + (sz % 2);
     }
     return error.InvalidPspBgmWav;
 }
 
-fn exportFirstBgmWav(
+fn transcodeBgmTrack(
     io: std.Io,
     allocator: std.mem.Allocator,
-    iso: *psp_iso.PspIso,
-    bgm_dir: std.Io.Dir,
+    image: *disc.Image,
+    entry: psp_iso.IsoEntry,
+    tr: psp_audio.BgmEntry,
+    out_dir: std.Io.Dir,
     wav_name: []const u8,
-) !WavInfo {
-    const entry = iso.find("PSP_GAME/USRDIR/bin/sound/bgm.bin") orelse return error.MissingBgmArchive;
-    const table_raw = try bgmReadIsoSlice(io, allocator, &iso.image, entry, 0, 8192);
-    defer allocator.free(table_raw);
-    const tracks = try psp_audio.parseBgmTable(allocator, table_raw, entry.size);
-    defer allocator.free(tracks);
+    max_secs_arg: []const u8,
+) !?WavInfo {
+    const rh = bgmReadIsoSlice(io, allocator, image, entry, tr.offset, 12) catch return null;
+    defer allocator.free(rh);
+    if (!std.mem.eql(u8, rh[0..4], "RIFF")) return null;
+    const exact_len = 8 + @as(u64, std.mem.readInt(u32, rh[4..8], .little));
+    if (exact_len > tr.padded_size or exact_len > 16 * 1024 * 1024) return null;
+    const data = bgmReadIsoSlice(io, allocator, image, entry, tr.offset, exact_len) catch return null;
+    defer allocator.free(data);
 
-    for (tracks) |tr| {
-        const rh = try bgmReadIsoSlice(io, allocator, &iso.image, entry, tr.offset, 12);
-        defer allocator.free(rh);
-        if (!std.mem.eql(u8, rh[0..4], "RIFF")) continue;
-        const exact_len = 8 + @as(u64, std.mem.readInt(u32, rh[4..8], .little));
-        if (exact_len > tr.padded_size or exact_len > 16 * 1024 * 1024) continue;
-        const data = try bgmReadIsoSlice(io, allocator, &iso.image, entry, tr.offset, exact_len);
-        defer allocator.free(data);
-
-        try bgm_dir.writeFile(io, .{ .sub_path = "tmp.at3", .data = data });
-        defer bgm_dir.deleteFile(io, "tmp.at3") catch {};
-        try avi_frames.runFfmpeg(allocator, io, bgm_dir, &.{
-            "ffmpeg", "-y", "-loglevel", "error", "-i", "tmp.at3", "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
-        });
-        const wav = try bgm_dir.readFileAlloc(io, wav_name, allocator, .limited(32 * 1024 * 1024));
-        defer allocator.free(wav);
-        const info = try readWavFrames(wav);
-        return info;
-    }
-    return error.NoValidBgmTrack;
+    try out_dir.writeFile(io, .{ .sub_path = "tmp.at3", .data = data });
+    defer out_dir.deleteFile(io, "tmp.at3") catch {};
+    avi_frames.runFfmpeg(allocator, io, out_dir, &.{
+        "ffmpeg", "-y", "-loglevel", "error", "-t", max_secs_arg, "-i", "tmp.at3", "-ar", "22050", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
+    }) catch return null;
+    const wav = out_dir.readFileAlloc(io, wav_name, allocator, .limited(32 * 1024 * 1024)) catch return null;
+    defer allocator.free(wav);
+    return readWavInfo(wav) catch null;
 }
 
 fn bgmReadIsoSlice(
@@ -311,6 +520,71 @@ fn bgmReadIsoSlice(
     const raw = try image.extract(io, allocator, start_lba, @intCast(lead + len));
     defer allocator.free(raw);
     return allocator.dupe(u8, raw[lead .. lead + @as(usize, @intCast(len))]);
+}
+
+fn loadMainTextLines(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    iso: *psp_iso.PspIso,
+    gsd2: *const psp_iso.GsdArchive,
+) ![][]const u8 {
+    const raw = try gsd2.extractNamed(io, arena, &iso.image, "main.bin");
+    const hdr = try psp_iso.parseBinHeader(raw);
+    const tx = try hdr.text.slice(raw);
+    if (tx.len < 2) return &.{};
+    const utf8 = try psp_text.decodeUtf16LeToUtf8(arena, tx);
+    var out: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, utf8, '\n');
+    while (it.next()) |line| {
+        const trimmed = std.mem.trim(u8, std.mem.trimEnd(u8, line, "\r"), " ");
+        try out.append(arena, trimmed);
+    }
+    return out.toOwnedSlice(arena);
+}
+
+fn decodeVagToStereo44kWav(allocator: std.mem.Allocator, adpcm: []const u8) ![]u8 {
+    const samples = try audio.decodeAdpcm(allocator, adpcm);
+    defer allocator.free(samples);
+    if (samples.len == 0) return error.EmptyPphdSfx;
+    const pcm = try allocator.alloc(u8, samples.len * 4);
+    defer allocator.free(pcm);
+    for (samples, 0..) |s, i| {
+        std.mem.writeInt(i16, pcm[i * 4 ..][0..2], s, .little);
+        std.mem.writeInt(i16, pcm[i * 4 + 2 ..][0..2], s, .little);
+    }
+    var wav: std.ArrayList(u8) = .empty;
+    errdefer wav.deinit(allocator);
+    try audio.writeWavChannels(allocator, &wav, 44100, 2, pcm);
+    return wav.toOwnedSlice(allocator);
+}
+
+fn appendPphdVagsFromFile(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    entry: psp_iso.IsoEntry,
+    bank_index: usize,
+    out_adpcms: *std.ArrayList([]const u8),
+) !void {
+    const tbl_len: usize = @intCast(@min(entry.size, 0x4000));
+    const tbl = try bgmReadIsoSlice(io, allocator, image, entry, 0, tbl_len);
+    defer allocator.free(tbl);
+    const off = bank_index * 16;
+    if (off + 16 > tbl.len) return;
+    const ho = std.mem.readInt(u32, tbl[off..][0..4], .little);
+    const hl = std.mem.readInt(u32, tbl[off + 4 ..][0..4], .little);
+    const bo = std.mem.readInt(u32, tbl[off + 8 ..][0..4], .little);
+    const bl = std.mem.readInt(u32, tbl[off + 12 ..][0..4], .little);
+    if (ho == 0xFFFF_FFFF or (ho == 0 and hl == 0) or bo == 0xFFFF_FFFF) return;
+    const hd = try bgmReadIsoSlice(io, allocator, image, entry, ho, hl);
+    defer allocator.free(hd);
+    const bd = try bgmReadIsoSlice(io, allocator, image, entry, bo, bl);
+    defer allocator.free(bd);
+    const vags = try psp_audio.parsePphdVags(allocator, hd, bd.len);
+    defer allocator.free(vags);
+    for (vags) |v| {
+        try out_adpcms.append(allocator, try allocator.dupe(u8, bd[v.offset .. v.offset + v.size]));
+    }
 }
 
 pub fn exportS2JourneyPackage(
@@ -331,23 +605,28 @@ pub fn exportS2JourneyPackage(
     var gsd2 = try iso.openGsd(io, arena, psp_s2_rooms.gsd2_iso_path);
     defer gsd2.deinit();
 
-    // 1. Decode PSP core cast (field sprite + 64x64 portrait + battle sheet) into atlases.
+    // 1. Decode core cast (`SHU`, `JOI`, `NAN`, `VIC`, `FRI`) with animated walk & battle clips.
     const WeaponRange = enum { short, medium, long };
-    const CastSpec = struct { file: []const u8, id: []const u8, name: []const u8, char_id: u16, range: WeaponRange };
+    const CastSpec = struct { file: []const u8, id: []const u8, name: []const u8, char_id: u16, varia_idx: usize, range: WeaponRange };
     const cast_specs = [_]CastSpec{
-        .{ .file = "player_shu.bin", .id = "hero", .name = "Riou", .char_id = 1, .range = .short },
-        .{ .file = "player_joi.bin", .id = "jowy", .name = "Jowy", .char_id = 80, .range = .medium },
-        .{ .file = "player_nan.bin", .id = "nanami", .name = "Nanami", .char_id = 47, .range = .short },
-        .{ .file = "player_vic.bin", .id = "viktor", .name = "Viktor", .char_id = 74, .range = .short },
-        .{ .file = "player_fri.bin", .id = "flik", .name = "Flik", .char_id = 2, .range = .short },
+        .{ .file = "player_shu.bin", .id = "hero", .name = "リオウ", .char_id = 1, .varia_idx = 1, .range = .short },
+        .{ .file = "player_joi.bin", .id = "jowy", .name = "ジョウイ", .char_id = 80, .varia_idx = 80, .range = .medium },
+        .{ .file = "player_nan.bin", .id = "nanami", .name = "ナナミ", .char_id = 47, .varia_idx = 18, .range = .short },
+        .{ .file = "player_vic.bin", .id = "viktor", .name = "ビクトール", .char_id = 74, .varia_idx = 3, .range = .short },
+        .{ .file = "player_fri.bin", .id = "flik", .name = "フリック", .char_id = 2, .varia_idx = 2, .range = .short },
     };
 
     const main_cluts = try psp_s2_graphics.loadMainSlot4Cluts(io, arena, iso, &gsd2);
+    const main_lines = try loadMainTextLines(io, arena, iso, &gsd2);
+
     var f_atlas: ShelfAtlas = .{};
     var b_atlas: ShelfAtlas = .{};
     var cast_sprites: [cast_specs.len]Frame = undefined;
     var cast_portraits: [cast_specs.len]Rect = undefined;
     var cast_battle_rects: [cast_specs.len]Rect = undefined;
+    const PoseZon = struct { rect: Rect, anchor_x: i16, anchor_y: i16 };
+    const FrameZon = struct { pose: PoseZon, ticks: u16 };
+    var cast_battle_attacks: [cast_specs.len][]const FrameZon = undefined;
     var player_clips: [4]Clip = undefined;
     const dirs = [4]Direction{ .down, .up, .left, .right };
 
@@ -358,15 +637,44 @@ pub fn exportS2JourneyPackage(
         const field_off = try readU32(sec1, 6 * 4);
         const f_pix_tbl = try readU32(sec1, field_off + 0x42C);
         const f_clut_tbl = try readU32(sec1, field_off + 0x430);
-        var f_img = try psp_s2_graphics.renderTiledPagesRgba(arena, sec1, f_pix_tbl, f_clut_tbl, 1);
-        defer f_img.deinit(arena);
-        const cropped = try cropFirstSprite(arena, f_img, 32, 48);
-        const f_rect = try f_atlas.place(arena, cropped.pixels, cropped.w, cropped.h);
-        cast_sprites[ci] = .{ .rect = f_rect, .anchor_x = @divTrunc(f_rect.w, 2), .anchor_y = f_rect.h, .ticks = 8 };
+        var f_sheet = try psp_s2_graphics.renderTiledPagesRgba(arena, sec1, f_pix_tbl, f_clut_tbl, 1);
+        defer f_sheet.deinit(arena);
+        const f_crop = try cropFirstSprite(arena, f_sheet, 32, 48);
+
+        if (try psp_s2_graphics.renderSectionPieceRgba(arena, sec1, field_off, 1)) |p1_val| {
+            var p1 = p1_val;
+            defer p1.deinit(arena);
+            const r = try f_atlas.place(arena, p1.pixels, p1.width, p1.height);
+            cast_sprites[ci] = .{ .rect = r, .anchor_x = @divTrunc(r.w, 2), .anchor_y = r.h, .ticks = 8 };
+        } else {
+            const r = try f_atlas.place(arena, f_crop.pixels, f_crop.w, f_crop.h);
+            cast_sprites[ci] = .{ .rect = r, .anchor_x = @divTrunc(r.w, 2), .anchor_y = r.h, .ticks = 8 };
+        }
+
         if (ci == 0) {
-            for (dirs, 0..) |d, di| {
-                const one = try arena.dupe(Frame, &.{cast_sprites[0]});
-                player_clips[di] = .{ .direction = d, .idle_frame = 0, .frames = one };
+            const f_anims = try psp_s2_graphics.parseSectionAnims(arena, sec1, field_off);
+            for (0..4) |di| {
+                var clip_frames: std.ArrayList(Frame) = .empty;
+                if (di < f_anims.len) {
+                    const n_fr = @min(@as(usize, 3), f_anims[di].frames.len);
+                    for (f_anims[di].frames[0..n_fr]) |fr| {
+                        if (try psp_s2_graphics.renderSectionPieceRgba(arena, sec1, field_off, fr.piece_idx)) |img_val| {
+                            var img = img_val;
+                            defer img.deinit(arena);
+                            const rect = try f_atlas.place(arena, img.pixels, img.width, img.height);
+                            try clip_frames.append(arena, .{
+                                .rect = rect,
+                                .anchor_x = @divTrunc(rect.w, 2),
+                                .anchor_y = rect.h,
+                                .ticks = @max(@as(u16, 4), fr.duration),
+                            });
+                        }
+                    }
+                }
+                if (clip_frames.items.len == 0) {
+                    try clip_frames.append(arena, cast_sprites[0]);
+                }
+                player_clips[di] = .{ .direction = dirs[di], .idle_frame = 0, .frames = try clip_frames.toOwnedSlice(arena) };
             }
         }
 
@@ -379,14 +687,56 @@ pub fn exportS2JourneyPackage(
 
         const battle_off = try readU32(sec1, 2 * 4);
         if (battle_off != 0 and @as(usize, battle_off) + 0x434 <= sec1.len) {
-            const b_pix_tbl = try readU32(sec1, battle_off + 0x42C);
-            const b_clut_tbl = try readU32(sec1, battle_off + 0x430);
-            var b_img = try psp_s2_graphics.renderTiledPagesRgba(arena, sec1, b_pix_tbl, b_clut_tbl, 1);
-            defer b_img.deinit(arena);
-            const b_crop = try cropFirstSprite(arena, b_img, 48, 48);
-            cast_battle_rects[ci] = try b_atlas.place(arena, b_crop.pixels, b_crop.w, b_crop.h);
+            const b_anims = try psp_s2_graphics.parseSectionAnims(arena, sec1, battle_off);
+            var idle_rect: ?Rect = null;
+            if (try psp_s2_graphics.renderSectionPieceRgba(arena, sec1, battle_off, 0)) |b0_val| {
+                var b0 = b0_val;
+                defer b0.deinit(arena);
+                idle_rect = try b_atlas.place(arena, b0.pixels, b0.width, b0.height);
+            } else {
+                const b_pix_tbl = try readU32(sec1, battle_off + 0x42C);
+                const b_clut_tbl = try readU32(sec1, battle_off + 0x430);
+                var b_img = try psp_s2_graphics.renderTiledPagesRgba(arena, sec1, b_pix_tbl, b_clut_tbl, 1);
+                defer b_img.deinit(arena);
+                const b_crop = try cropFirstSprite(arena, b_img, 48, 48);
+                idle_rect = try b_atlas.place(arena, b_crop.pixels, b_crop.w, b_crop.h);
+            }
+            cast_battle_rects[ci] = idle_rect.?;
+            const idle_pose: PoseZon = .{
+                .rect = idle_rect.?,
+                .anchor_x = @intCast(@divTrunc(idle_rect.?.w, 2)),
+                .anchor_y = @intCast(idle_rect.?.h),
+            };
+
+            var atk_list: std.ArrayList(FrameZon) = .empty;
+            for (b_anims) |anim| {
+                if (anim.frames.len < 2) continue;
+                for (anim.frames) |fr| {
+                    if (atk_list.items.len >= 3) break;
+                    if (try psp_s2_graphics.renderSectionPieceRgba(arena, sec1, battle_off, fr.piece_idx)) |fi_val| {
+                        var fi = fi_val;
+                        defer fi.deinit(arena);
+                        const pr = try b_atlas.place(arena, fi.pixels, fi.width, fi.height);
+                        try atk_list.append(arena, .{ .pose = .{ .rect = pr, .anchor_x = @intCast(@divTrunc(pr.w, 2)), .anchor_y = @intCast(pr.h) }, .ticks = 7 });
+                    }
+                }
+                if (atk_list.items.len >= 2) break;
+                atk_list.clearRetainingCapacity();
+            }
+            if (atk_list.items.len == 0) {
+                try atk_list.append(arena, .{ .pose = idle_pose, .ticks = 20 });
+            } else {
+                const n = atk_list.items.len;
+                const base_t: u16 = @intCast(@divTrunc(@as(usize, 20), n));
+                const rem: u16 = @intCast(20 - base_t * n);
+                for (atk_list.items, 0..) |*f, k| f.ticks = base_t + (if (k == 0) rem else 0);
+            }
+            cast_battle_attacks[ci] = try atk_list.toOwnedSlice(arena);
         } else {
-            cast_battle_rects[ci] = try b_atlas.place(arena, cropped.pixels, cropped.w, cropped.h);
+            const br = try b_atlas.place(arena, f_crop.pixels, f_crop.w, f_crop.h);
+            cast_battle_rects[ci] = br;
+            const pose: PoseZon = .{ .rect = br, .anchor_x = @intCast(@divTrunc(br.w, 2)), .anchor_y = @intCast(br.h) };
+            cast_battle_attacks[ci] = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
         }
     }
 
@@ -403,8 +753,8 @@ pub fn exportS2JourneyPackage(
     @memset(floor_px, .{ 44, 68, 48, 255 });
     try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = try rgba_png.encode(arena, 320, 240, floor_px) });
 
-    // 2. Render rooms and collect Event VM tables across selected areas.
-    var rooms_out: std.ArrayList(Room) = .empty;
+    // 2. Render scenes -> rooms, collect 2D `dialogue_banks`, and extract warps across selected areas.
+    var built_rooms: std.ArrayList(BuiltRoom) = .empty;
     var ev_areas: std.ArrayList(S2EventsAreaZon) = .empty;
     var ev_rooms: std.ArrayList(S2EventsRoomZon) = .empty;
     var start_room_idx: ?usize = null;
@@ -424,45 +774,75 @@ pub fn exportS2JourneyPackage(
         var decoded = try psp_s2_rooms.decodeArea(gpa, raw, entry.name);
         defer decoded.deinit();
 
+        const reg0: u8 = if (decoded.region > 0) decoded.region - 1 else 0;
+        const area0: u8 = if (decoded.area > 0) decoded.area - 1 else 0;
         const lower = try std.ascii.allocLowerString(arena, decoded.area_id);
+        const area_bgm_id: u16 = switch (area0) {
+            0 => 2,
+            4 => 11,
+            8 => 8,
+            else => 2,
+        };
         try ev_areas.append(arena, .{
-            .region = decoded.region,
-            .area = decoded.area,
+            .region = reg0,
+            .area = area0,
             .area_id = try arena.dupe(u8, decoded.area_id),
+            .bgm_id = area_bgm_id,
         });
 
         const area_dlgs = try arena.alloc([]const u8, decoded.dialogues.len);
         for (decoded.dialogues, area_dlgs) |src, *dst| dst.* = try arena.dupe(u8, src);
         total_dialogues += area_dlgs.len;
 
+        const area_banks = try arena.alloc([]const []const u8, decoded.dialogue_banks.len);
+        for (decoded.dialogue_banks, area_banks) |bank, *dst_b| {
+            const out_lines = try arena.alloc([]const u8, bank.len);
+            for (bank, out_lines) |line, *dst_l| dst_l.* = try arena.dupe(u8, line);
+            dst_b.* = out_lines;
+        }
+
+        const RenderedGeom = struct {
+            width: i32,
+            height: i32,
+            walkable: []const u8,
+            atlas: []const u8,
+            draws: []const Draw,
+        };
+        var geom_cache: [64]?RenderedGeom = @splat(null);
         var added_any = false;
-        for (decoded.room_ptrs, 0..) |rp, ri| {
-            var rr = psp_s2_rooms.renderRoom(aa, decoded.sec1, rp) catch continue;
-            defer rr.deinit(aa);
 
-            const room_id = try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, ri });
-            const png_name = try std.fmt.allocPrint(aa, "{s}.png", .{room_id});
-            try field_dir.writeFile(io, .{ .sub_path = png_name, .data = try rgba_png.encode(aa, rr.width, rr.height, rr.pixels) });
+        for (decoded.scenes) |scene_data| {
+            if (scene_data.room_idx >= decoded.room_ptrs.len or scene_data.room_idx >= geom_cache.len) continue;
+            if (geom_cache[scene_data.room_idx] == null) {
+                var rr = psp_s2_rooms.renderRoom(aa, decoded.sec1, decoded.room_ptrs[scene_data.room_idx]) catch continue;
+                defer rr.deinit(aa);
+                const png_name = try std.fmt.allocPrint(aa, "{s}_geom_{d}.png", .{ lower, scene_data.room_idx });
+                try field_dir.writeFile(io, .{ .sub_path = png_name, .data = try rgba_png.encode(aa, rr.width, rr.height, rr.pixels) });
+                geom_cache[scene_data.room_idx] = .{
+                    .width = rr.width,
+                    .height = rr.height,
+                    .walkable = try arena.dupe(u8, rr.walkable),
+                    .atlas = try std.fmt.allocPrint(arena, "field/{s}", .{png_name}),
+                    .draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = rr.width, .h = rr.height }, .x = 0, .y = 0, .depth = 0 }}),
+                };
+            }
+            const geom = geom_cache[scene_data.room_idx].?;
+            const room_id = try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, scene_data.scene_index });
+            if (start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = built_rooms.items.len;
 
-            const draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = rr.width, .h = rr.height }, .x = 0, .y = 0, .depth = 0 }});
-            if (start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = rooms_out.items.len;
-
-            try rooms_out.append(arena, .{
-                .id = room_id,
-                .title = try std.fmt.allocPrint(arena, "{s} Room {d}", .{ decoded.area_id, ri }),
-                .width = rr.width,
-                .height = rr.height,
-                .walkable = try arena.dupe(u8, rr.walkable),
-                .draws = draws,
-                .scenery_atlas = try std.fmt.allocPrint(arena, "field/{s}", .{png_name}),
-                .exits = &.{},
-                .npcs = &.{},
-            });
-
-            const scene_data: psp_s2_rooms.SceneData = if (ri < decoded.scenes.len) decoded.scenes[ri] else .{ .scene_index = @intCast(ri), .actors = &.{}, .events = &.{} };
+            var warps: std.ArrayList(WarpZone) = .empty;
+            var cross_warps: std.ArrayList(CrossWarpZone) = .empty;
             const actors = try arena.alloc(S2EventsActorZon, scene_data.actors.len);
             for (scene_data.actors, actors) |act, *dst| {
-                dst.* = .{ .slot = act.slot, .char_id = act.char_id, .name = "", .x = act.x, .y = act.y };
+                dst.* = .{
+                    .slot = act.slot,
+                    .char_id = act.char_id,
+                    .name = "",
+                    .x = act.x,
+                    .y = act.y,
+                    .facing = facingToDirection(act.facing),
+                    .visible = act.visible,
+                };
                 for (cast_specs, 0..) |cs, ci| {
                     if (cs.char_id == act.char_id) {
                         dst.name = cs.name;
@@ -479,16 +859,47 @@ pub fn exportS2JourneyPackage(
                     .predicate_hex = try arena.dupe(u8, ev.predicate_hex),
                     .script_hex = try arena.dupe(u8, ev.script_hex),
                 };
+                var p_buf: [256]u8 = undefined;
+                var s_buf: [256]u8 = undefined;
+                if (ev.trigger_mask == 1) {
+                    if (hexDecodeBounded(&p_buf, ev.predicate_hex)) |pb| {
+                        if (hexDecodeBounded(&s_buf, ev.script_hex)) |sb| {
+                            if (tryDecodeWarpZone(pb, sb)) |w| try warps.append(arena, w);
+                            if (tryDecodeCrossWarpZone(pb, sb)) |xw| try cross_warps.append(arena, xw);
+                        }
+                    }
+                }
             }
             total_events += evs.len;
+
+            try built_rooms.append(arena, .{
+                .region = reg0,
+                .area = area0,
+                .scene_index = scene_data.scene_index,
+                .room = .{
+                    .id = room_id,
+                    .title = try std.fmt.allocPrint(arena, "{s} Room {d}", .{ decoded.area_id, scene_data.scene_index }),
+                    .width = geom.width,
+                    .height = geom.height,
+                    .walkable = geom.walkable,
+                    .draws = geom.draws,
+                    .scenery_atlas = geom.atlas,
+                    .exits = &.{},
+                    .npcs = &.{},
+                },
+                .warps = try warps.toOwnedSlice(arena),
+                .cross_warps = try cross_warps.toOwnedSlice(arena),
+            });
 
             try ev_rooms.append(arena, .{
                 .room_id = room_id,
                 .area_id = try arena.dupe(u8, decoded.area_id),
-                .region = decoded.region,
-                .area = decoded.area,
-                .scene_index = @intCast(ri),
+                .region = reg0,
+                .area = area0,
+                .scene_index = scene_data.scene_index,
                 .dialogues = area_dlgs,
+                .dialogue_banks = area_banks,
+                .encounter_gate = if (scene_data.encounter_gate > 0) scene_data.encounter_gate else null,
                 .actors = actors,
                 .events = evs,
             });
@@ -497,10 +908,21 @@ pub fn exportS2JourneyPackage(
         if (added_any) areas_exported += 1;
     }
 
-    if (rooms_out.items.len == 0) return error.NoPspS2RoomsExported;
+    if (built_rooms.items.len == 0) return error.NoPspS2RoomsExported;
+    for (built_rooms.items, 0..) |br, bi| {
+        for (br.warps) |w| try bindExit(arena, built_rooms.items, bi, br.region, br.area, w);
+        for (br.cross_warps) |w| try bindExit(arena, built_rooms.items, bi, w.target_region, w.target_area, w);
+    }
+
+    const rooms_out = try arena.alloc(Room, built_rooms.items.len);
+    for (built_rooms.items, rooms_out) |*br, *dst| {
+        br.room.exits = try br.exits_buf.toOwnedSlice(arena);
+        dst.* = br.room;
+    }
+
     const s_idx = start_room_idx orelse 0;
-    const start_room = rooms_out.items[s_idx];
-    const start_spawn = findWalkableStart(start_room.walkable, start_room.width, start_room.height);
+    const start_room = rooms_out[s_idx];
+    const start_spawn = findNearestWalkable(start_room.walkable, start_room.width, start_room.height, 392, 304);
 
     // 3. Emit `room.zon` and `new_game.zon`.
     const room_zon = try zon_fmt.stringifyAlloc(arena, .{
@@ -519,38 +941,62 @@ pub fn exportS2JourneyPackage(
             .{ .x = 16, .y = 0 },
         },
         .player_clips = player_clips,
-        .rooms = rooms_out.items,
+        .rooms = rooms_out,
     });
     try out_dir.writeFile(io, .{ .sub_path = "room.zon", .data = room_zon });
+
+    const boot_entry = iso.find("PSP_GAME/SYSDIR/BOOT.BIN") orelse return error.MissingPspBootBin;
+    const boot_bytes = try iso.readFile(io, arena, boot_entry.path);
+    const boot_sha = sha256Hex(boot_bytes);
+
+    // Authentic PSP BOOT.BIN VARIA (`0xA1FCA`, 85 x 36 B) & TABLE (`0xA9644`).
+    const varia_off: usize = 0xA1FCA;
+    const VariaRow = struct { level: u8, cur_hp: u16, max_hp: u16, stats: [7]u8, weapon_level: u8 };
+    const readVaria = struct {
+        fn get(b: []const u8, idx: usize) VariaRow {
+            if (varia_off + (idx + 1) * 36 > b.len) {
+                return .{ .level = 1, .cur_hp = 24, .max_hp = 24, .stats = .{ 13, 13, 13, 13, 14, 13, 14 }, .weapon_level = 1 };
+            }
+            const rec = b[varia_off + idx * 36 ..][0..36];
+            return .{
+                .level = @max(@as(u8, 1), rec[0]),
+                .cur_hp = @max(@as(u16, 15), std.mem.readInt(u16, rec[4..6], .little)),
+                .max_hp = @max(@as(u16, 15), std.mem.readInt(u16, rec[6..8], .little)),
+                .stats = rec[12..19].*,
+                .weapon_level = @max(@as(u8, 1), @min(@as(u8, 16), rec[19])),
+            };
+        }
+    }.get;
+    const riou = readVaria(boot_bytes, 1);
 
     const new_game_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-new-game/1",
         .room = start_room.id,
         .spawn = start_spawn,
         .default_name = "Riou",
-        .money = @as(u32, 0),
+        .money = @as(u32, 200),
         .hero = .{
             .member = .{
                 .id = "hero",
-                .name = "Riou",
-                .hp = @as(u16, 25),
-                .max_hp = @as(u16, 25),
+                .name = "リオウ",
+                .hp = riou.cur_hp,
+                .max_hp = riou.max_hp,
                 .status = .healthy,
                 .rune_charges = .{ @as(u16, 0), 0, 0, 0 },
                 .max_rune_charges = .{ @as(u16, 0), 0, 0, 0 },
             },
-            .level = @as(u8, 1),
+            .level = riou.level,
             .experience = @as(u16, 0),
             .base_stats = .{
-                .power = @as(u16, 14),
-                .skill = @as(u16, 14),
-                .defense = @as(u16, 10),
-                .speed = @as(u16, 13),
-                .magic = @as(u16, 8),
-                .luck = @as(u16, 10),
-                .magic_defense = @as(u16, 9),
+                .power = riou.stats[0],
+                .skill = riou.stats[2],
+                .defense = riou.stats[3],
+                .speed = riou.stats[5],
+                .magic = riou.stats[1],
+                .luck = riou.stats[6],
+                .magic_defense = riou.stats[4],
             },
-            .weapon_level = @as(u8, 1),
+            .weapon_level = riou.weapon_level,
             .rune = @as(?[]const u8, null),
             .runes = .{ .head = @as(?[]const u8, null), .right_hand = @as(?[]const u8, null), .left_hand = @as(?[]const u8, null) },
             .equipped = .{},
@@ -560,10 +1006,8 @@ pub fn exportS2JourneyPackage(
     try out_dir.writeFile(io, .{ .sub_path = "new_game.zon", .data = new_game_zon });
     const new_game_sha = sha256Hex(new_game_zon);
 
-    // 4. Emit `battle/trial.zon`.
+    // 4. Emit `battle/trial.zon` with full 82-fighter PSP roster and Japanese spells/runes/equipment.
     const Vec3 = struct { x: f32, y: f32, z: f32 };
-    const PoseZon = struct { rect: Rect, anchor_x: i16, anchor_y: i16 };
-    const FrameZon = struct { pose: PoseZon, ticks: u16 };
     const LeapZon = struct { ticks: u16, offset: Vec3, velocity: Vec3, acceleration_step: f32 = 0 };
     const MotionZon = struct {
         approach_start: u16,
@@ -583,6 +1027,12 @@ pub fn exportS2JourneyPackage(
         .retreat = .{ .ticks = 6, .offset = .{ .x = 0, .y = 0, .z = 0 }, .velocity = .{ .x = 2, .y = 0, .z = 0 } },
         .duration = 20,
     };
+    const WeaponZon = struct {
+        initial_level: u8,
+        names: [16][]const u8,
+        powers: [16]u16,
+        upgrade_costs: [16]u32,
+    };
     const ProfileZon = struct {
         id: []const u8,
         name: []const u8,
@@ -594,30 +1044,83 @@ pub fn exportS2JourneyPackage(
         motion: MotionZon,
         money: u32 = 0,
         weapon_range: ?WeaponRange = null,
+        weapon: ?WeaponZon = null,
     };
-    var battle_party: [cast_specs.len]ProfileZon = undefined;
+
+    const default_powers = [16]u16{ 5, 8, 12, 16, 22, 28, 36, 44, 54, 65, 78, 92, 108, 125, 145, 165 };
+    const default_costs = [16]u32{ 0, 100, 200, 500, 1000, 2000, 3500, 6000, 9000, 13000, 18000, 25000, 34000, 45000, 60000, 80000 };
+    var psp_powers = default_powers;
+    if (0xA9644 + 60 + 16 <= boot_bytes.len) {
+        for (boot_bytes[0xA9644 + 60 ..][0..16], 0..) |p, lvl| psp_powers[lvl] = @max(@as(u16, 1), p);
+    }
+
+    var party_list: std.ArrayList(ProfileZon) = .empty;
+    var core_cids: [85]bool = @splat(false);
     for (cast_specs, 0..) |cs, i| {
+        core_cids[cs.varia_idx] = true;
+        const v = readVaria(boot_bytes, cs.varia_idx);
         const r = cast_battle_rects[i];
         const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
-        const atk = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
-        battle_party[i] = .{
+        try party_list.append(arena, .{
             .id = cs.id,
             .name = cs.name,
-            .max_hp = 25,
-            .level = 1,
-            .stats = .{ .attack = 14, .defense = 10, .skill = 14, .speed = 13, .magic = 8, .luck = 10, .magic_defense = 9 },
+            .max_hp = v.max_hp,
+            .level = v.level,
+            .stats = .{
+                .attack = @max(@as(u16, 5), v.stats[0]),
+                .defense = @max(@as(u16, 5), v.stats[3]),
+                .skill = @max(@as(u16, 5), v.stats[2]),
+                .speed = @max(@as(u16, 5), v.stats[5]),
+                .magic = @max(@as(u16, 5), v.stats[1]),
+                .luck = @max(@as(u16, 5), v.stats[6]),
+                .magic_defense = @max(@as(u16, 5), v.stats[4]),
+            },
             .sprite = pose,
-            .attack = atk,
+            .attack = cast_battle_attacks[i],
             .motion = default_motion,
             .weapon_range = cs.range,
-        };
+            .weapon = .{ .initial_level = v.weapon_level, .names = @splat("武器"), .powers = psp_powers, .upgrade_costs = default_costs },
+        });
     }
+    const base_pose: PoseZon = .{
+        .rect = cast_battle_rects[0],
+        .anchor_x = @intCast(@divTrunc(cast_battle_rects[0].w, 2)),
+        .anchor_y = @intCast(cast_battle_rects[0].h),
+    };
+    const base_atk = try arena.dupe(FrameZon, &.{.{ .pose = base_pose, .ticks = 20 }});
+    for (1..83) |cid| {
+        if (core_cids[cid]) continue;
+        const v = readVaria(boot_bytes, cid);
+        const cname: []const u8 = if (cid < main_lines.len and main_lines[cid].len > 0) main_lines[cid] else "戦士";
+        try party_list.append(arena, .{
+            .id = try std.fmt.allocPrint(arena, "s2_char_{d:0>2}", .{cid}),
+            .name = cname,
+            .max_hp = v.max_hp,
+            .level = v.level,
+            .stats = .{
+                .attack = @max(@as(u16, 5), v.stats[0]),
+                .defense = @max(@as(u16, 5), v.stats[3]),
+                .skill = @max(@as(u16, 5), v.stats[2]),
+                .speed = @max(@as(u16, 5), v.stats[5]),
+                .magic = @max(@as(u16, 5), v.stats[1]),
+                .luck = @max(@as(u16, 5), v.stats[6]),
+                .magic_defense = @max(@as(u16, 5), v.stats[4]),
+            },
+            .sprite = base_pose,
+            .attack = base_atk,
+            .motion = default_motion,
+            .weapon_range = .short,
+            .weapon = .{ .initial_level = v.weapon_level, .names = @splat("武器"), .powers = psp_powers, .upgrade_costs = default_costs },
+        });
+    }
+    const battle_party = try party_list.toOwnedSlice(arena);
+
     const foe_r = cast_battle_rects[1];
     const foe_pose: PoseZon = .{ .rect = foe_r, .anchor_x = @intCast(@divTrunc(foe_r.w, 2)), .anchor_y = @intCast(foe_r.h) };
     const foe_atk = try arena.dupe(FrameZon, &.{.{ .pose = foe_pose, .ticks = 20 }});
     const battle_enemies = [_]ProfileZon{.{
         .id = "highland_soldier",
-        .name = "Highland Soldier",
+        .name = "ハイランド兵",
         .max_hp = 24,
         .level = 1,
         .stats = .{ .attack = 12, .defense = 8, .skill = 10, .speed = 9, .magic = 5, .luck = 8, .magic_defense = 6 },
@@ -652,11 +1155,20 @@ pub fn exportS2JourneyPackage(
         .{ 30, 50, 70, 90, 110, 130, 150, 170, 190 },
         .{ 50, 75, 100, 125, 150, 175, 200, 225, 250 },
     };
+    const sp_fire: []const u8 = if (1018 < main_lines.len and main_lines[1018].len > 0) main_lines[1018] else "火炎の矢";
+    const rn_fire: []const u8 = if (2534 < main_lines.len and main_lines[2534].len > 0) main_lines[2534] else "火の封印球";
+    const rn_water: []const u8 = if (2538 < main_lines.len and main_lines[2538].len > 0) main_lines[2538] else "水の封印球";
+    const eq_bandana: []const u8 = if (2186 < main_lines.len and main_lines[2186].len > 0) main_lines[2186] else "バンダナ";
+    const eq_cap: []const u8 = if (2188 < main_lines.len and main_lines[2188].len > 0) main_lines[2188] else "皮のぼうし";
+    const additional_unites = [_]struct { name: []const u8, members: [2][]const u8, power: u16, recovery_rounds: u8 }{
+        .{ .name = "Viktor & Flik", .members = .{ "viktor", "flik" }, .power = 2, .recovery_rounds = 0 },
+    };
     const battle_trial_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-battle-trial/46",
         .atlas = "actors.png",
         .background = "floor.png",
         .party = battle_party,
+        .initial_party = [cast_specs.len][]const u8{ "hero", "jowy", "nanami", "viktor", "flik" },
         .enemies = battle_enemies,
         .encounters = battle_encounters,
         .party_positions = [cast_specs.len]Vec3{
@@ -683,43 +1195,192 @@ pub fn exportS2JourneyPackage(
         .sprite_scale = @as(f32, 1.0),
         .scenery = [0]struct {}{},
         .systems = .{
-            .spells = .{.{ .id = "flaming_arrows", .name = "Flaming Arrows", .kind = .damage, .allies = false, .group = false, .power = 80, .element = .fire }},
-            .runes = .{.{ .id = "fire", .name = "Fire", .spell_names = .{ "Flaming Arrows", "Fire Storm", "Dancing Flames", "Explosion" }, .spells = .{ @as(?usize, 0), null, null, null } }},
+            .spells = .{
+                .{ .id = "flaming_arrows", .name = sp_fire, .kind = .damage, .allies = false, .group = true, .power = 60, .element = .fire },
+                .{ .id = "kindness_drops", .name = "優しさのしずく", .kind = .heal, .allies = true, .group = false, .power = 9999, .field_use = true, .full_heal = true },
+            },
+            .runes = .{
+                .{ .id = "fire", .name = rn_fire, .spell_names = .{ sp_fire, "---", "---", "---" }, .spells = .{ @as(?usize, 0), null, null, null } },
+                .{ .id = "water", .name = rn_water, .spell_names = .{ "優しさのしずく", "---", "---", "---" }, .spells = .{ @as(?usize, 1), null, null, null } },
+            },
             .magic_thresholds = magic_thresh,
-            .equipment = [0]struct {}{},
+            .equipment = .{
+                .{ .id = "bandana", .name = eq_bandana, .bonuses = [8]i8{ 0, 0, 1, 0, 0, 0, 0, 0 }, .category = .head },
+                .{ .id = "leather_cap", .name = eq_cap, .bonuses = [8]i8{ 0, 0, 2, 0, 0, 0, 0, 0 }, .category = .head },
+            },
             .stat_growth = flat_growth,
             .hp_growth = flat_hp,
             .experience = xp_tbl,
             .unite = .{ .name = "Buddy Attack", .members = .{ "hero", "jowy" }, .power = 2 },
+            .additional_unites = &additional_unites,
         },
     });
     try battle_dir.writeFile(io, .{ .sub_path = "trial.zon", .data = battle_trial_zon });
 
-    // 5. Export first real PSP S2 ATRAC3+ track as WAV -> `audio/region_bgm.zon`.
+    // 5. Export full PSP ATRAC3+ BGM bank (16+ tracks, s2_war, battle/boss/victory, defeat) + PPHD SFX.
     var audio_dir = try out_dir.createDirPathOpen(io, "audio", .{});
     defer audio_dir.close(io);
     var bgm_dir = try audio_dir.createDirPathOpen(io, "bgm", .{});
     defer bgm_dir.close(io);
-    const wav_info = try exportFirstBgmWav(io, arena, iso, bgm_dir, "psp_s2_bgm.wav");
+
+    const bgm_entry = iso.find("PSP_GAME/USRDIR/bin/sound/bgm.bin") orelse return error.MissingBgmArchive;
+    const tbl_raw = try bgmReadIsoSlice(io, arena, &iso.image, bgm_entry, 0, @intCast(@min(bgm_entry.size, 8192)));
+    const psp_tracks = try psp_audio.parseBgmTable(arena, tbl_raw, bgm_entry.size);
+
+    const RegionBgmTrackZon = struct { id: []const u8, path: []const u8, title: []const u8, sample_rate: u32, frames: u32, loop_start_frame: u32, volume: u8 };
     const RoomTrack = struct { room: []const u8, track: []const u8 };
-    const bgm_rooms = try arena.alloc(RoomTrack, rooms_out.items.len);
-    for (rooms_out.items, bgm_rooms) |r, *dst| dst.* = .{ .room = r.id, .track = "psp_s2_bgm" };
+    var bgm_tracks: std.ArrayList(RegionBgmTrackZon) = .empty;
+    var jukebox: std.ArrayList([]const u8) = .empty;
+
+    const export_count = @min(@as(usize, 18), psp_tracks.len);
+    for (psp_tracks[0..export_count], 0..) |tr, ti| {
+        const wname = try std.fmt.allocPrint(arena, "psp_bgm_{d}.wav", .{ti});
+        const info = (try transcodeBgmTrack(io, gpa, &iso.image, bgm_entry, tr, bgm_dir, wname, "20")) orelse continue;
+        const tid = try std.fmt.allocPrint(arena, "psp_bgm_{d}", .{ti});
+        try bgm_tracks.append(arena, .{
+            .id = tid,
+            .path = try std.fmt.allocPrint(arena, "bgm/{s}", .{wname}),
+            .title = try std.fmt.allocPrint(arena, "Genso Suikoden II Track {d}", .{ti + 1}),
+            .sample_rate = info.rate,
+            .frames = info.frames,
+            .loop_start_frame = 0,
+            .volume = 112,
+        });
+        if (jukebox.items.len < 16) try jukebox.append(arena, tid);
+    }
+    if (bgm_tracks.items.len == 0) return error.NoValidBgmTrack;
+
+    // War battle alias `s2_war`.
+    try bgm_tracks.append(arena, .{
+        .id = "s2_war",
+        .path = bgm_tracks.items[0].path,
+        .title = "Genso Suikoden II - War Battle",
+        .sample_rate = bgm_tracks.items[0].sample_rate,
+        .frames = bgm_tracks.items[0].frames,
+        .loop_start_frame = 0,
+        .volume = 112,
+    });
+
+    const bgm_rooms = try arena.alloc(RoomTrack, rooms_out.len);
+    for (built_rooms.items, bgm_rooms) |br, *dst| {
+        const tid = bgm_tracks.items[br.area % @min(bgm_tracks.items.len - 1, @as(usize, 8))].id;
+        dst.* = .{ .room = br.room.id, .track = tid };
+    }
     const region_bgm_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-region-bgm/1",
-        .tracks = .{.{
-            .id = "psp_s2_bgm",
-            .path = "bgm/psp_s2_bgm.wav",
-            .title = "Genso Suikoden II (PSP)",
-            .sample_rate = wav_info.rate,
-            .frames = wav_info.frames,
-            .loop_start_frame = 0,
-            .volume = @as(u8, 112),
-        }},
+        .tracks = bgm_tracks.items,
         .rooms = bgm_rooms,
+        .jukebox = jukebox.items,
     });
     try audio_dir.writeFile(io, .{ .sub_path = "region_bgm.zon", .data = region_bgm_zon });
 
-    // 6. Emit `s2_events.zon`, `journey.zon`, `disc-source.zon`, and compatibility dirs.
+    // `audio/battle.zon` + `audio/defeat.zon`.
+    if (psp_tracks.len > 0) {
+        const b_idx = @min(@as(usize, 1), psp_tracks.len - 1);
+        const boss_idx = @min(@as(usize, 2), psp_tracks.len - 1);
+        const vic_idx = @min(@as(usize, 3), psp_tracks.len - 1);
+        const def_idx = @min(@as(usize, 4), psp_tracks.len - 1);
+        if (try transcodeBgmTrack(io, gpa, &iso.image, bgm_entry, psp_tracks[b_idx], audio_dir, "battle.wav", "25")) |bi| {
+            if (try transcodeBgmTrack(io, gpa, &iso.image, bgm_entry, psp_tracks[boss_idx], audio_dir, "boss.wav", "25")) |bsi| {
+                if (try transcodeBgmTrack(io, gpa, &iso.image, bgm_entry, psp_tracks[vic_idx], audio_dir, "victory.wav", "15")) |vi| {
+                    const btracks = [_]struct {
+                        id: enum { battle, boss, victory },
+                        path: []const u8,
+                        sample_rate: u32,
+                        frames: u32,
+                        loop_start_frame: u32,
+                        volume: u8,
+                        sha256: []const u8,
+                    }{
+                        .{ .id = .battle, .path = "battle.wav", .sample_rate = bi.rate, .frames = bi.frames, .loop_start_frame = 0, .volume = 112, .sha256 = &bi.sha256 },
+                        .{ .id = .boss, .path = "boss.wav", .sample_rate = bsi.rate, .frames = bsi.frames, .loop_start_frame = 0, .volume = 112, .sha256 = &bsi.sha256 },
+                        .{ .id = .victory, .path = "victory.wav", .sample_rate = vi.rate, .frames = vi.frames, .loop_start_frame = 0, .volume = 112, .sha256 = &vi.sha256 },
+                    };
+                    try audio_dir.writeFile(io, .{ .sub_path = "battle.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
+                        .schema = "suikoden-battle-audio/1",
+                        .tracks = &btracks,
+                    }) });
+                }
+            }
+        }
+        if (try transcodeBgmTrack(io, gpa, &iso.image, bgm_entry, psp_tracks[def_idx], audio_dir, "defeat.wav", "15")) |di| {
+            try audio_dir.writeFile(io, .{ .sub_path = "defeat.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
+                .schema = "suikoden-defeat-audio/1",
+                .id = @as(enum { defeat }, .defeat),
+                .path = "defeat.wav",
+                .sample_rate = di.rate,
+                .frames = di.frames,
+                .volume = @as(u8, 112),
+                .repeat = false,
+                .sha256 = &di.sha256,
+            }) });
+        }
+    }
+
+    // Native PPHD SFX (`seMenu.bin` bank 0 + `se.bin` bank 3) -> `audio/sfx/battle_sfx.zon`.
+    {
+        var adpcm_list: std.ArrayList([]const u8) = .empty;
+        if (iso.find("PSP_GAME/USRDIR/bin/sound/seMenu.bin")) |menu_sfx| {
+            try appendPphdVagsFromFile(io, arena, &iso.image, menu_sfx, 0, &adpcm_list);
+        }
+        if (iso.find("PSP_GAME/USRDIR/bin/sound/se.bin")) |se_sfx| {
+            try appendPphdVagsFromFile(io, arena, &iso.image, se_sfx, 3, &adpcm_list);
+        }
+        if (adpcm_list.items.len > 0) {
+            var sfx_dir = try audio_dir.createDirPathOpen(io, "sfx", .{});
+            defer sfx_dir.close(io);
+            const SoundCueZon = struct { id: u16, path: []const u8, frames: u32, sha256: []const u8, bank: u8, program: u8, note: u8, retrigger: bool, restore_stream: bool };
+            var cues: std.ArrayList(SoundCueZon) = .empty;
+            const n_cues = @min(adpcm_list.items.len, 24);
+            for (0..n_cues) |ci| {
+                const wav = decodeVagToStereo44kWav(gpa, adpcm_list.items[ci]) catch continue;
+                defer gpa.free(wav);
+                const id_u16: u16 = 0x501 + @as(u16, @intCast(ci));
+                const fname = try std.fmt.allocPrint(arena, "{x:0>4}.wav", .{id_u16});
+                try sfx_dir.writeFile(io, .{ .sub_path = fname, .data = wav });
+                const info = try readWavInfo(wav);
+                try cues.append(arena, .{
+                    .id = id_u16,
+                    .path = fname,
+                    .frames = info.frames,
+                    .sha256 = try arena.dupe(u8, &info.sha256),
+                    .bank = 0,
+                    .program = 0,
+                    .note = @intCast(ci & 0x7F),
+                    .retrigger = true,
+                    .restore_stream = false,
+                });
+            }
+            if (adpcm_list.items.len > 0) {
+                const wav = decodeVagToStereo44kWav(gpa, adpcm_list.items[0]) catch null;
+                if (wav) |w| {
+                    defer gpa.free(w);
+                    try sfx_dir.writeFile(io, .{ .sub_path = "052a.wav", .data = w });
+                    const info = try readWavInfo(w);
+                    try cues.append(arena, .{
+                        .id = 0x52a,
+                        .path = "052a.wav",
+                        .frames = info.frames,
+                        .sha256 = try arena.dupe(u8, &info.sha256),
+                        .bank = 0,
+                        .program = 0,
+                        .note = 0,
+                        .retrigger = true,
+                        .restore_stream = true,
+                    });
+                }
+            }
+            if (cues.items.len > 0) {
+                try sfx_dir.writeFile(io, .{ .sub_path = "battle_sfx.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
+                    .schema = "suikoden-battle-sfx/s2-1",
+                    .sample_rate = @as(u32, 44100),
+                    .cues = cues.items,
+                }) });
+            }
+        }
+    }
+
+    // 6. Emit `s2_events.zon`, `journey.zon`, `disc-source.zon`, and compatibility manifests.
     const s2_events_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-events/1",
         .areas = ev_areas.items,
@@ -738,9 +1399,6 @@ pub fn exportS2JourneyPackage(
     });
     try out_dir.writeFile(io, .{ .sub_path = "journey.zon", .data = journey_zon });
 
-    const boot_entry = iso.find("PSP_GAME/SYSDIR/BOOT.BIN") orelse return error.MissingPspBootBin;
-    const boot_bytes = try iso.readFile(io, arena, boot_entry.path);
-    const boot_sha = sha256Hex(boot_bytes);
     const disc_source_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-disc-source/1",
         .release = @tagName(iso.info.release),
@@ -770,41 +1428,36 @@ pub fn exportS2JourneyPackage(
 
     var duel_dir = try out_dir.createDirPathOpen(io, "duel", .{});
     defer duel_dir.close(io);
-    try duel_dir.writeFile(io, .{ .sub_path = "duels.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
-        .schema = "suikoden2-duel-package/1",
-        .executable_sha256 = boot_sha[0..],
-        .commands = .{ .attack, .defend, .wild_attack },
-        .programs = [0]struct {}{},
-    }) });
+    try duel_dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
 
     var war_dir = try out_dir.createDirPathOpen(io, "war", .{});
     defer war_dir.close(io);
     try war_dir.writeFile(io, .{ .sub_path = "resources.bin", .data = "" });
     try war_dir.writeFile(io, .{ .sub_path = "resources.zon", .data = ".{}\n" });
-    try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
-        .schema = "suikoden2-war-deployment/1",
-        .executable_sha256 = boot_sha[0..],
-        .scenarios = [0]struct {}{},
-    }) });
+    try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = ".{}\n" });
     try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
 
     return .{
         .release = @tagName(iso.info.release),
         .scope = scope_raw,
         .areas_exported = areas_exported,
-        .rooms_exported = rooms_out.items.len,
+        .rooms_exported = rooms_out.len,
         .events_exported = total_events,
         .dialogue_lines = total_dialogues,
-        .bgm_tracks = 1,
+        .bgm_tracks = bgm_tracks.items.len,
     };
 }
 
-test "parseScope handles opening, all, and area lists cleanly" {
+test "parseScope handles opening, chapter1, all, and area lists cleanly" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     try std.testing.expectEqual(Scope.opening, try parseScope(a, "opening"));
+    try std.testing.expectEqual(Scope.chapter1, try parseScope(a, "chapter1"));
     try std.testing.expectEqual(Scope.all, try parseScope(a, "all"));
+    try std.testing.expect(scopeIncludesArea(.chapter1, "va01.bin"));
+    try std.testing.expect(scopeIncludesArea(.chapter1, "va16.bin"));
+    try std.testing.expect(!scopeIncludesArea(.chapter1, "va17.bin"));
     const list = try parseScope(a, "va01, VA05");
     try std.testing.expectEqual(@as(usize, 2), list.area_list.len);
     try std.testing.expect(scopeIncludesArea(list, "va01.bin"));

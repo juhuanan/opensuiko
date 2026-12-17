@@ -121,7 +121,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() error{InvalidArguments} {
     std.log.err(
-        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|extract-s2-rooms|compile-s2|compile-s2-package|export-s2-journey|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--scope opening|all|<areas>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
+        "usage: suikoden-psp-compiler <inspect|verify|unpack-gsd1|unpack-gsd2|extract-tables|extract-events|extract-rooms|extract-portraits|extract-characters|extract-screens|extract-duels|extract-war|extract-text|extract-bgm|extract-sfx|extract-movies|compile-package|extract-s2-screens|extract-s2-font|extract-s2-characters|extract-s2-snapshots|extract-s2-rooms|compile-s2|compile-s2-package|export-s2-journey|extract-all> <iso> [<out-dir>] [--area=<name.bin>] [--scope opening|chapter1|all|<areas>] [--bank=s1|s2|omake|menu|all] [--s2|--all] [--with-movies] [--skip-rooms]",
         .{},
     );
     return error.InvalidArguments;

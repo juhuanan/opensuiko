@@ -549,6 +549,154 @@ pub fn renderPortraitRgba(
     return pixels;
 }
 
+pub const AnimFrame = struct {
+    piece_idx: u8,
+    duration: u8,
+};
+
+pub const AnimClip = struct {
+    frames: []const AnimFrame,
+};
+
+pub fn parseSectionAnims(
+    allocator: std.mem.Allocator,
+    sec1: []const u8,
+    section_off: usize,
+) ![]const AnimClip {
+    if (section_off + 0x20 > sec1.len) return &.{};
+    const f_cnt = std.mem.readInt(u16, sec1[section_off + 2 ..][0..2], .little);
+    const f_tab = try readU32(sec1, section_off + 0x1C);
+    if (f_tab == 0 or @as(usize, f_tab) + @as(usize, f_cnt) * 8 > sec1.len) return &.{};
+
+    const clips = try allocator.alloc(AnimClip, f_cnt);
+    for (0..f_cnt) |fi| {
+        const hdr_off = @as(usize, f_tab) + fi * 8;
+        const fc = std.mem.readInt(u16, sec1[hdr_off..][0..2], .little);
+        const fptr = try readU32(sec1, hdr_off + 4);
+        if (fc == 0 or fptr == 0 or @as(usize, fptr) + @as(usize, fc) * 4 > sec1.len) {
+            clips[fi] = .{ .frames = &.{} };
+            continue;
+        }
+        const frames = try allocator.alloc(AnimFrame, fc);
+        for (0..fc) |ki| {
+            const fo = @as(usize, fptr) + ki * 4;
+            frames[ki] = .{
+                .piece_idx = sec1[fo],
+                .duration = @max(@as(u8, 1), sec1[fo + 1]),
+            };
+        }
+        clips[fi] = .{ .frames = frames };
+    }
+    return clips;
+}
+
+pub fn renderSectionPieceRgba(
+    allocator: std.mem.Allocator,
+    sec1: []const u8,
+    section_off: usize,
+    piece_idx: usize,
+) !?RgbaImage {
+    if (section_off + 0x434 > sec1.len) return null;
+    const e_cnt = std.mem.readInt(u16, sec1[section_off..][0..2], .little);
+    if (piece_idx >= e_cnt) return null;
+    const e_tab = try readU32(sec1, section_off + 0x18);
+    const pix_tbl = try readU32(sec1, section_off + 0x42C);
+    const clut_tbl = try readU32(sec1, section_off + 0x430);
+    if (e_tab == 0 or pix_tbl == 0 or clut_tbl == 0) return null;
+
+    const po = @as(usize, e_tab) + piece_idx * 20;
+    if (po + 20 > sec1.len) return null;
+    const sp_cnt = std.mem.readInt(u16, sec1[po..][0..2], .little);
+    const sp_ptr = try readU32(sec1, po + 8);
+    if (sp_cnt == 0 or sp_ptr == 0 or @as(usize, sp_ptr) + @as(usize, sp_cnt) * 12 > sec1.len) return null;
+
+    var min_x: i32 = std.math.maxInt(i32);
+    var min_y: i32 = std.math.maxInt(i32);
+    var max_x: i32 = std.math.minInt(i32);
+    var max_y: i32 = std.math.minInt(i32);
+    var drawn_subs: usize = 0;
+
+    for (0..sp_cnt) |si| {
+        const so = @as(usize, sp_ptr) + si * 12;
+        const page_idx: usize = sec1[so + 8];
+        const clut_idx: usize = sec1[so + 9];
+        if (page_idx >= 16 or clut_idx >= 16) continue;
+        const pt_off = @as(usize, pix_tbl) + page_idx * 4;
+        const ct_off = @as(usize, clut_tbl) + clut_idx * 4;
+        if (pt_off + 4 > sec1.len or ct_off + 4 > sec1.len) continue;
+        const p_off = std.mem.readInt(u32, sec1[pt_off..][0..4], .little);
+        const c_off = std.mem.readInt(u32, sec1[ct_off..][0..4], .little);
+        if (p_off == 0 or @as(usize, p_off) + sprite_page_bytes > sec1.len) continue;
+        if (c_off == 0 or @as(usize, c_off) + clut256_bytes > sec1.len) continue;
+
+        const dx: i32 = std.mem.readInt(i16, sec1[so..][0..2], .little);
+        const dy: i32 = std.mem.readInt(i16, sec1[so + 2 ..][0..2], .little);
+        const sw: i32 = @as(i32, sec1[so + 6]) + 1;
+        const sh: i32 = @as(i32, sec1[so + 7]) + 1;
+        min_x = @min(min_x, dx);
+        min_y = @min(min_y, dy);
+        max_x = @max(max_x, dx + sw);
+        max_y = @max(max_y, dy + sh);
+        drawn_subs += 1;
+    }
+    if (drawn_subs == 0 or max_x <= min_x or max_y <= min_y) return null;
+
+    const out_w: u32 = @intCast(max_x - min_x);
+    const out_h: u32 = @intCast(max_y - min_y);
+    if (out_w > 512 or out_h > 512) return null;
+
+    const pixels = try allocator.alloc(rgba_png.Pixel, @as(usize, out_w) * out_h);
+    errdefer allocator.free(pixels);
+    @memset(pixels, .{ 0, 0, 0, 0 });
+
+    var si: usize = sp_cnt;
+    while (si > 0) {
+        si -= 1;
+        const so = @as(usize, sp_ptr) + si * 12;
+        const page_idx: usize = sec1[so + 8];
+        const clut_idx: usize = sec1[so + 9];
+        if (page_idx >= 16 or clut_idx >= 16) continue;
+        const pt_off = @as(usize, pix_tbl) + page_idx * 4;
+        const ct_off = @as(usize, clut_tbl) + clut_idx * 4;
+        if (pt_off + 4 > sec1.len or ct_off + 4 > sec1.len) continue;
+        const p_off = std.mem.readInt(u32, sec1[pt_off..][0..4], .little);
+        const c_off = std.mem.readInt(u32, sec1[ct_off..][0..4], .little);
+        if (p_off == 0 or @as(usize, p_off) + sprite_page_bytes > sec1.len) continue;
+        if (c_off == 0 or @as(usize, c_off) + clut256_bytes > sec1.len) continue;
+
+        const page = sec1[p_off .. @as(usize, p_off) + sprite_page_bytes];
+        const clut = sec1[c_off .. @as(usize, c_off) + clut256_bytes];
+
+        const dx: i32 = std.mem.readInt(i16, sec1[so..][0..2], .little);
+        const dy: i32 = std.mem.readInt(i16, sec1[so + 2 ..][0..2], .little);
+        const src_u: usize = sec1[so + 4];
+        const src_v: usize = sec1[so + 5];
+        const sw: usize = @as(usize, sec1[so + 6]) + 1;
+        const sh: usize = @as(usize, sec1[so + 7]) + 1;
+        const flags = sec1[so + 10];
+        const hflip = (flags & 2) != 0;
+        const vflip = (flags & 1) != 0;
+
+        for (0..sh) |ry| {
+            const sy = src_v + (if (vflip) (sh - 1 - ry) else ry);
+            if (sy >= 128) continue;
+            const py: usize = @intCast(dy - min_y + @as(i32, @intCast(ry)));
+            for (0..sw) |rx| {
+                const sx = src_u + (if (hflip) (sw - 1 - rx) else rx);
+                if (sx >= 128) continue;
+                const cidx = page[sy * 128 + sx];
+                if (cidx == 0) continue;
+                const co = @as(usize, cidx) * 4;
+                const alpha = normalizeAlpha(cidx, clut[co + 3], false);
+                if (alpha == 0) continue;
+                const px: usize = @intCast(dx - min_x + @as(i32, @intCast(rx)));
+                pixels[py * out_w + px] = .{ clut[co], clut[co + 1], clut[co + 2], alpha };
+            }
+        }
+    }
+    return .{ .width = out_w, .height = out_h, .pixels = pixels };
+}
+
 pub fn renderTiledPagesRgba(
     allocator: std.mem.Allocator,
     sec1: []const u8,
@@ -951,4 +1099,83 @@ test "resolvePlayerPortraitClut selects formula bank for standard IDs and smooth
     defer allocator.free(decoded);
     try std.testing.expectEqual(rgba_png.Pixel{ 3, 3, 3, 255 }, decoded[0]);
     try std.testing.expectEqual(rgba_png.Pixel{ 192, 192, 192, 255 }, decoded[63]);
+}
+
+test "parseSectionAnims and renderSectionPieceRgba compose mirrored subpieces" {
+    const a = std.testing.allocator;
+    const sec_size = 0x5000;
+    const buf = try a.alloc(u8, sec_size);
+    defer a.free(buf);
+    @memset(buf, 0);
+
+    const w16 = struct {
+        fn put(b: []u8, o: usize, v: u16) void {
+            std.mem.writeInt(u16, b[o..][0..2], v, .little);
+        }
+    }.put;
+    const w32 = struct {
+        fn put(b: []u8, o: usize, v: u32) void {
+            std.mem.writeInt(u32, b[o..][0..4], v, .little);
+        }
+    }.put;
+    const wi16 = struct {
+        fn put(b: []u8, o: usize, v: i16) void {
+            std.mem.writeInt(i16, b[o..][0..2], v, .little);
+        }
+    }.put;
+
+    // Section @ 0x00: e_cnt=1, f_cnt=1, e_tab=0x500, f_tab=0x520, pix_tbl=0x42C, clut_tbl=0x430
+    w16(buf, 0, 1);
+    w16(buf, 2, 1);
+    w32(buf, 0x18, 0x500);
+    w32(buf, 0x1C, 0x520);
+    w32(buf, 0x42C, 0x600);
+    w32(buf, 0x430, 0x620);
+    // f_tab[0]: fc=2, fptr=0x540 -> frames (0, 8), (0, 6)
+    w16(buf, 0x520, 2);
+    w32(buf, 0x524, 0x540);
+    buf[0x540] = 0;
+    buf[0x541] = 8;
+    buf[0x544] = 0;
+    buf[0x545] = 6;
+    // e_tab[0]: sp_cnt=1, w=2, h=1, sp_ptr=0x560
+    w16(buf, 0x500, 1);
+    w16(buf, 0x502, 2);
+    w16(buf, 0x504, 1);
+    w32(buf, 0x508, 0x560);
+    // subpiece: dx=-1, dy=-1, u=0, v=0, w_m1=1, h_m1=0, page=0, clut=0, flags=2 (HFLIP)
+    wi16(buf, 0x560, -1);
+    wi16(buf, 0x562, -1);
+    buf[0x564] = 0;
+    buf[0x565] = 0;
+    buf[0x566] = 1;
+    buf[0x567] = 0;
+    buf[0x568] = 0;
+    buf[0x569] = 0;
+    buf[0x56A] = 2;
+
+    // pix_tbl[0] -> 0x1000, clut_tbl[0] -> 0x700
+    w32(buf, 0x600, 0x1000);
+    w32(buf, 0x620, 0x700);
+    buf[0x1000] = 1;
+    buf[0x1001] = 2;
+    buf[0x700 + 4 ..][0..4].* = .{ 10, 20, 30, 0xFE };
+    buf[0x700 + 8 ..][0..4].* = .{ 40, 50, 60, 0xFE };
+
+    const clips = try parseSectionAnims(a, buf, 0);
+    defer {
+        for (clips) |c| a.free(c.frames);
+        a.free(clips);
+    }
+    try std.testing.expectEqual(@as(usize, 1), clips.len);
+    try std.testing.expectEqual(@as(usize, 2), clips[0].frames.len);
+    try std.testing.expectEqual(@as(u8, 6), clips[0].frames[1].duration);
+
+    var img = (try renderSectionPieceRgba(a, buf, 0, 0)).?;
+    defer img.deinit(a);
+    try std.testing.expectEqual(@as(u32, 2), img.width);
+    try std.testing.expectEqual(@as(u32, 1), img.height);
+    // HFLIP swapped pixel 0 and pixel 1
+    try std.testing.expectEqual(rgba_png.Pixel{ 40, 50, 60, 255 }, img.pixels[0]);
+    try std.testing.expectEqual(rgba_png.Pixel{ 10, 20, 30, 255 }, img.pixels[1]);
 }
