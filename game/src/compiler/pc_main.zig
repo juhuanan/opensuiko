@@ -8,6 +8,7 @@ const pc_datadll = @import("pc_datadll.zig");
 const pc_iso = @import("pc_iso.zig");
 const pc_pack = @import("pc_pack.zig");
 const pc_package = @import("pc_package.zig");
+const pc_s2_journey = @import("pc_s2_journey.zig");
 const pc_world_map = @import("pc_world_map.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -72,6 +73,17 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "compile-world")) {
         return cmdExtract(init, arena, iso_path, out_path, .world, with_movie);
     }
+    if (std.mem.eql(u8, cmd, "export-s2-journey")) {
+        var scope: []const u8 = "opening";
+        var ai: usize = 4;
+        while (ai < args.len) : (ai += 1) {
+            if (std.mem.eql(u8, args[ai], "--scope") and ai + 1 < args.len) {
+                scope = args[ai + 1];
+                ai += 1;
+            }
+        }
+        return cmdExportS2Journey(init, iso_path, out_path, scope);
+    }
     if (std.mem.eql(u8, cmd, "extract-all")) {
         return cmdExtract(init, arena, iso_path, out_path, .all, with_movie);
     }
@@ -79,8 +91,23 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn usage() error{InvalidArguments} {
-    std.log.err("usage: suikoden-pc-compiler <inspect|verify|extract-portraits|extract-characters|extract-duels|extract-war|extract-battle|extract-minigames|extract-areas|extract-audio|extract-sfx|extract-movie|extract-maps|extract-tables|compile-package|compile-world|extract-all> <iso> [<out-dir>] [--with-movie]", .{});
+    std.log.err("usage: suikoden-pc-compiler <inspect|verify|extract-portraits|extract-characters|extract-duels|extract-war|extract-battle|extract-minigames|extract-areas|extract-audio|extract-sfx|extract-movie|extract-maps|extract-tables|compile-package|compile-world|extract-all|export-s2-journey> <iso|game-dir> [<out-dir>] [--with-movie|--scope opening|chapter1|all|<areas>]", .{});
     return error.InvalidArguments;
+}
+
+fn cmdExportS2Journey(init: std.process.Init, game_dir: []const u8, out_path: []const u8, scope: []const u8) !void {
+    const summary = try pc_s2_journey.exportPcS2JourneyPackage(init.io, init.gpa, game_dir, out_path, scope);
+    var stdout_buf: [1024]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    try stdout.interface.print("pc-s2-journey: scope={s} areas={d} rooms={d} events={d} dialogues={d} bgm={d}\n", .{
+        summary.scope,
+        summary.areas_exported,
+        summary.rooms_exported,
+        summary.events_exported,
+        summary.dialogue_lines,
+        summary.bgm_tracks,
+    });
+    try stdout.interface.flush();
 }
 
 fn forbidAccepted(out_path: []const u8) !void {

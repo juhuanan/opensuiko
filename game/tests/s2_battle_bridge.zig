@@ -1703,3 +1703,134 @@ test "s2 chapter1 headless story playthrough: Highland Camp tent choice, aux-fla
         try std.testing.expectEqual(@as(i32, 171 * 8), s.field_state.y);
     }
 }
+
+test "pc s2 cn opening and chapter1 packages load cleanly with Simplified Chinese 2D dialogue banks, 82-fighter roster, full audio, and VA01 playthrough" {
+    const s2_event_runtime = journey.s2_event_runtime;
+    const PcCase = struct {
+        dir_name: []const u8,
+        min_rooms: usize,
+        check_va05: bool,
+        check_va11_gate: bool,
+    };
+    const cases = [_]PcCase{
+        .{ .dir_name = "pc-s2-cn-opening", .min_rooms = 6, .check_va05 = true, .check_va11_gate = false },
+        .{ .dir_name = "pc-s2-cn-chapter1", .min_rooms = 26, .check_va05 = false, .check_va11_gate = true },
+    };
+
+    inline for (cases) |tc| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        if (try openScratchPack(arena.allocator(), tc.dir_name)) |dir_val| {
+            var dir = dir_val;
+            defer dir.close(io);
+
+            var diagnostic: content.Diagnostic = .{};
+            var bundle = try content.Bundle.load(allocator, io, dir, &diagnostic);
+            defer bundle.deinit();
+
+            try std.testing.expect(!bundle.s2_retail_start_origin);
+            try std.testing.expect(bundle.package.rooms.len >= tc.min_rooms);
+            const va01_idx = bundle.package.roomIndex("va01_room_0") orelse return error.MissingVa01Room0;
+            try std.testing.expect(bundle.package.rooms[va01_idx].exits.len > 0);
+            if (tc.check_va05) {
+                try std.testing.expect(bundle.package.roomIndex("va05_room_0") != null);
+            }
+
+            const ev = bundle.s2_events orelse return error.MissingPcS2Events;
+            var found_va01_dlg = false;
+            var found_va11_gate = false;
+            for (ev.rooms) |room| {
+                if (std.mem.eql(u8, room.room_id, "va01_room_0")) {
+                    try std.testing.expect(room.dialogue_banks.len > 0);
+                    for (room.dialogue_banks) |bank| {
+                        for (bank) |line| {
+                            if (std.mem.indexOf(u8, line, "已经穿好衣服了") != null) {
+                                found_va01_dlg = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (tc.check_va11_gate and std.mem.eql(u8, room.room_id, "va11_room_1")) {
+                    if (room.encounter_gate) |gate| {
+                        try std.testing.expectEqual(@as(u16, 30), gate);
+                        found_va11_gate = true;
+                    }
+                }
+            }
+            try std.testing.expect(found_va01_dlg);
+            if (tc.check_va11_gate) try std.testing.expect(found_va11_gate);
+
+            try std.testing.expectEqual(@as(usize, 82), bundle.combat.party.len);
+            try std.testing.expectEqualStrings("幻想", bundle.combat.party[0].name);
+            try std.testing.expectEqualStrings("乔伊", bundle.combat.party[1].name);
+            try std.testing.expectEqualStrings("七美", bundle.combat.party[2].name);
+            try std.testing.expectEqualStrings("维克多", bundle.combat.party[3].name);
+            try std.testing.expectEqualStrings("弗里克", bundle.combat.party[4].name);
+
+            const systems = bundle.combat.systems orelse return error.MissingPcCombatSystems;
+            try std.testing.expectEqualStrings("火箭", systems.spells[0].name);
+
+            const bgm = bundle.region_bgm orelse return error.MissingPcRegionBgm;
+            try std.testing.expect(bgm.tracks.len >= 18);
+            try std.testing.expect(bgm.jukebox.len >= 16);
+            try std.testing.expect(bgm.trackForRoom("va01_room_0") != null);
+
+            const aa = arena.allocator();
+            const battle_bytes = try audio_route.readNativeManifest(dir, io, aa, audio_route.battle_manifest_path, 4096);
+            const battle_audio = try audio_route.loadBattle(aa, battle_bytes);
+            try std.testing.expectEqual(@as(usize, 3), battle_audio.value.tracks.len);
+
+            const defeat_bytes = try audio_route.readNativeManifest(dir, io, aa, audio_route.defeat_manifest_path, 4096);
+            const defeat_audio = try audio_route.loadDefeat(aa, defeat_bytes);
+            try std.testing.expectEqual(audio_route.Track.defeat, defeat_audio.value.id);
+
+            const sfx_bytes = try audio_route.readNativeManifest(dir, io, aa, audio_route.SoundContent.manifest_path, audio_route.SoundContent.max_bytes);
+            const sfx_audio = try audio_route.loadSounds(aa, sfx_bytes);
+            try std.testing.expect(sfx_audio.value.cues.len >= 25);
+
+            if (tc.check_va11_gate) {
+                var vm = s2_event_runtime.State.init(ev);
+
+                vm.enterRoom("va01_room_1");
+                const r1 = vm.current_room.?;
+                vm.fibers = @splat(.{});
+                vm.fibers[0] = .{
+                    .active = true,
+                    .event_index = 15,
+                    .trigger_mask = 1,
+                    .script_hex = r1.events[15].script_hex,
+                };
+                var saw_dialogue = false;
+                var saw_choice = false;
+                var ticks: u32 = 0;
+                while (vm.fibers[0].active and ticks < 400) : (ticks += 1) {
+                    if (vm.active_dialogue != null) saw_dialogue = true;
+                    if (vm.active_choice) |c| {
+                        saw_choice = true;
+                        try std.testing.expectEqual(@as(u8, 2), c.count);
+                    }
+                    const action = vm.active_dialogue != null or vm.active_choice != null;
+                    vm.tick(.{ .hero_x = 152, .hero_y = 224, .hero_facing = .up, .action = action, .scene_ticks = ticks });
+                }
+                try std.testing.expect(saw_dialogue and saw_choice);
+                try std.testing.expect(!vm.fibers[0].active);
+
+                vm.enterRoom("va01_room_0");
+                const r0 = vm.current_room.?;
+                vm.fibers = @splat(.{});
+                vm.fibers[0] = .{ .active = true, .event_index = 38, .trigger_mask = 0x80, .script_hex = r0.events[38].script_hex };
+                vm.fibers[1] = .{ .active = true, .event_index = 45, .trigger_mask = 1, .script_hex = r0.events[45].script_hex };
+                var cliff_warp: ?s2_event_runtime.WarpRequest = null;
+                ticks = 0;
+                while (cliff_warp == null and ticks < 400) : (ticks += 1) {
+                    const action = vm.active_dialogue != null or vm.active_choice != null;
+                    vm.tick(.{ .hero_x = 672, .hero_y = 680, .hero_facing = .down, .action = action, .scene_ticks = ticks });
+                    if (vm.takeWarp()) |w| cliff_warp = w;
+                }
+                try std.testing.expect(cliff_warp != null);
+                try std.testing.expectEqualStrings("va09_room_0", cliff_warp.?.room_id);
+            }
+        }
+    }
+}

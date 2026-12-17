@@ -789,6 +789,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/pc_area_dll.zig",
         "src/compiler/pc_world_map.zig",
         "src/compiler/pc_pack.zig",
+        "src/compiler/pc_s2_journey.zig",
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
 
