@@ -1834,3 +1834,123 @@ test "pc s2 cn opening and chapter1 packages load cleanly with Simplified Chines
         }
     }
 }
+
+test "s2 overworld round-trip: Kyaro -> s2_world_a -> Kyaro, Ryube Forest (0xFA), and North Sparrow Pass" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+
+    // 1. Enter Kyaro (`va03_room_0`) and fire its South exit (`ev[6]`) -> `s2_world_a` @(584, 736).
+    const va03_idx = s.package.roomIndex("va03_room_0") orelse return error.MissingVa03Room0;
+    s.field_state.enterRoom(va03_idx, .{ .x = 200, .y = 1440 });
+    try s.initializeRoomVisit();
+    var vm = &s.s2_vm.?;
+    const r_kyaro = vm.current_room.?;
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 6, .trigger_mask = 1, .script_hex = r_kyaro.events[6].script_hex };
+    var steps: usize = 0;
+    while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "s2_world_a") and steps < 200) : (steps += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expectEqualStrings("s2_world_a", s.package.rooms[s.field_state.room].id);
+    try std.testing.expectEqual(@as(i32, 584), s.field_state.x);
+    try std.testing.expectEqual(@as(i32, 736), s.field_state.y);
+
+    // 2. Stand on `s2_world_a` Kyaro entrance (`hx in [70..75], hy in [89..90], facing=.up`) -> warps back to `va03_room_0` @(96, 1424).
+    s.field_state.x = 72 * 8;
+    s.field_state.y = 90 * 8;
+    s.field_state.destination = .{ .x = 72 * 8, .y = 90 * 8 };
+    s.field_state.facing = .up;
+    steps = 0;
+    while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "va03_room_0") and steps < 200) : (steps += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expectEqualStrings("va03_room_0", s.package.rooms[s.field_state.room].id);
+    try std.testing.expectEqual(@as(i32, 96), s.field_state.x);
+    try std.testing.expectEqual(@as(i32, 1424), s.field_state.y);
+
+    // 3. Re-enter `s2_world_a`, stand at Ryube Forest entrance (`hx in [46..48], hy in [43..45], story[0x86]&0x10==0`) -> warps to `va11_room_0` (scene=0xFA).
+    const world_idx = s.package.roomIndex("s2_world_a") orelse return error.MissingS2WorldA;
+    s.field_state.enterRoom(world_idx, .{ .x = 47 * 8, .y = 44 * 8 });
+    try s.initializeRoomVisit();
+    vm = &s.s2_vm.?;
+    vm.story[0x86] &= ~@as(u8, 0x10);
+    steps = 0;
+    while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "va11_room_0") and steps < 200) : (steps += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expectEqualStrings("va11_room_0", s.package.rooms[s.field_state.room].id);
+
+    // 4. Re-enter `s2_world_a`, stand at North Sparrow Pass (`hx in [53..58], hy in [131..132], facing=.down`) -> warps to `vb17_room_7`.
+    s.field_state.enterRoom(world_idx, .{ .x = 55 * 8, .y = 131 * 8 });
+    s.field_state.facing = .down;
+    try s.initializeRoomVisit();
+    steps = 0;
+    while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "vb17_room_7") and steps < 200) : (steps += 1) {
+        _ = try s.advanceSimulation(.{});
+    }
+    try std.testing.expectEqualStrings("vb17_room_7", s.package.rooms[s.field_state.room].id);
+}
+
+test "psp s2 full-game (--scope all) loads 500+ rooms and 9 world maps with working s2_world_a town warps" {
+    const s2_event_runtime = journey.s2_event_runtime;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    var dir = (try openScratchPack(arena.allocator(), "psp-s2-all")) orelse return;
+    defer dir.close(io);
+
+    var diagnostic: content.Diagnostic = .{};
+    var bundle = try content.Bundle.load(allocator, io, dir, &diagnostic);
+    defer bundle.deinit();
+
+    try std.testing.expect(bundle.package.rooms.len >= 500);
+    const expected_worlds = [_][]const u8{
+        "s2_world_a",
+        "s2_world_b",
+        "s2_world_c",
+        "s2_world_d",
+        "s2_world_e",
+        "s2_world_g",
+        "s2_world_h",
+        "s2_world_i",
+        "s2_world_j",
+    };
+    for (expected_worlds) |wid| {
+        try std.testing.expect(bundle.package.roomIndex(wid) != null);
+    }
+
+    const ev_pkt = bundle.s2_events orelse return error.MissingPspAllS2Events;
+    var vm = s2_event_runtime.State.init(ev_pkt);
+
+    // 1. Standing on `s2_world_a` Kyaro entrance (`72*8, 90*8, .up`) triggers warp to `va03_room_0`.
+    vm.enterRoom("s2_world_a");
+    var kyaro_warp: ?s2_event_runtime.WarpRequest = null;
+    var ticks: u32 = 0;
+    while (kyaro_warp == null and ticks < 100) : (ticks += 1) {
+        vm.tick(.{ .hero_x = 72 * 8, .hero_y = 90 * 8, .hero_facing = .up, .scene_ticks = ticks });
+        if (vm.takeWarp()) |w| kyaro_warp = w;
+    }
+    try std.testing.expect(kyaro_warp != null);
+    try std.testing.expectEqualStrings("va03_room_0", kyaro_warp.?.room_id);
+
+    // 2. Standing on `s2_world_a` Ryube Forest entrance (`47*8, 44*8`) triggers scene=0xFA warp to `va11_room_0` with non-zero default spawn.
+    vm.enterRoom("s2_world_a");
+    vm.story[0x86] &= ~@as(u8, 0x10);
+    var forest_warp: ?s2_event_runtime.WarpRequest = null;
+    ticks = 0;
+    while (forest_warp == null and ticks < 100) : (ticks += 1) {
+        vm.tick(.{ .hero_x = 47 * 8, .hero_y = 44 * 8, .hero_facing = .down, .scene_ticks = ticks });
+        if (vm.takeWarp()) |w| forest_warp = w;
+    }
+    try std.testing.expect(forest_warp != null);
+    try std.testing.expectEqualStrings("va11_room_0", forest_warp.?.room_id);
+    try std.testing.expect(forest_warp.?.x > 0 or forest_warp.?.y > 0);
+}

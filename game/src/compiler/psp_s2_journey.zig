@@ -221,12 +221,16 @@ pub fn parseScope(arena: std.mem.Allocator, raw: []const u8) !Scope {
 }
 
 fn scopeIncludesArea(scope: Scope, name: []const u8) bool {
-    const stem = name[0..4];
+    const stem = if (std.mem.endsWith(u8, name, ".bin")) name[0 .. name.len - 4] else name;
+    const is_world = psp_s2_rooms.isS2WorldArchive(name);
     return switch (scope) {
-        .opening => std.ascii.eqlIgnoreCase(stem, "va01") or
+        .opening => !is_world and (std.ascii.eqlIgnoreCase(stem, "va01") or
             std.ascii.eqlIgnoreCase(stem, "va05") or
-            std.ascii.eqlIgnoreCase(stem, "va09"),
+            std.ascii.eqlIgnoreCase(stem, "va09")),
         .chapter1 => blk: {
+            if (is_world) {
+                break :blk std.ascii.eqlIgnoreCase(stem, "wa") or std.ascii.eqlIgnoreCase(stem, "wb");
+            }
             if (!std.ascii.eqlIgnoreCase(name[0..2], "va")) break :blk false;
             const n = std.fmt.parseInt(u8, name[2..4], 10) catch break :blk false;
             break :blk n >= 1 and n <= 16;
@@ -763,7 +767,8 @@ pub fn exportS2JourneyPackage(
     var total_dialogues: usize = 0;
 
     for (gsd2.entries) |entry| {
-        if (!psp_s2_rooms.isS2AreaArchive(entry.name)) continue;
+        const is_world = psp_s2_rooms.isS2WorldArchive(entry.name);
+        if (!psp_s2_rooms.isS2AreaArchive(entry.name) and !is_world) continue;
         if (!scopeIncludesArea(scope, entry.name)) continue;
 
         var area_arena = std.heap.ArenaAllocator.init(gpa);
@@ -774,15 +779,16 @@ pub fn exportS2JourneyPackage(
         var decoded = try psp_s2_rooms.decodeArea(gpa, raw, entry.name);
         defer decoded.deinit();
 
-        const reg0: u8 = if (decoded.region > 0) decoded.region - 1 else 0;
-        const area0: u8 = if (decoded.area > 0) decoded.area - 1 else 0;
+        const reg0: u8 = if (is_world) decoded.region else if (decoded.region > 0) decoded.region - 1 else 0;
+        const area0: u8 = if (is_world) decoded.area else if (decoded.area > 0) decoded.area - 1 else 0;
         const lower = try std.ascii.allocLowerString(arena, decoded.area_id);
-        const area_bgm_id: u16 = switch (area0) {
+        const area_bgm_id: u16 = if (is_world) 2 else switch (area0) {
             0 => 2,
             4 => 11,
             8 => 8,
             else => 2,
         };
+        const ev_area_idx = ev_areas.items.len;
         try ev_areas.append(arena, .{
             .region = reg0,
             .area = area0,
@@ -816,7 +822,10 @@ pub fn exportS2JourneyPackage(
             if (geom_cache[scene_data.room_idx] == null) {
                 var rr = psp_s2_rooms.renderRoom(aa, decoded.sec1, decoded.room_ptrs[scene_data.room_idx]) catch continue;
                 defer rr.deinit(aa);
-                const png_name = try std.fmt.allocPrint(aa, "{s}_geom_{d}.png", .{ lower, scene_data.room_idx });
+                const png_name = if (is_world)
+                    try std.fmt.allocPrint(aa, "s2_world_{c}.png", .{std.ascii.toLower(decoded.area_id[1])})
+                else
+                    try std.fmt.allocPrint(aa, "{s}_geom_{d}.png", .{ lower, scene_data.room_idx });
                 try field_dir.writeFile(io, .{ .sub_path = png_name, .data = try rgba_png.encode(aa, rr.width, rr.height, rr.pixels) });
                 geom_cache[scene_data.room_idx] = .{
                     .width = rr.width,
@@ -827,8 +836,17 @@ pub fn exportS2JourneyPackage(
                 };
             }
             const geom = geom_cache[scene_data.room_idx].?;
-            const room_id = try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, scene_data.scene_index });
-            if (start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = built_rooms.items.len;
+            if (!added_any) {
+                const def_spawn = findNearestWalkable(geom.walkable, geom.width, geom.height, @divTrunc(geom.width, 2), @divTrunc(geom.height, 2));
+                ev_areas.items[ev_area_idx].default_room = scene_data.scene_index;
+                ev_areas.items[ev_area_idx].default_x = @intCast(@max(@as(i32, 0), @divTrunc(def_spawn.x, 8)));
+                ev_areas.items[ev_area_idx].default_y = @intCast(@max(@as(i32, 0), @divTrunc(def_spawn.y, 8)));
+            }
+            const room_id = if (is_world)
+                try std.fmt.allocPrint(arena, "s2_world_{c}", .{std.ascii.toLower(decoded.area_id[1])})
+            else
+                try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, scene_data.scene_index });
+            if (!is_world and start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = built_rooms.items.len;
 
             var warps: std.ArrayList(WarpZone) = .empty;
             var cross_warps: std.ArrayList(CrossWarpZone) = .empty;
@@ -878,7 +896,10 @@ pub fn exportS2JourneyPackage(
                 .scene_index = scene_data.scene_index,
                 .room = .{
                     .id = room_id,
-                    .title = try std.fmt.allocPrint(arena, "{s} Room {d}", .{ decoded.area_id, scene_data.scene_index }),
+                    .title = if (is_world)
+                        try std.fmt.allocPrint(arena, "Suikoden II World Map {c}", .{std.ascii.toUpper(decoded.area_id[1])})
+                    else
+                        try std.fmt.allocPrint(arena, "{s} Room {d}", .{ decoded.area_id, scene_data.scene_index }),
                     .width = geom.width,
                     .height = geom.height,
                     .walkable = geom.walkable,
@@ -1457,9 +1478,13 @@ test "parseScope handles opening, chapter1, all, and area lists cleanly" {
     try std.testing.expectEqual(Scope.all, try parseScope(a, "all"));
     try std.testing.expect(scopeIncludesArea(.chapter1, "va01.bin"));
     try std.testing.expect(scopeIncludesArea(.chapter1, "va16.bin"));
+    try std.testing.expect(scopeIncludesArea(.chapter1, "wa.bin"));
     try std.testing.expect(!scopeIncludesArea(.chapter1, "va17.bin"));
     const list = try parseScope(a, "va01, VA05");
     try std.testing.expectEqual(@as(usize, 2), list.area_list.len);
     try std.testing.expect(scopeIncludesArea(list, "va01.bin"));
     try std.testing.expect(!scopeIncludesArea(list, "va09.bin"));
+    const wlist = try parseScope(a, "wa, wb");
+    try std.testing.expect(scopeIncludesArea(wlist, "wa.bin"));
+    try std.testing.expect(!scopeIncludesArea(wlist, "wc.bin"));
 }

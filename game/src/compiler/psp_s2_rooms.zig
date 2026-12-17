@@ -102,7 +102,15 @@ pub fn isS2AreaArchive(name: []const u8) bool {
     return std.ascii.isDigit(name[2]) and std.ascii.isDigit(name[3]);
 }
 
+pub fn isS2WorldArchive(name: []const u8) bool {
+    if (name.len != 6 or name[0] != 'w' or !std.mem.endsWith(u8, name, ".bin")) return false;
+    return name[1] >= 'a' and name[1] <= 'j' and name[1] != 'f';
+}
+
 pub fn areaRegionAndNumber(name: []const u8) ?struct { region: u8, area: u8 } {
+    if (isS2WorldArchive(name)) {
+        return .{ .region = 12, .area = name[1] - 'a' };
+    }
     if (!isS2AreaArchive(name)) return null;
     const area_num = std.fmt.parseInt(u8, name[2..4], 10) catch return null;
     return .{ .region = (name[1] - 'a') + 1, .area = area_num };
@@ -186,7 +194,7 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
     const off1 = readU32(sec1, base + 0xB8) orelse return error.InvalidPspS2RoomHeader;
     const off2 = readU32(sec1, base + 0xBC) orelse return error.InvalidPspS2RoomHeader;
 
-    if (width == 0 or height == 0 or width > 4096 or height > 4096 or (width % 16) != 0 or (height % 16) != 0)
+    if (width == 0 or height == 0 or width > 4096 or height > 4096 or (width % 8) != 0 or (height % 8) != 0)
         return error.InvalidPspS2RoomDimensions;
     if (nlayers == 0 or nlayers > 8 or sheet_count == 0 or sheet_count > 16 or clut_count == 0 or clut_count > 512)
         return error.InvalidPspS2RoomHeader;
@@ -199,6 +207,11 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
     defer allocator.free(b1);
     const b2 = try psp_iso.inflateGzip(allocator, sec1[off2 .. off2 + sz2]);
     defer allocator.free(b2);
+
+    const is_world_8x8 = (b0.len == (@as(usize, width) / 8) * (@as(usize, height) / 8) * 2);
+    if (!is_world_8x8 and ((width % 16) != 0 or (height % 16) != 0))
+        return error.InvalidPspS2RoomDimensions;
+    const tile_px: usize = if (is_world_8x8) 8 else 16;
 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
@@ -245,15 +258,15 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
         min2 = @min(min2, r2_vals[li]);
     }
 
-    const tw_room: usize = width / 16;
-    const th_room: usize = height / 16;
+    const tw_room: usize = width / tile_px;
+    const th_room: usize = height / tile_px;
     for (0..nlayers) |li| {
         const lho = readU32(sec1, @as(usize, layer_hdrs_off) + li * 4) orelse return error.InvalidPspS2RoomHeader;
         const lw_px = readU16(sec1, @as(usize, lho) + 4) orelse width;
         const lh_px = readU16(sec1, @as(usize, lho) + 6) orelse height;
         const z = readU16(sec1, @as(usize, lho) + 10) orelse 0;
-        const ltw: usize = if (lw_px > 0 and (lw_px % 16) == 0) lw_px / 16 else tw_room;
-        const lth: usize = if (lh_px > 0 and (lh_px % 16) == 0) lh_px / 16 else th_room;
+        const ltw: usize = if (lw_px > 0 and (lw_px % tile_px) == 0) lw_px / tile_px else tw_room;
+        const lth: usize = if (lh_px > 0 and (lh_px % tile_px) == 0) lh_px / tile_px else th_room;
         layers[li] = .{
             .z = z,
             .idx = li,
@@ -285,21 +298,21 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
                 const k = ty * layer.tw + tx;
                 if (layer.p0 + k * 2 + 2 > b0.len or layer.p1 + k * 2 + 2 > b1.len or layer.p2 + k >= b2.len) continue;
                 const tid = std.mem.readInt(u16, b0[layer.p0 + k * 2 ..][0..2], .little);
-                if (tid == 0) continue;
+                if (!is_world_8x8 and tid == 0) continue;
                 const cid = std.mem.readInt(u16, b1[layer.p1 + k * 2 ..][0..2], .little);
                 const abr = b2[layer.p2 + k];
-                const sh_idx = tid >> 10;
-                const t_in = tid & 1023;
+                const sh_idx = if (is_world_8x8) (tid >> 12) else (tid >> 10);
+                const t_in = if (is_world_8x8) (tid & 4095) else (tid & 1023);
                 if (sh_idx >= sheet_offs.len or cid >= clut_offs.len) continue;
                 const sheet = sec1[sheet_offs[sh_idx] .. sheet_offs[sh_idx] + 0x40000];
                 const clut = sec1[clut_offs[cid] .. clut_offs[cid] + 0x400];
-                const gx0: usize = (t_in & 31) * 16;
-                const gy0: usize = (t_in >> 5) * 16;
+                const gx0: usize = if (is_world_8x8) (t_in & 63) * 8 else (t_in & 31) * 16;
+                const gy0: usize = if (is_world_8x8) (t_in >> 6) * 8 else (t_in >> 5) * 16;
 
-                for (0..16) |py| {
+                for (0..tile_px) |py| {
                     const src_row = (gy0 + py) * 512 + gx0;
-                    const dst_row = (ty * 16 + py) * width + tx * 16;
-                    for (0..16) |px| {
+                    const dst_row = (ty * tile_px + py) * width + tx * tile_px;
+                    for (0..tile_px) |px| {
                         const cidx = sheet[src_row + px];
                         if (cidx == 0) continue;
                         const c = @as(usize, cidx) * 4;
@@ -324,8 +337,8 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
     }
 
     // Build 8x8 half-cell walkability grid from coll_sel (+0x28) + PS1 LZSS tilemaps (+0x18).
-    const cw: usize = tw_room * 2;
-    const ch: usize = th_room * 2;
+    const cw: usize = if (is_world_8x8) tw_room else tw_room * 2;
+    const ch: usize = if (is_world_8x8) th_room else th_room * 2;
     const walkable = try allocator.alloc(u8, cw * ch);
     errdefer allocator.free(walkable);
     @memset(walkable, '1');
@@ -339,33 +352,61 @@ pub fn renderRoom(allocator: std.mem.Allocator, sec1: []const u8, rh: u32) !Rend
         }
         const ps1_npages = readU32(sec1, base + 0x0C) orelse 0;
         if (coll_sels.items.len > 0) {
-            for (layers) |layer| {
-                const ld_off = readU32(sec1, @as(usize, ps1_layer_data_off) + layer.idx * 4) orelse continue;
-                if (ld_off == 0 or ld_off >= sec1.len) continue;
-                const dec = s2_lzss.decodeContainer(a, sec1, ld_off) catch continue;
-                const map_tiles = layer.tw * layer.th;
-                if (dec.output.len != map_tiles * 2) continue;
-                const draw_th = @min(th_room, layer.th);
-                const draw_tw = @min(tw_room, layer.tw);
-                for (0..draw_th) |ty| {
-                    for (0..draw_tw) |tx| {
-                        const tid = std.mem.readInt(u16, dec.output[(ty * layer.tw + tx) * 2 ..][0..2], .little);
-                        if (tid == 0) continue;
-                        const is_coll_only = (tid & 0xF000) != 0;
-                        const page_idx: usize = if (is_coll_only) ps1_npages else (tid >> 6);
-                        const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
-                        if (page_idx >= coll_sels.items.len) continue;
-                        const cpage = coll_sels.items[page_idx];
-                        const tcol = tile_in_page & 7;
-                        const trow = (tile_in_page >> 3) & 7;
-                        for (0..2) |qy| {
-                            for (0..2) |qx| {
-                                const hx = tcol * 2 + qx;
-                                const hy = trow * 2 + qy;
-                                const cbyte = cpage[hy * 4 + (hx >> 2)];
-                                const shift: u3 = @intCast(6 - (hx & 3) * 2);
-                                const v: u8 = (cbyte >> shift) & 0x03;
-                                if ((v & 1) != 0) walkable[(ty * 2 + qy) * cw + (tx * 2 + qx)] = '0';
+            if (is_world_8x8) {
+                const raw_terrain = try a.alloc(u8, cw * ch);
+                @memset(raw_terrain, '1');
+                const ld_off = readU32(sec1, @as(usize, ps1_layer_data_off)) orelse 0;
+                if (ld_off > 0 and ld_off < sec1.len) {
+                    if (s2_lzss.decodeContainer(a, sec1, ld_off)) |dec| {
+                        if (dec.output.len == cw * ch * 2) {
+                            for (raw_terrain, 0..) |*cell, idx| {
+                                const tid = std.mem.readInt(u16, dec.output[idx * 2 ..][0..2], .little);
+                                const page: usize = if ((tid & 0xF000) != 0) ps1_npages else (tid >> 8);
+                                if (page >= coll_sels.items.len) continue;
+                                const tile_idx: usize = tid & 0xFF;
+                                const cbyte = coll_sels.items[page][tile_idx / 4];
+                                const shift: u3 = @intCast(6 - (tile_idx % 4) * 2);
+                                cell.* = if (((cbyte >> shift) & 1) == 0) '1' else '0';
+                            }
+                            for (0..ch) |y| {
+                                const r = (y -| 1) * cw;
+                                for (walkable[y * cw ..][0..cw], 0..) |*cell, x| {
+                                    const west = if (r + x == 0) '0' else raw_terrain[r + x - 1];
+                                    cell.* = if (west == '1' and raw_terrain[r + x] == '1') '1' else '0';
+                                }
+                            }
+                        }
+                    } else |_| {}
+                }
+            } else {
+                for (layers) |layer| {
+                    const ld_off = readU32(sec1, @as(usize, ps1_layer_data_off) + layer.idx * 4) orelse continue;
+                    if (ld_off == 0 or ld_off >= sec1.len) continue;
+                    const dec = s2_lzss.decodeContainer(a, sec1, ld_off) catch continue;
+                    const map_tiles = layer.tw * layer.th;
+                    if (dec.output.len != map_tiles * 2) continue;
+                    const draw_th = @min(th_room, layer.th);
+                    const draw_tw = @min(tw_room, layer.tw);
+                    for (0..draw_th) |ty| {
+                        for (0..draw_tw) |tx| {
+                            const tid = std.mem.readInt(u16, dec.output[(ty * layer.tw + tx) * 2 ..][0..2], .little);
+                            if (tid == 0) continue;
+                            const is_coll_only = (tid & 0xF000) != 0;
+                            const page_idx: usize = if (is_coll_only) ps1_npages else (tid >> 6);
+                            const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
+                            if (page_idx >= coll_sels.items.len) continue;
+                            const cpage = coll_sels.items[page_idx];
+                            const tcol = tile_in_page & 7;
+                            const trow = (tile_in_page >> 3) & 7;
+                            for (0..2) |qy| {
+                                for (0..2) |qx| {
+                                    const hx = tcol * 2 + qx;
+                                    const hy = trow * 2 + qy;
+                                    const cbyte = cpage[hy * 4 + (hx >> 2)];
+                                    const shift: u3 = @intCast(6 - (hx & 3) * 2);
+                                    const v: u8 = (cbyte >> shift) & 0x03;
+                                    if ((v & 1) != 0) walkable[(ty * 2 + qy) * cw + (tx * 2 + qx)] = '0';
+                                }
                             }
                         }
                     }
@@ -713,6 +754,20 @@ test "isS2AreaArchive recognizes v[a-k]NN.bin and rejects non-areas" {
     try std.testing.expect(!isS2AreaArchive("va1.bin"));
     try std.testing.expect(!isS2AreaArchive("war_00.bin"));
     try std.testing.expect(!isS2AreaArchive("player_shu.bin"));
+}
+
+test "isS2WorldArchive recognizes w[a-j].bin and maps region 12 world areas" {
+    try std.testing.expect(isS2WorldArchive("wa.bin"));
+    try std.testing.expect(isS2WorldArchive("wj.bin"));
+    try std.testing.expect(!isS2WorldArchive("wf.bin"));
+    try std.testing.expect(!isS2WorldArchive("wk.bin"));
+    try std.testing.expect(!isS2WorldArchive("va01.bin"));
+    const wa = areaRegionAndNumber("wa.bin").?;
+    try std.testing.expectEqual(@as(u8, 12), wa.region);
+    try std.testing.expectEqual(@as(u8, 0), wa.area);
+    const wj = areaRegionAndNumber("wj.bin").?;
+    try std.testing.expectEqual(@as(u8, 12), wj.region);
+    try std.testing.expectEqual(@as(u8, 9), wj.area);
 }
 
 test "cleanPspDialogue expands hero token and newlines cleanly" {

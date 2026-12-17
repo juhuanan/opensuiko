@@ -1562,6 +1562,7 @@ pub fn exportPcS2JourneyPackage(
             8 => 8,
             else => 2,
         };
+        const ev_area_idx = ev_areas.items.len;
         try ev_areas.append(arena, .{
             .region = reg0,
             .area = area0,
@@ -1599,6 +1600,12 @@ pub fn exportPcS2JourneyPackage(
                 };
             }
             const geom = geom_cache[scene_data.room_idx].?;
+            if (!added_any) {
+                const def_spawn = findNearestWalkable(geom.walkable, geom.width, geom.height, @divTrunc(geom.width, 2), @divTrunc(geom.height, 2));
+                ev_areas.items[ev_area_idx].default_room = scene_data.scene_index;
+                ev_areas.items[ev_area_idx].default_x = @intCast(@max(@as(i32, 0), @divTrunc(def_spawn.x, 8)));
+                ev_areas.items[ev_area_idx].default_y = @intCast(@max(@as(i32, 0), @divTrunc(def_spawn.y, 8)));
+            }
             const room_id = try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, scene_data.scene_index });
             if (start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = built_rooms.items.len;
 

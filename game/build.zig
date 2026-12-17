@@ -815,6 +815,25 @@ pub fn build(b: *std.Build) !void {
     compiler_tests.dependOn(psp_tests);
 
     _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_level_growth", "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
+
+    const install_deps = &[_][]const u8{
+        "s2_level_growth",
+        "s2_program_args",
+        "s2_field_isa",
+        "s2_start_party",
+        "s2_ordinary_formations",
+        "s2_war_plan",
+        "s2_duel_wire",
+        "s2_item_catalogue",
+        "s2_merchants",
+        "s2_roster",
+        "s2_roster_sites",
+        "s2_campaign_graph",
+    };
+    _ = r.addHostTool("compile-install", "Auto-detect Suikoden I & II sources across platforms and export campaigns", "suikoden-install", "src/compiler/install_main.zig", install_deps);
+    const install_tests = b.step("test-install", "Run unified installer CLI unit tests");
+    _ = r.addTest(install_tests, "src/compiler/install_main.zig", install_deps, false);
+    compiler_tests.dependOn(install_tests);
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{
         "src/compiler/s2_release.zig",
