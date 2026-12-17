@@ -823,6 +823,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_battle_continuation.zig",
         "src/compiler/s2_battle_menu_source.zig",
         "src/compiler/s2_lzss.zig",
+        "src/compiler/s2_japanese_text.zig",
         "src/compiler/s2_text.zig",
         "src/compiler/s2_tables.zig",
         "src/compiler/s2_play.zig",

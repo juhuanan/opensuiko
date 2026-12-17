@@ -686,7 +686,7 @@ pub fn exportVa01FieldPackage(
     const rowd_img = try s2_area.renderAreaNpcPiece(arena, va01_bytes, 145, 1);
     const soldier_img = try s2_area.renderAreaNpcPiece(arena, va01_bytes, 65121, 1);
 
-    const portrait_bank = try s2_play.PortraitBank.loadFromDisc(io, arena, image, entries);
+    const portrait_bank = try s2_play.PortraitBank.loadFromDiscForProfile(io, arena, image, entries, id.profile);
     const jowy_port_px = try portrait_bank.renderPortrait(joi.char_id, joi.portrait_indices.?);
     const nanami_port_px = try portrait_bank.renderPortrait(nan.char_id, nan.portrait_indices.?);
     const viktor_port_px = try portrait_bank.renderPortrait(vic.char_id, vic.portrait_indices.?);
@@ -1369,11 +1369,11 @@ pub fn exportVa01FieldPackage(
     });
     try audio_dir.writeFile(io, .{ .sub_path = "region_bgm.zon", .data = region_bgm_zon });
 
-    // 6. Emit `s2_events.zon` (`suikoden2-events/1`) with the full 233-area SLUS_009.58
+    // 6. Emit `s2_events.zon` (`suikoden2-events/1`) with the full release
     //    registry plus real decoded VA01/VA09/VA05 scenes, actors, predicates, and Event VM scripts!
-    const slus_entry = try catalog.findEntry(entries, "SLUS_009.58");
+    const slus_entry = try catalog.findEntry(entries, id.boot_path);
     const slus_bytes = try image.extract(io, arena, slus_entry.lba, slus_entry.size);
-    const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
+    const area_registry = try s2_campaign_compiler.extractAreaRegistryForProfile(arena, slus_bytes, entries, id.profile);
     const reg_zon = try arena.alloc(S2EventsAreaZon, area_registry.len);
     for (area_registry, reg_zon) |a, *dst| {
         dst.* = .{
@@ -1391,9 +1391,9 @@ pub fn exportVa01FieldPackage(
     const va09_scenes = try s2_campaign_compiler.extractAreaScenes(arena, va09_bytes);
     const va05_scenes = try s2_campaign_compiler.extractAreaScenes(arena, va05_bytes);
 
-    const va01_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanks(arena, va01_bytes);
-    const va09_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanks(arena, va09_bytes);
-    const va05_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanks(arena, va05_bytes);
+    const va01_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanksWithEncoding(arena, va01_bytes, id.profile.text_encoding);
+    const va09_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanksWithEncoding(arena, va09_bytes, id.profile.text_encoding);
+    const va05_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanksWithEncoding(arena, va05_bytes, id.profile.text_encoding);
 
     const cleanBanks = struct {
         fn run(a: std.mem.Allocator, raw_banks: []const []const []const u8) ![]const []const []const u8 {

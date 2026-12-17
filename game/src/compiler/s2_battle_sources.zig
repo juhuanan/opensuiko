@@ -59,6 +59,10 @@ pub const Area = struct {
 };
 
 pub fn decode(arena: std.mem.Allocator, region: u8, area: u8, id: []const u8, data: []const u8, base: u32) !Area {
+    return decodeWithEncoding(arena, region, area, id, data, base, .english);
+}
+
+pub fn decodeWithEncoding(arena: std.mem.Allocator, region: u8, area: u8, id: []const u8, data: []const u8, base: u32, encoding: text.Encoding) !Area {
     var result: Area = .{ .region = region, .area = area, .id = try arena.dupe(u8, id) };
     const bank = (source.Bank.open(data, base) catch |err| {
         result.status = .unsupported;
@@ -102,7 +106,7 @@ pub fn decode(arena: std.mem.Allocator, region: u8, area: u8, id: []const u8, da
                     .standard_attack_resistance = m.standard_attack_resistance,
                     .combat_flags = m.combat_flags,
                     .sprite_offset = m.sprite_offset,
-                    .name = try text.decodeAlloc(arena, m.encoded_name, .{}),
+                    .name = try text.decodeAlloc(arena, m.encoded_name, .{ .encoding = encoding }),
                     .level = m.level,
                     .max_hp = m.max_hp,
                     .stats = m.stats,

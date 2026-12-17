@@ -43,8 +43,12 @@ fn exeOffset(exe: []const u8, address: u32, count: usize) ?usize {
 /// In particular, H's pointer list ends before VH13. Reading five more rows
 /// would silently assign VI01..VI05 to VH13..VH17.
 pub fn loaderMatchesFile(exe: []const u8, region: u8, area: u8, file: catalog.CatalogEntry) bool {
+    return loaderMatchesFileAt(exe, loader_table_ram, region, area, file);
+}
+
+pub fn loaderMatchesFileAt(exe: []const u8, table_ram: u32, region: u8, area: u8, file: catalog.CatalogEntry) bool {
     if (region >= 11 and (region != world_region or area >= 11)) return false;
-    const row = exeOffset(exe, loader_table_ram + 4 * @as(u32, region), 8) orelse return false;
+    const row = exeOffset(exe, table_ram + 4 * @as(u32, region), 8) orelse return false;
     const ptr = std.mem.readInt(u32, exe[row..][0..4], .little);
     const next_ptr = std.mem.readInt(u32, exe[row + 4 ..][0..4], .little);
     const delta = @as(u32, area) * 4;
@@ -303,10 +307,19 @@ pub fn extractSlusAreaRegistry(
     slus_exe: []const u8,
     entries: []const catalog.CatalogEntry,
 ) ![]const AreaRegistryEntry {
+    return extractAreaRegistryForProfile(arena, slus_exe, entries, &s2_release.north_america_1_0_profile);
+}
+
+pub fn extractAreaRegistryForProfile(
+    arena: std.mem.Allocator,
+    slus_exe: []const u8,
+    entries: []const catalog.CatalogEntry,
+    profile: *const s2_release.Profile,
+) ![]const AreaRegistryEntry {
     if (slus_exe.len < 2048 or !std.mem.eql(u8, slus_exe[0..8], "PS-X EXE")) return error.InvalidAreaRegistry;
     const t_addr = std.mem.readInt(u32, slus_exe[0x18..0x1C], .little);
-    if (slus_region_table_ram < t_addr) return error.InvalidAreaRegistry;
-    const rtbl_off: usize = 2048 + @as(usize, slus_region_table_ram - t_addr);
+    if (profile.area_table_ram < t_addr) return error.InvalidAreaRegistry;
+    const rtbl_off: usize = 2048 + @as(usize, profile.area_table_ram - t_addr);
     if (rtbl_off + 11 * 4 > slus_exe.len) return error.InvalidAreaRegistry;
 
     var out: std.ArrayList(AreaRegistryEntry) = .empty;
@@ -329,7 +342,7 @@ pub fn extractSlusAreaRegistry(
             var bgm_id: u16 = 0;
             // A20/FA (8009EFEC..F028) reads the logical scene byte, not its
             // graphics selector, from +3 of a registered 16-byte default row.
-            if (desc_off + 16 <= slus_exe.len and loaderMatchesFile(slus_exe, @intCast(reg), @intCast(area_idx), file)) {
+            if (desc_off + 16 <= slus_exe.len and loaderMatchesFileAt(slus_exe, profile.loader_table_ram, @intCast(reg), @intCast(area_idx), file)) {
                 def_room = slus_exe[desc_off + 3];
                 def_x = std.mem.readInt(u16, slus_exe[desc_off + 4 ..][0..2], .little);
                 def_y = std.mem.readInt(u16, slus_exe[desc_off + 6 ..][0..2], .little);
@@ -354,11 +367,15 @@ pub fn extractSlusAreaRegistry(
 /// aliased bank slots; never use an area id, a fixed bank count, or a callback
 /// pattern to decide which original text exists.
 pub fn extractAreaDialogueBanks(arena: std.mem.Allocator, data: []const u8) ![]const []const []const u8 {
-    const mapped = try @import("s2_dialogue_source.zig").read(arena, data, try s2_area.detectLoadBase(data));
+    return extractAreaDialogueBanksWithEncoding(arena, data, .english);
+}
+
+pub fn extractAreaDialogueBanksWithEncoding(arena: std.mem.Allocator, data: []const u8, encoding: s2_text.Encoding) ![]const []const []const u8 {
+    const mapped = try @import("s2_dialogue_source.zig").readWithEncoding(arena, data, try s2_area.detectLoadBase(data), encoding == .japanese);
     const decoded = try arena.alloc([]const []const u8, mapped.len);
     for (mapped, decoded) |bank, *result| {
         const lines = try arena.alloc([]const u8, bank.len);
-        for (bank, lines) |source, *line| line.* = if (source) |bytes| try s2_text.decodeAlloc(arena, bytes, .{ .dialogue_controls = true }) else "";
+        for (bank, lines) |source, *line| line.* = if (source) |bytes| try s2_text.decodeAlloc(arena, bytes, .{ .dialogue_controls = true, .encoding = encoding }) else "";
         result.* = lines;
     }
     return decoded;
@@ -575,13 +592,24 @@ pub fn sweepAllAreaEvents(
     entries: []const catalog.CatalogEntry,
     out_dir: ?std.Io.Dir,
 ) !EventsSweepSummary {
+    return sweepAllAreaEventsForProfile(io, gpa, image, entries, &s2_release.north_america_1_0_profile, out_dir);
+}
+
+pub fn sweepAllAreaEventsForProfile(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    profile: *const s2_release.Profile,
+    out_dir: ?std.Io.Dir,
+) !EventsSweepSummary {
     var reg_arena = std.heap.ArenaAllocator.init(gpa);
     defer reg_arena.deinit();
     const ra = reg_arena.allocator();
 
-    const slus_entry = try catalog.findEntry(entries, "SLUS_009.58");
+    const slus_entry = try catalog.findEntry(entries, profile.boot_path);
     const slus_bytes = try image.extract(io, ra, slus_entry.lba, slus_entry.size);
-    const registry = try extractSlusAreaRegistry(ra, slus_bytes, entries);
+    const registry = try extractAreaRegistryForProfile(ra, slus_bytes, entries, profile);
 
     var areas_swept: usize = 0;
     var scenes_total: usize = 0;

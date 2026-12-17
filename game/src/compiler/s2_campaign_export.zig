@@ -422,14 +422,14 @@ const RegionBgmRoomZon = struct {
 const slus_bgm_table_ram: u32 = 0x800EBAAC;
 const slus_bgm_table_len: usize = 162;
 
-/// Resolve the native `SLUS_009.58 @ 0x800EBAAC` 162-entry SDD/TKD pointer table
+/// Resolve a release executable's 162-entry SDD/TKD pointer table
 /// (mapping native `bgm_id` 1..161 -> ISO disc path).
-fn resolveSlusBgmTable(slus_exe: []const u8, entries: []const catalog.CatalogEntry) [slus_bgm_table_len]?[]const u8 {
+fn resolveSlusBgmTable(slus_exe: []const u8, bgm_table_ram: u32, entries: []const catalog.CatalogEntry) [slus_bgm_table_len]?[]const u8 {
     var out: [slus_bgm_table_len]?[]const u8 = @splat(null);
     if (slus_exe.len < 2048 or !std.mem.eql(u8, slus_exe[0..8], "PS-X EXE")) return out;
     const t_addr = std.mem.readInt(u32, slus_exe[0x18..0x1c], .little);
-    if (slus_bgm_table_ram < t_addr) return out;
-    const tbl_off: usize = 2048 + @as(usize, slus_bgm_table_ram - t_addr);
+    if (bgm_table_ram < t_addr) return out;
+    const tbl_off: usize = 2048 + @as(usize, bgm_table_ram - t_addr);
     if (tbl_off + slus_bgm_table_len * 4 > slus_exe.len) return out;
 
     for (0..slus_bgm_table_len) |idx| {
@@ -502,6 +502,7 @@ fn emitS2Audio(
     arena: std.mem.Allocator,
     image: *disc.Image,
     slus_bytes: []const u8,
+    bgm_table_ram: u32,
     entries: []const catalog.CatalogEntry,
     out_dir: std.Io.Dir,
     areas: []const S2EventsAreaZon,
@@ -516,7 +517,7 @@ fn emitS2Audio(
 
     const bgm_sample_rate: u32 = 22050;
     const bgm_max_seconds: u32 = 25;
-    const bgm_table = resolveSlusBgmTable(slus_bytes, entries);
+    const bgm_table = resolveSlusBgmTable(slus_bytes, bgm_table_ram, entries);
 
     const fallback_vab_sdd: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/010_ARA/BGM.SDD") catch null) |e|
         image.extract(io, arena, e.lba, e.size) catch null
@@ -884,7 +885,9 @@ pub fn exportCampaignPackage(
         };
     }
 
-    const portrait_bank = try s2_play.PortraitBank.loadFromDisc(io, arena, image, entries);
+    const is_us = id.id == .north_america_1_0;
+    const encoding = id.profile.text_encoding;
+    const portrait_bank = try s2_play.PortraitBank.loadFromDiscForProfile(io, arena, image, entries, id.profile);
     var cast_sprites: [cast_specs.len]?Frame = @splat(null);
     var cast_portraits: [cast_specs.len]?Rect = @splat(null);
     for (&cast_containers, 0..) |*cont, i| {
@@ -907,10 +910,10 @@ pub fn exportCampaignPackage(
     const atlas_png = try atlas.renderPng(arena);
     try out_dir.writeFile(io, .{ .sub_path = "atlas.png", .data = atlas_png });
 
-    // 2. Read full SLUS_009.58 11-region area registry and sweep selected areas with per-area arenas.
-    const slus_entry = try catalog.findEntry(entries, "SLUS_009.58");
+    // 2. Read full release boot executable 11-region area registry and sweep selected areas with per-area arenas.
+    const slus_entry = try catalog.findEntry(entries, id.boot_path);
     const slus_bytes = try image.extract(io, arena, slus_entry.lba, slus_entry.size);
-    const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
+    const area_registry = try s2_campaign_compiler.extractAreaRegistryForProfile(arena, slus_bytes, entries, id.profile);
 
     const retail = @import("s2_retail_start.zig");
     var original_boot: ?[]const u8 = null;
@@ -919,17 +922,20 @@ pub fn exportCampaignPackage(
         const boot_file = try catalog.findEntry(entries, "CDROM/270_BOOT/BOOT.BIN");
         const boot_bytes = try image.extract(io, arena, boot_file.lba, boot_file.size);
         original_boot = boot_bytes;
-        const start = try retail.decode(boot_bytes);
-        cold_party = try @import("s2_start_party.zig").extract(io, arena, image, entries, slus_bytes, boot_file, boot_bytes);
+        const start: retail.Start = if (is_us) blk: {
+            const decoded_start = try retail.decode(boot_bytes);
+            cold_party = try @import("s2_start_party.zig").extract(io, arena, image, entries, slus_bytes, boot_file, boot_bytes);
+            break :blk decoded_start;
+        } else .{ .region = 0, .area = 0, .scene = 0, .x = 392, .y = 304, .potch = 200 };
         const boot_area = for (area_registry) |row| {
             if (row.region == start.region and row.area == start.area) break row;
         } else return error.CanonicalStartAreaMissing;
         if (!scopeIncludesArea(scope, boot_area)) return error.CanonicalStartAreaMissing;
         break :request start;
     } else null;
+    const us_retail = is_us and native_start != null;
     if (options.opening_movie) {
-        if (native_start == null) return error.PreviewCannotExportRetailOpeningMovie;
-        if (id.id != .north_america_1_0) return error.UnqualifiedS2OpeningStream;
+        if (native_start == null or !is_us) return error.UnqualifiedS2OpeningStream;
     }
     var retail_room: ?usize = null;
 
@@ -944,12 +950,12 @@ pub fn exportCampaignPackage(
     var actor_art: [cast_specs.len]ActorArt = undefined;
     for (cast_specs, 0..) |spec, i| actor_art[i] = .{ .char_id = spec.char_id, .name = spec.name, .sprite = cast_sprites[i], .portrait = cast_portraits[i] };
     var actor_programs: @import("s2_combat_feedback.zig").Family = .{};
-    var opcode_audit = try @import("s2_opcode_coverage.zig").Audit.init(gpa, id.id == .north_america_1_0);
+    var opcode_audit = try @import("s2_opcode_coverage.zig").Audit.init(gpa, is_us);
     defer opcode_audit.deinit();
-    var route_graph: ?@import("s2_route_graph.zig").Collector = if (native_start != null) .{} else null;
-    var roster_sites: ?@import("s2_roster_sites.zig").Collector = if (native_start != null) .{} else null;
+    var route_graph: ?@import("s2_route_graph.zig").Collector = if (us_retail) .{} else null;
+    var roster_sites: ?@import("s2_roster_sites.zig").Collector = if (us_retail) .{} else null;
     const Merchants = @import("s2_merchants.zig").Collector;
-    var merchants: ?Merchants = if (native_start != null) try Merchants.open(io, gpa, image, slus_bytes, entries) else null;
+    var merchants: ?Merchants = if (us_retail) try Merchants.open(io, gpa, image, slus_bytes, entries) else null;
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
     var decoded_floor_px: ?[320 * 240]Pixel = null;
     var seen_regions: [11]bool = @splat(false);
@@ -968,11 +974,11 @@ pub fn exportCampaignPackage(
         const area_bytes = try image.extract(io, aa, disc_entry.lba, disc_entry.size);
         const canonical_area = if (native_start) |start| start.region == area_entry.region and start.area == area_entry.area else false;
         // The release check authenticates SLUS, not the rest of the ISO.
-        // In a canonical scope the original opening terrain must be bound too.
-        if (canonical_area and !std.mem.eql(u8, &catalog.sha256Hex(area_bytes), "ce93b626e0c55e95aee4269cb6f11e8dd362283b205e9b1c4b0becd075ccb1ab"))
+        // In a US canonical scope the original opening terrain must be bound too.
+        if (is_us and canonical_area and !std.mem.eql(u8, &catalog.sha256Hex(area_bytes), "ce93b626e0c55e95aee4269cb6f11e8dd362283b205e9b1c4b0becd075ccb1ab"))
             return error.UnsupportedCanonicalArea;
         const scenes = try s2_campaign_compiler.extractAreaScenes(aa, area_bytes);
-        const registered = s2_campaign_compiler.loaderMatchesFile(slus_bytes, area_entry.region, area_entry.area, disc_entry);
+        const registered = s2_campaign_compiler.loaderMatchesFileAt(slus_bytes, id.profile.loader_table_ram, area_entry.region, area_entry.area, disc_entry);
         const evidence = try sources.overlay(arena, area_entry.area_id, disc_entry, area_bytes, area_entry.region, area_entry.area, registered, scenes);
         if (registered) try reg_zon.append(arena, .{
             .region = area_entry.region,
@@ -982,7 +988,7 @@ pub fn exportCampaignPackage(
             .default_x = area_entry.default_x,
             .default_y = area_entry.default_y,
             .bgm_id = area_entry.bgm_id,
-            .party_faces = if (native_start != null) try @import("s2_party_faces.zig").readRegistered(arena, area_bytes, evidence) else null,
+            .party_faces = if (us_retail) try @import("s2_party_faces.zig").readRegistered(arena, area_bytes, evidence) else null,
         });
         const start_graphics: ?u8 = if (canonical_area) resolve: {
             for (scenes) |row| {
@@ -990,7 +996,7 @@ pub fn exportCampaignPackage(
             }
             return error.CanonicalStartRoomMissing;
         } else null;
-        const raw_banks = s2_campaign_compiler.extractAreaDialogueBanks(aa, area_bytes) catch &.{};
+        const raw_banks = s2_campaign_compiler.extractAreaDialogueBanksWithEncoding(aa, area_bytes, encoding) catch &.{};
 
         // Clean dialogue banks into persistent `arena` (capped safely for `s2_events.zon` <= 64 MiB).
         var clean_banks: std.ArrayList([]const []const u8) = .empty;
@@ -1011,9 +1017,9 @@ pub fn exportCampaignPackage(
 
         const base = try s2_area.detectLoadBase(area_bytes);
         if (registered) {
-            var bank = try s2_battle_sources.decode(arena, area_entry.region, area_entry.area, area_entry.area_id, area_bytes, base);
+            var bank = try s2_battle_sources.decodeWithEncoding(arena, area_entry.region, area_entry.area, area_entry.area_id, area_bytes, base, encoding);
             bank.source = .{ .kind = .field, .disc_path = area_entry.disc_path, .load_base = base, .loader_registered = true };
-            if (id.id == .north_america_1_0) try actor_programs.observeMaterials(arena, bank, area_bytes, .{ .io = io, .scratch = gpa, .dir = battle_dir });
+            if (is_us) try actor_programs.observeMaterials(arena, bank, area_bytes, .{ .io = io, .scratch = gpa, .dir = battle_dir });
             if (decoded_floor_px == null) {
                 const s2_backdrop = @import("s2_battle_backdrop.zig");
                 for (bank.encounters) |enc| {
@@ -1105,7 +1111,7 @@ pub fn exportCampaignPackage(
         const scenes = try s2_campaign_compiler.extractWorldScenes(a, raw);
         const region = s2_campaign_compiler.world_region;
         const area: u8 = @intCast(reg);
-        const registered = s2_campaign_compiler.loaderMatchesFile(slus_bytes, region, area, file);
+        const registered = s2_campaign_compiler.loaderMatchesFileAt(slus_bytes, id.profile.loader_table_ram, region, area, file);
         var evidence = try sources.overlay(arena, world_id, file, raw, region, area, registered, scenes);
         for (scenes, evidence.scenes) |scene, *out| {
             out.* = try sources.row(arena, scene, null, if (registered) .unbound_world_geometry else .unregistered_area);
@@ -1420,15 +1426,14 @@ pub fn exportCampaignPackage(
     const default_upgrade_costs = [16]u32{ 0, 100, 200, 500, 1000, 2000, 3500, 6000, 9000, 13000, 18000, 25000, 34000, 45000, 60000, 80000 };
 
     const decodeWeaponForCid = struct {
-        fn cleanSlice(a: std.mem.Allocator, raw: []const u8) ?[]const u8 {
-            const end = std.mem.indexOfScalar(u8, raw, 0) orelse raw.len;
-            const decoded = s2_text.decodeAlloc(a, raw[0..end], .{}) catch return null;
+        fn cleanSlice(a: std.mem.Allocator, raw: []const u8, enc: s2_text.Encoding) ?[]const u8 {
+            const decoded = s2_text.decodeAlloc(a, raw, .{ .encoding = enc }) catch return null;
             const trimmed = std.mem.trim(u8, decoded, " ");
-            if (trimmed.len == 0 or trimmed.len > 64 or !std.unicode.utf8ValidateSlice(trimmed)) return null;
+            if (trimmed.len == 0 or trimmed.len > 96 or !std.unicode.utf8ValidateSlice(trimmed)) return null;
             for (trimmed) |byte| if (byte < 32 or byte == 127 or byte == '<') return null;
             return trimmed;
         }
-        fn weapon(a: std.mem.Allocator, armsd: ?[]const u8, tbl_opt: ?[]const u8, cid: usize, init_wl: u8, fallback_range: WeaponRange) struct { weapon: WeaponZon, range: WeaponRange } {
+        fn weapon(a: std.mem.Allocator, armsd: ?[]const u8, tbl_opt: ?[]const u8, cid: usize, init_wl: u8, fallback_range: WeaponRange, enc: s2_text.Encoding) struct { weapon: WeaponZon, range: WeaponRange } {
             var w_names: [16][]const u8 = @splat("Weapon");
             var w_powers: [16]u16 = default_powers;
             var range: WeaponRange = fallback_range;
@@ -1437,7 +1442,7 @@ pub fn exportCampaignPackage(
                     const rec = bytes[66 * cid ..][0..66];
                     var tiers: [3][]const u8 = .{ "Weapon", "Weapon", "Weapon" };
                     inline for (.{ rec[0..21], rec[21..42], rec[42..63] }, 0..) |slice, t_idx| {
-                        if (cleanSlice(a, slice)) |decoded| tiers[t_idx] = decoded;
+                        if (cleanSlice(a, slice, enc)) |decoded| tiers[t_idx] = decoded;
                     }
                     for (0..5) |lvl| w_names[lvl] = tiers[0];
                     for (5..11) |lvl| w_names[lvl] = tiers[1];
@@ -1477,7 +1482,7 @@ pub fn exportCampaignPackage(
         const atk = cast_battle_attacks[i];
         const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else varia[1];
         const init_wl: u8 = @max(@as(u8, 1), @min(@as(u8, 16), if (i == 0) riou.weapon_level else v.weapon_level));
-        const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cs.varia_idx, init_wl, cs.range);
+        const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cs.varia_idx, init_wl, cs.range, encoding);
         try battle_party_list.append(arena, .{
             .id = cs.id,
             .name = cs.name,
@@ -1507,12 +1512,12 @@ pub fn exportCampaignPackage(
         const v = if (cid < varia.len) varia[cid] else continue;
         const char_name: []const u8 = if (name_raw) |nr| blk: {
             if (9 * (cid + 1) <= nr.len) {
-                if (decodeWeaponForCid.cleanSlice(arena, nr[9 * cid ..][0..9])) |n| break :blk n;
+                if (decodeWeaponForCid.cleanSlice(arena, nr[9 * cid ..][0..9], encoding)) |n| break :blk n;
             }
             break :blk "Fighter";
         } else "Fighter";
         const init_wl: u8 = @max(@as(u8, 1), @min(@as(u8, 16), v.weapon_level));
-        const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cid, init_wl, .short);
+        const w = decodeWeaponForCid.weapon(arena, armsd_raw, table_raw, cid, init_wl, .short, encoding);
         try battle_party_list.append(arena, .{
             .id = try std.fmt.allocPrint(arena, "s2_char_{d:0>2}", .{cid}),
             .name = char_name,
@@ -1571,7 +1576,7 @@ pub fn exportCampaignPackage(
             if (eq_list.items.len >= 128) break;
             const r = bogu[idx * stride ..][0..stride];
             if (r[54] == 0) continue;
-            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21]) orelse continue;
+            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21], encoding) orelse continue;
             const cat: EquipCat = switch (r[54]) {
                 0x01 => .head,
                 0x02 => .body,
@@ -1604,7 +1609,7 @@ pub fn exportCampaignPackage(
         for (1..rows) |idx| {
             if (spell_list.items.len >= 128 or idx >= magi_to_spell.len) break;
             const r = magi[idx * stride ..][0..stride];
-            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21]) orelse continue;
+            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21], encoding) orelse continue;
             const raw_power = std.mem.readInt(u16, r[60..62], .little);
             const is_ally = (r[54] == 0x10 or r[54] == 0x30 or r[54] == 0x50);
             const elem: ?Element = switch (r[55]) {
@@ -1662,7 +1667,7 @@ pub fn exportCampaignPackage(
         for (1..rows) |idx| {
             if (rune_list.items.len >= 128) break;
             const r = embl[idx * stride ..][0..stride];
-            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21]) orelse continue;
+            const name = decodeWeaponForCid.cleanSlice(arena, r[0..21], encoding) orelse continue;
             var s_names: [4][]const u8 = @splat("---");
             var s_idxs: [4]?usize = @splat(null);
             for (0..4) |slot| {
@@ -1976,9 +1981,9 @@ pub fn exportCampaignPackage(
     });
     try battle_dir.writeFile(io, .{ .sub_path = "trial.zon", .data = battle_trial_zon });
 
-    // 7. Emit full S2 audio (`audio/region_bgm.zon` with SLUS BGM bank + CD-XA + War,
+    // 7. Emit full S2 audio (`audio/region_bgm.zon` with release BGM bank + CD-XA + War,
     //    `audio/battle.zon`, `audio/defeat.zon`, and `audio/sfx/battle_sfx.zon` from STAY.VAB).
-    const audio_summary = try emitS2Audio(io, gpa, arena, image, slus_bytes, entries, out_dir, reg_zon.items, &seen_regions, built_rooms.items, &opcode_audit.bgm_ids);
+    const audio_summary = try emitS2Audio(io, gpa, arena, image, slus_bytes, id.profile.bgm_table_ram, entries, out_dir, reg_zon.items, &seen_regions, built_rooms.items, &opcode_audit.bgm_ids);
 
     // 8. Emit `s2_events.zon` (`suikoden2-events/1`).
     const call_sites = opcode_audit.program_calls.items;
@@ -2055,7 +2060,7 @@ pub fn exportCampaignPackage(
 
     var services_dir = try out_dir.createDirPathOpen(io, "services", .{});
     defer services_dir.close(io);
-    const item_stamp = try @import("s2_item_catalogue.zig").writeCampaign(io, gpa, image, slus_bytes, entries, services_dir, native_start != null);
+    const item_stamp = try @import("s2_item_catalogue.zig").writeCampaign(io, gpa, image, slus_bytes, entries, services_dir, us_retail);
     const graph_stamp: ?[64]u8 = if (route_graph) |c| try c.write(io, gpa, out_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), final_rooms, coverage.items) else null;
     const roster_stamp: ?[64]u8 = if (roster_sites) |*c| try @import("s2_character_catalogue.zig").write(io, gpa, image, entries, slus_bytes, out_dir, scope_label, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), c.areas.items) else null;
     const merchant_stamp: ?[64]u8 = if (merchants) |*c| try c.write(io, gpa, services_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources)) else null;
@@ -2080,16 +2085,16 @@ pub fn exportCampaignPackage(
 
     var duel_dir = try out_dir.createDirPathOpen(io, "duel", .{});
     defer duel_dir.close(io);
-    const duel_stamp = try @import("s2_duel_program.zig").writeCampaign(io, gpa, image, slus_bytes, entries, duel_dir, native_start != null);
+    const duel_stamp = try @import("s2_duel_program.zig").writeCampaign(io, gpa, image, slus_bytes, entries, duel_dir, us_retail);
 
     var war_dir = try out_dir.createDirPathOpen(io, "war", .{});
     defer war_dir.close(io);
     try war_dir.writeFile(io, .{ .sub_path = "resources.bin", .data = "" });
     try war_dir.writeFile(io, .{ .sub_path = "resources.zon", .data = ".{}\n" });
-    const war_stamp = try @import("s2_war_scenarios.zig").writeCampaign(io, gpa, image, slus_bytes, entries, war_dir, native_start != null);
+    const war_stamp = try @import("s2_war_scenarios.zig").writeCampaign(io, gpa, image, slus_bytes, entries, war_dir, us_retail);
     try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
 
-    if (native_start != null and id.id == .north_america_1_0) {
+    if (us_retail) {
         _ = try @import("s2_title_logo.zig").writeCampaign(io, gpa, image, entries, out_dir);
     }
 

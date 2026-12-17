@@ -190,11 +190,11 @@ fn cmdExtractTables(init: std.process.Init, arena: std.mem.Allocator, disc_path:
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
     const entries = try catalog.readCatalog(ctx.io, arena, &image);
-    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
 
     var out_dir = try openCandidateDir(ctx.io, arena, out_path);
     defer out_dir.close(ctx.io);
-    const summary = try s2_tables.extractToDir(ctx.io, arena, &image, entries, out_dir);
+    const summary = try s2_tables.extractToDirWithEncoding(ctx.io, arena, &image, entries, id.profile.text_encoding, out_dir);
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 
@@ -203,11 +203,11 @@ fn cmdExtractPlay(init: std.process.Init, arena: std.mem.Allocator, disc_path: [
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
     const entries = try catalog.readCatalog(ctx.io, arena, &image);
-    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
 
     var out_dir = try openCandidateDir(ctx.io, arena, out_path);
     defer out_dir.close(ctx.io);
-    const manifest = try s2_play.extractToDir(ctx.io, arena, &image, entries, out_dir);
+    const manifest = try s2_play.extractToDirForProfile(ctx.io, arena, &image, entries, id.profile, out_dir);
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
         .files = manifest.files,
         .portraits = manifest.portraits,
@@ -258,13 +258,13 @@ fn cmdSweepEvents(init: std.process.Init, arena: std.mem.Allocator, disc_path: [
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
     const entries = try catalog.readCatalog(ctx.io, arena, &image);
-    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
 
     var out_dir: ?std.Io.Dir = null;
     if (out_path) |p| out_dir = try openCandidateDir(ctx.io, arena, p);
     defer if (out_dir) |*d| d.close(ctx.io);
 
-    const summary = try s2_campaign_compiler.sweepAllAreaEvents(ctx.io, init.gpa, &image, entries, out_dir);
+    const summary = try s2_campaign_compiler.sweepAllAreaEventsForProfile(ctx.io, init.gpa, &image, entries, id.profile, out_dir);
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 
@@ -443,11 +443,11 @@ fn cmdExtractAll(init: std.process.Init, arena: std.mem.Allocator, disc_path: []
 
     var tables_dir = try root_dir.createDirPathOpen(ctx.io, "tables", .{});
     defer tables_dir.close(ctx.io);
-    const tables = try s2_tables.extractToDir(ctx.io, arena, &image, entries, tables_dir);
+    const tables = try s2_tables.extractToDirWithEncoding(ctx.io, arena, &image, entries, id.profile.text_encoding, tables_dir);
 
     var play_dir = try root_dir.createDirPathOpen(ctx.io, "play", .{});
     defer play_dir.close(ctx.io);
-    const play = try s2_play.extractToDir(ctx.io, arena, &image, entries, play_dir);
+    const play = try s2_play.extractToDirForProfile(ctx.io, arena, &image, entries, id.profile, play_dir);
 
     var va01_dir = try root_dir.createDirPathOpen(ctx.io, "areas/va01", .{});
     defer va01_dir.close(ctx.io);

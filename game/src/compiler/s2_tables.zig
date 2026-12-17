@@ -76,11 +76,15 @@ pub const ExtractSummary = struct {
 };
 
 pub fn parseFixedStrings(allocator: std.mem.Allocator, raw: []const u8, stride: usize) ![]const []const u8 {
+    return parseFixedStringsWithEncoding(allocator, raw, stride, .english);
+}
+
+pub fn parseFixedStringsWithEncoding(allocator: std.mem.Allocator, raw: []const u8, stride: usize, encoding: s2_text.Encoding) ![]const []const u8 {
     if (stride == 0 or raw.len % stride != 0) return error.InvalidTableStride;
     const count = raw.len / stride;
     const out = try allocator.alloc([]const u8, count);
     for (0..count) |i| {
-        out[i] = try s2_text.decodeAlloc(allocator, raw[i * stride ..][0..stride], .{});
+        out[i] = try s2_text.decodeAlloc(allocator, raw[i * stride ..][0..stride], .{ .encoding = encoding });
     }
     return out;
 }
@@ -92,6 +96,17 @@ pub fn parseNamedTable(
     name_len: usize,
     desc_end: usize,
 ) ![]const NamedEntry {
+    return parseNamedTableWithEncoding(allocator, raw, stride, name_len, desc_end, .english);
+}
+
+pub fn parseNamedTableWithEncoding(
+    allocator: std.mem.Allocator,
+    raw: []const u8,
+    stride: usize,
+    name_len: usize,
+    desc_end: usize,
+    encoding: s2_text.Encoding,
+) ![]const NamedEntry {
     if (stride < desc_end + 2 or raw.len % stride != 0) return error.InvalidTableStride;
     const count = raw.len / stride;
     const out = try allocator.alloc(NamedEntry, count);
@@ -101,8 +116,8 @@ pub fn parseNamedTable(
         const price_raw = std.mem.readInt(u16, rec[stride - 2 ..][0..2], .little);
         out[i] = .{
             .id = @intCast(i),
-            .name = try s2_text.decodeAlloc(allocator, rec[0..name_len], .{}),
-            .desc = try s2_text.decodeAlloc(allocator, rec[name_len..desc_end], .{}),
+            .name = try s2_text.decodeAlloc(allocator, rec[0..name_len], .{ .encoding = encoding }),
+            .desc = try s2_text.decodeAlloc(allocator, rec[name_len..desc_end], .{ .encoding = encoding }),
             .price_raw = price_raw,
             .tail_hex = try hexAlloc(allocator, tail),
         };
@@ -111,6 +126,10 @@ pub fn parseNamedTable(
 }
 
 pub fn parseWeaponNames(allocator: std.mem.Allocator, raw: []const u8) ![]const WeaponNamesEntry {
+    return parseWeaponNamesWithEncoding(allocator, raw, .english);
+}
+
+pub fn parseWeaponNamesWithEncoding(allocator: std.mem.Allocator, raw: []const u8, encoding: s2_text.Encoding) ![]const WeaponNamesEntry {
     const stride = 66;
     if (raw.len % stride != 0) return error.InvalidTableStride;
     const count = raw.len / stride;
@@ -119,9 +138,9 @@ pub fn parseWeaponNames(allocator: std.mem.Allocator, raw: []const u8) ![]const 
         const rec = raw[i * stride ..][0..stride];
         out[i] = .{
             .id = @intCast(i),
-            .tier1 = try s2_text.decodeAlloc(allocator, rec[3..24], .{}),
-            .tier2 = try s2_text.decodeAlloc(allocator, rec[24..45], .{}),
-            .tier3 = try s2_text.decodeAlloc(allocator, rec[45..66], .{}),
+            .tier1 = try s2_text.decodeAlloc(allocator, rec[3..24], .{ .encoding = encoding }),
+            .tier2 = try s2_text.decodeAlloc(allocator, rec[24..45], .{ .encoding = encoding }),
+            .tier3 = try s2_text.decodeAlloc(allocator, rec[45..66], .{ .encoding = encoding }),
         };
     }
     return out;
@@ -175,6 +194,17 @@ pub fn extractToDir(
     entries: []const catalog.CatalogEntry,
     out_dir: std.Io.Dir,
 ) !ExtractSummary {
+    return extractToDirWithEncoding(io, arena, image, entries, .english, out_dir);
+}
+
+pub fn extractToDirWithEncoding(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    encoding: s2_text.Encoding,
+    out_dir: std.Io.Dir,
+) !ExtractSummary {
     const name_raw = try readDiscFile(io, arena, image, entries, "CDROM/280_GAME/NAME.BIN");
     const fname_raw = try readDiscFile(io, arena, image, entries, "CDROM/280_GAME/FNAME.BIN");
     const kotei_raw = try readDiscFile(io, arena, image, entries, "CDROM/280_GAME/KOTEI.BIN");
@@ -192,19 +222,19 @@ pub fn extractToDir(
     if (kotei_raw.len % 18 != 0) return error.InvalidTableStride;
 
     const manifest = TablesManifest{
-        .character_names = try parseFixedStrings(arena, name_raw, 9),
-        .full_names = try parseFixedStrings(arena, fname_raw, 20),
+        .character_names = try parseFixedStringsWithEncoding(arena, name_raw, 9, encoding),
+        .full_names = try parseFixedStringsWithEncoding(arena, fname_raw, 20, encoding),
         .kotei_count = kotei_raw.len / 18,
         .varia_initial = try parseVariaInitial(arena, varia_raw),
-        .weapons = try parseWeaponNames(arena, armsd_raw),
-        .items = try parseNamedTable(arena, dogu_raw, 64, 21, 54),
-        .armor = try parseNamedTable(arena, bogu_raw, 76, 21, 54),
-        .runes = try parseNamedTable(arena, embl_raw, 62, 21, 54),
-        .spells = try parseNamedTable(arena, magi_raw, 64, 21, 54),
-        .dishes = try parseNamedTable(arena, dish_raw, 64, 21, 54),
-        .key_items = try parseNamedTable(arena, ex_raw, 56, 21, 54),
-        .trade_goods = try parseNamedTable(arena, trade_raw, 56, 21, 54),
-        .farm_items = try parseNamedTable(arena, food_raw, 56, 21, 54),
+        .weapons = try parseWeaponNamesWithEncoding(arena, armsd_raw, encoding),
+        .items = try parseNamedTableWithEncoding(arena, dogu_raw, 64, 21, 54, encoding),
+        .armor = try parseNamedTableWithEncoding(arena, bogu_raw, 76, 21, 54, encoding),
+        .runes = try parseNamedTableWithEncoding(arena, embl_raw, 62, 21, 54, encoding),
+        .spells = try parseNamedTableWithEncoding(arena, magi_raw, 64, 21, 54, encoding),
+        .dishes = try parseNamedTableWithEncoding(arena, dish_raw, 64, 21, 54, encoding),
+        .key_items = try parseNamedTableWithEncoding(arena, ex_raw, 56, 21, 54, encoding),
+        .trade_goods = try parseNamedTableWithEncoding(arena, trade_raw, 56, 21, 54, encoding),
+        .farm_items = try parseNamedTableWithEncoding(arena, food_raw, 56, 21, 54, encoding),
     };
 
     const zon_bytes = try zon_fmt.stringifyAlloc(arena, manifest);

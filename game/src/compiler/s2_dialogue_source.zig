@@ -27,11 +27,13 @@ fn next(sorted: []const usize, p: usize) usize {
     return sorted[lo]; // raw.len is always included; p is inside the file
 }
 
-fn textEnd(raw: []const u8) ?usize {
+fn textEnd(raw: []const u8, is_japanese: bool) ?usize {
     var i: usize = 0;
     while (i < raw.len) {
         switch (raw[i]) {
             0 => return i,
+            1, 2, 3 => i += if (is_japanese) @as(usize, 2) else 1,
+            4, 6 => i += if (is_japanese) @as(usize, 2) else 1,
             5 => i += if (text.auxCommand(raw[i..])) @as(usize, 3) else 2,
             7 => i += 2, // a pause can have a zero operand
             else => i += 1,
@@ -47,6 +49,10 @@ const Bank = struct { table: usize, starts: []const usize = &.{}, lines: Lines =
 /// stays an empty slot; a blank message still has its original address.
 /// Keep both kinds of holes in place. Both indices are byte-sized.
 pub fn read(alloc: std.mem.Allocator, raw: []const u8, base: u32) ![]const Lines {
+    return readWithEncoding(alloc, raw, base, false);
+}
+
+pub fn readWithEncoding(alloc: std.mem.Allocator, raw: []const u8, base: u32, is_japanese: bool) ![]const Lines {
     const r = Reader{ .raw = raw, .base = base };
     const h = r.ptr(0) orelse return &.{};
     if (raw.len - h < 36) return &.{};
@@ -117,7 +123,7 @@ pub fn read(alloc: std.mem.Allocator, raw: []const u8, base: u32) ![]const Lines
             line.* = null;
             if (inside_index) continue;
             const extent = raw[s..next(bounds.items, s)];
-            if (textEnd(extent)) |n| line.* = extent[0..n];
+            if (textEnd(extent, is_japanese)) |n| line.* = extent[0..n];
         }
         b.lines = lines;
     }
@@ -230,6 +236,7 @@ test "original VA01 raid F0 zero operand keeps the second page" {
     const split = std.mem.indexOf(u8, decoded, "\n---\n") orelse return error.MissingOriginalSecondPage;
     try std.testing.expect(decoded[split + 5 ..].len >= 64);
     try std.testing.expect(std.mem.indexOf(u8, decoded, "{name:240}") == null);
-    try std.testing.expectEqual(@as(?usize, null), textEnd(&.{ 0x11, 5, 0xf0, 0 }));
-    try std.testing.expectEqual(@as(?usize, 5), textEnd(&.{ 0x11, 5, 0xf1, 0, 0x12, 0 }));
+    try std.testing.expectEqual(@as(?usize, null), textEnd(&.{ 0x11, 5, 0xf0, 0 }, false));
+    try std.testing.expectEqual(@as(?usize, 5), textEnd(&.{ 0x11, 5, 0xf1, 0, 0x12, 0 }, false));
+    try std.testing.expectEqual(@as(?usize, 4), textEnd(&.{ 0x01, 0x00, 0x4a, 0x00 }, true));
 }

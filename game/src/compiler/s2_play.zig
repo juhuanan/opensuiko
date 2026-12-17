@@ -33,6 +33,7 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const rgba_png = @import("rgba_png.zig");
 const s2_lzss = @import("s2_lzss.zig");
+const s2_release = @import("s2_release.zig");
 const ui_pixels = @import("ui_pixels.zig");
 const zon_fmt = @import("zon_fmt.zig");
 
@@ -71,7 +72,17 @@ pub const PortraitBank = struct {
         image: *disc.Image,
         entries: []const catalog.CatalogEntry,
     ) !PortraitBank {
-        const slus_entry = try catalog.findEntry(entries, "SLUS_009.58");
+        return loadFromDiscForProfile(io, allocator, image, entries, &s2_release.north_america_1_0_profile);
+    }
+
+    pub fn loadFromDiscForProfile(
+        io: std.Io,
+        allocator: std.mem.Allocator,
+        image: *disc.Image,
+        entries: []const catalog.CatalogEntry,
+        profile: *const s2_release.Profile,
+    ) !PortraitBank {
+        const slus_entry = try catalog.findEntry(entries, profile.boot_path);
         const slus_bytes = try image.extract(io, allocator, slus_entry.lba, slus_entry.size);
         defer allocator.free(slus_bytes);
 
@@ -79,16 +90,25 @@ pub const PortraitBank = struct {
         const boot_bytes = try image.extract(io, allocator, boot_entry.lba, boot_entry.size);
         defer allocator.free(boot_bytes);
 
-        return parseFromBytes(slus_bytes, boot_bytes);
+        return parseFromBytesForProfile(slus_bytes, boot_bytes, profile.portrait_clut_table_ram, profile.boot_clut_ptrs_ram);
     }
 
     pub fn parseFromBytes(slus_exe: []const u8, boot_bin: []const u8) Error!PortraitBank {
+        return parseFromBytesForProfile(slus_exe, boot_bin, slus_clut_table_ram, boot_clut_ptrs_ram);
+    }
+
+    pub fn parseFromBytesForProfile(
+        slus_exe: []const u8,
+        boot_bin: []const u8,
+        clut_table_ram: u32,
+        ptrs_ram: u32,
+    ) Error!PortraitBank {
         if (slus_exe.len < 2048 or !std.mem.eql(u8, slus_exe[0..8], "PS-X EXE")) {
             return error.InvalidPsExeHeader;
         }
         const t_addr = std.mem.readInt(u32, slus_exe[0x18..0x1C], .little);
-        if (slus_clut_table_ram < t_addr) return error.InvalidPortraitBank;
-        const tbl_off: usize = 2048 + @as(usize, slus_clut_table_ram - t_addr);
+        if (clut_table_ram < t_addr) return error.InvalidPortraitBank;
+        const tbl_off: usize = 2048 + @as(usize, clut_table_ram - t_addr);
         if (tbl_off + slus_clut_table_words * 4 > slus_exe.len) return error.InvalidPortraitBank;
 
         var bank: PortraitBank = undefined;
@@ -96,7 +116,8 @@ pub const PortraitBank = struct {
             bank.clut_selector_words[i] = std.mem.readInt(u32, slus_exe[tbl_off + i * 4 ..][0..4], .little);
         }
 
-        const ptrs_off: usize = boot_clut_ptrs_ram - boot_base_ram;
+        if (ptrs_ram < boot_base_ram) return error.InvalidPortraitBank;
+        const ptrs_off: usize = ptrs_ram - boot_base_ram;
         if (ptrs_off + portrait_clut_count * 4 > boot_bin.len) return error.InvalidPortraitBank;
         for (0..portrait_clut_count) |i| {
             const ram_ptr = std.mem.readInt(u32, boot_bin[ptrs_off + i * 4 ..][0..4], .little);
@@ -467,7 +488,18 @@ pub fn extractToDir(
     entries: []const catalog.CatalogEntry,
     out_dir: std.Io.Dir,
 ) !PlayManifest {
-    const bank = try PortraitBank.loadFromDisc(io, arena, image, entries);
+    return extractToDirForProfile(io, arena, image, entries, &s2_release.north_america_1_0_profile, out_dir);
+}
+
+pub fn extractToDirForProfile(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    profile: *const s2_release.Profile,
+    out_dir: std.Io.Dir,
+) !PlayManifest {
+    const bank = try PortraitBank.loadFromDiscForProfile(io, arena, image, entries, profile);
 
     var play_entries: std.ArrayList(catalog.CatalogEntry) = .empty;
     for (entries) |entry| {

@@ -1427,3 +1427,74 @@ test "s2-all full-disc Regions B-K rooms, all 11 world maps, BGM routing, and li
     try std.testing.expectEqualStrings("HQ Item & Armor Shop", s.menu.s2_shop_title);
     try std.testing.expect(s.menu.s2_shop_len >= 6);
 }
+
+fn openScratchPack(arena: std.mem.Allocator, comptime pack_name: []const u8) !?std.Io.Dir {
+    const candidates = [_][]const u8{
+        "kit/work/scratch/" ++ pack_name,
+        "../kit/work/scratch/" ++ pack_name,
+        "../../scratch/" ++ pack_name,
+        "../../../scratch/" ++ pack_name,
+    };
+    for (candidates) |cand| {
+        if (std.Io.Dir.cwd().realPathFileAlloc(io, cand, arena)) |real| {
+            if (std.Io.Dir.cwd().openDir(io, real, .{})) |dir| {
+                return dir;
+            } else |_| {}
+        } else |_| {}
+    }
+    return null;
+}
+
+test "s2 regional opening packages (jp, eu, fr, de, es, it) load cleanly with localized dialogue" {
+    const RegionalCase = struct {
+        dir_name: []const u8,
+        expected_dialogue: []const u8,
+        expected_spell: []const u8,
+    };
+    const cases = [_]RegionalCase{
+        .{ .dir_name = "s2-jp-opening", .expected_dialogue = "気がはやいな", .expected_spell = "火炎の矢" },
+        .{ .dir_name = "s2-eu-opening", .expected_dialogue = "You changed already", .expected_spell = "Flaming Arrows" },
+        .{ .dir_name = "s2-fr-opening", .expected_dialogue = "Tu t'es déjà changé", .expected_spell = "Flèches de feu" },
+        .{ .dir_name = "s2-de-opening", .expected_dialogue = "Du hast dich schon umgezogen", .expected_spell = "Flammenpfeile" },
+        .{ .dir_name = "s2-es-opening", .expected_dialogue = "¿Ya te cambiaste", .expected_spell = "Flechas llameant" },
+        .{ .dir_name = "s2-it-opening", .expected_dialogue = "Sei già cambiato", .expected_spell = "Frecce di fuoco" },
+    };
+
+    inline for (cases) |tc| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        if (try openScratchPack(arena.allocator(), tc.dir_name)) |dir_val| {
+            var dir = dir_val;
+            defer dir.close(io);
+
+            var diagnostic: content.Diagnostic = .{};
+            var bundle = try content.Bundle.load(allocator, io, dir, &diagnostic);
+            defer bundle.deinit();
+
+            try std.testing.expect(!bundle.s2_retail_start_origin);
+            try std.testing.expectEqual(@as(usize, 7), bundle.package.rooms.len);
+            try std.testing.expectEqual(@as(usize, 82), bundle.combat.party.len);
+            const bgm = bundle.region_bgm orelse return error.MissingRegionalBgm;
+            try std.testing.expect(bgm.tracks.len >= 16);
+            try std.testing.expect(bgm.trackForRoom("va01_room_0") != null);
+
+            const ev = bundle.s2_events orelse return error.MissingRegionalS2Events;
+            var found_dlg = false;
+            for (ev.rooms) |room| {
+                if (!std.mem.eql(u8, room.room_id, "va01_room_0")) continue;
+                for (room.dialogue_banks) |bank| {
+                    for (bank) |line| {
+                        if (std.mem.indexOf(u8, line, tc.expected_dialogue) != null) {
+                            found_dlg = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            try std.testing.expect(found_dlg);
+
+            const systems = bundle.combat.systems orelse return error.MissingRegionalSystems;
+            try std.testing.expectEqualStrings(tc.expected_spell, systems.spells[0].name);
+        }
+    }
+}
