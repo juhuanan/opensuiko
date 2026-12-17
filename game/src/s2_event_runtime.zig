@@ -857,6 +857,7 @@ pub const PendingBattle = struct {
 };
 
 pub const State = struct {
+    pub const StagedArea = struct { region: u8, area: u8 };
     packet: *const Packet,
     room_visit: u64 = 0,
     effect_asset: ?EffectAsset = null,
@@ -917,6 +918,7 @@ pub const State = struct {
     active_dialogue: ?LiveDialogue = null,
     active_choice: ?LiveChoice = null,
     pending_warp: ?WarpRequest = null,
+    staged_areas: [2]?StagedArea = .{ null, null },
     pending_bgm: ?u16 = null,
     pending_battle: ?PendingBattle = null,
     pending_party_change: ?PartyChangeRequest = null,
@@ -1084,7 +1086,7 @@ pub const State = struct {
         for (&self.effects) |*slot| if (slot.handle != null or slot.playback != null) return error.GameBusy;
         for (&self.fibers) |f| if (f.active) return error.GameBusy;
         var actors: [max_actors]?Checkpoint.Actor = @splat(null);
-        for (&self.actors, &actors) |a, *out| if (a.present) {
+        for (&self.actors, &actors, 0..) |a, *out, slot| if (a.present and slot >= 8) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
         return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
@@ -1403,6 +1405,16 @@ pub const State = struct {
                 0x1E => { // temp_flags[idx] & mask == 0
                     if ((self.temp_flags[args[0]] & args[1]) != 0) return false;
                 },
+                0x1F => { // World map X base-100 inclusive half-cell bounds
+                    const min_x = @as(i32, args[0]) * 100 + args[1];
+                    const max_x = @as(i32, args[2]) * 100 + args[3];
+                    if (psx_hx < min_x or psx_hx > max_x) return false;
+                },
+                0x20 => { // World map Y base-100 inclusive half-cell bounds
+                    const min_y = @as(i32, args[0]) * 100 + args[1];
+                    const max_y = @as(i32, args[2]) * 100 + args[3];
+                    if (psx_hy < min_y or psx_hy > max_y) return false;
+                },
                 0x22 => { // recruit_flags[idx] & mask != 0 (`save + 0x98FE`)
                     if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) == 0) return false;
                 },
@@ -1664,7 +1676,7 @@ pub const State = struct {
                         }
                         f.pc += 2;
                         f.native_child.?.cursor = f.pc;
-                    } else f.pc += 1;
+                    } else f.pc += if (f.peekByte(f.pc + 1) != null) 2 else 1;
                     continue;
                 }
                 const previous_pc = f.pc;
@@ -1710,7 +1722,7 @@ pub const State = struct {
                         f.pc += 2;
                         f.native_child.?.cursor = f.pc;
                     } else {
-                        f.pc += 1;
+                        f.pc += if (f.peekByte(f.pc + 1) != null) 2 else 1;
                     }
                 }
                 if (!f.active or !keep_running or !f.fast_mode) break;
@@ -1770,6 +1782,69 @@ pub const State = struct {
             .mode = mode,
             .selector = selector,
         } };
+    }
+
+    fn worldRoomId(area: u8) ?[]const u8 {
+        const ids = [11][]const u8{
+            "s2_world_a",
+            "s2_world_b",
+            "s2_world_c",
+            "s2_world_d",
+            "s2_world_e",
+            "s2_world_f",
+            "s2_world_g",
+            "s2_world_h",
+            "s2_world_i",
+            "s2_world_j",
+            "s2_world_k",
+        };
+        return if (area < ids.len) ids[area] else null;
+    }
+
+    fn findAreaEntry(packet: *const Packet, region: u8, area: u8) ?*const AreaEntry {
+        for (packet.areas) |*entry| {
+            if (entry.region == region and entry.area == area) return entry;
+        }
+        return null;
+    }
+
+    fn resolveAreaWarp(self: *const State, target_region: u8, target_area: u8, scene: u8, hx: i32, hy: i32) ?WarpRequest {
+        if (target_region == 12) {
+            const wid = worldRoomId(target_area) orelse return null;
+            return .{ .room_id = wid, .x = hx * 8, .y = hy * 8 };
+        }
+        if (scene == 0xFA) {
+            var def_scene: u8 = 0;
+            var px: i32 = 0;
+            var py: i32 = 0;
+            if (findAreaEntry(self.packet, target_region, target_area)) |entry| {
+                def_scene = entry.default_room;
+                px = @as(i32, entry.default_x) * 8;
+                py = @as(i32, entry.default_y) * 8;
+            }
+            const dest = self.packet.findSceneTarget(target_region, target_area, def_scene, px) orelse return null;
+            return .{ .room_id = dest.room_id, .x = px - dest.crop_x, .y = py };
+        }
+        const px = hx * 8;
+        const py = hy * 8;
+        const dest = self.packet.findSceneTarget(target_region, target_area, scene, px) orelse return null;
+        return .{ .room_id = dest.room_id, .x = px - dest.crop_x, .y = py };
+    }
+
+    fn jumpToLabel(f: *Fiber, target_label: u8) void {
+        const total = f.byteLen();
+        var scan: usize = 0;
+        while (scan + 1 < total) {
+            if (f.peekByte(scan) == 0xFF) {
+                if (f.peekByte(scan + 1) == target_label) {
+                    f.pc = scan + 2;
+                    return;
+                }
+                scan += 2;
+            } else {
+                scan += 1;
+            }
+        }
     }
 
     /// A work lease names a physical field slot, not a combat/roster CID.
@@ -2119,7 +2194,7 @@ pub const State = struct {
         switch (op) {
             // These are physical-roster writers or leave the admitted
             // ordinary field owner. A73 is different: VARIA stats only.
-            0x0d, 0x23, 0x2a, 0x3e, 0x53, 0x69, 0x71 => self.invalidatePartyOrigin(),
+            0x0d, 0x20, 0x23, 0x2a, 0x3e, 0x53, 0x69, 0x71 => self.invalidatePartyOrigin(),
             // 800A262C writes the *field VM* override. Its later indexed
             // portrait branch isn't admitted; never borrow the old FF.
             0x4e => self.face_override = null,
@@ -2204,6 +2279,16 @@ pub const State = struct {
                     self.actors[slot].facing = psxToDir(dir);
                 }
             },
+            0x04 => { // Direct actor move fallback when actor_motion is unbound (slot, hx, hy, axis)
+                const slot = readByte(f) orelse return false;
+                const hx = readByte(f) orelse return false;
+                const hy = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                if (slot < max_actors and self.actors[slot].present) {
+                    self.actors[slot].x = @as(i32, hx) * 8;
+                    self.actors[slot].y = @as(i32, hy) * 8;
+                }
+            },
             0x05 => { // Actor movement path (`slot`, step pairs until `0x1E` terminator)
                 const slot = readByte(f) orelse return false;
                 var steps: usize = 0;
@@ -2273,20 +2358,14 @@ pub const State = struct {
             },
             0x0D, 0x23 => { // Cross-area Warp (mode, region, area, room, hx, hy)
                 const mode = readByte(f) orelse return false;
-                if (mode == 5) {
+                if (mode == 5 or mode == 7 or mode == 8) {
                     const region = readByte(f) orelse return false;
                     const area = readByte(f) orelse return false;
                     const scene = readByte(f) orelse return false;
                     const hx = readByte(f) orelse return false;
                     const hy = readByte(f) orelse return false;
-                    const px: i32 = @as(i32, hx) * 8;
-                    const py: i32 = @as(i32, hy) * 8;
-                    if (self.packet.findSceneTarget(region, area, scene, px)) |dest| {
-                        self.pending_warp = .{
-                            .room_id = dest.room_id,
-                            .x = px - dest.crop_x,
-                            .y = py,
-                        };
+                    if (self.resolveAreaWarp(region, area, scene, hx, hy)) |warp| {
+                        self.pending_warp = warp;
                         f.active = false;
                         return false;
                     }
@@ -2333,6 +2412,9 @@ pub const State = struct {
                 const idx = readByte(f) orelse return false;
                 self.openDialogue(room, fiber_idx, 0xFF, bank, idx, input.scene_ticks);
                 return false;
+            },
+            0x1B => { // 6-byte camera/screen control
+                for (0..6) |_| _ = readByte(f) orelse return false;
             },
             0x1C => {
                 // Older packets predate qualified pan sites and keep the
@@ -2431,15 +2513,7 @@ pub const State = struct {
                     const lbl = readByte(f) orelse return false;
                     if (bi == chosen) target_label = lbl;
                 }
-                // Scan from byte 0 of this fiber's script for `0xFF <target_label>` and jump right after it.
-                const total = f.byteLen();
-                var scan: usize = 0;
-                while (scan + 1 < total) : (scan += 1) {
-                    if (f.peekByte(scan) == 0xFF and f.peekByte(scan + 1) == target_label) {
-                        f.pc = scan + 2;
-                        break;
-                    }
-                }
+                jumpToLabel(f, target_label);
             },
             0x2A => { // 8009F614..F72C: six operands including return half-cell coordinates
                 const selector = readByte(f) orelse return false;
@@ -2452,6 +2526,10 @@ pub const State = struct {
                 self.pending_battle.?.site.war_return = .{ .region = region, .area = area, .scene = scene, .hx = hx, .hy = hy };
                 return false;
             },
+            0x2B => { // Actor speed fallback (`slot`, `speed`)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
             0x2C => if (self.packet.camera_pans != null) {
                 self.camera.mode = .manual; // 8009DEAC sets 0x2000; no coordinate write
             },
@@ -2460,11 +2538,18 @@ pub const State = struct {
             },
             0x2E => f.fast_mode = true,
             0x2F => f.fast_mode = false,
+            0x30 => { // Actor relative move fallback (7 bytes)
+                for (0..7) |_| _ = readByte(f) orelse return false;
+            },
             0x31 => { // Fork N parallel sub-fibers (`N` sub-scripts terminated by `0xFF 0xFE`, joined by `0x32`)
                 const n = readByte(f) orelse return false;
                 f.fork_remaining = n;
             },
             0x32 => {}, // Join parallel sub-fibers
+            0x33 => { // Unconditional jump to `0xFF <label>`
+                const target_label = readByte(f) orelse return false;
+                jumpToLabel(f, target_label);
+            },
             0x35 => { // Wait story flag (eq, idx, mask)
                 const eq = readByte(f) orelse return false;
                 const idx = readByte(f) orelse return false;
@@ -2537,6 +2622,18 @@ pub const State = struct {
                 f.wait_ticks = ticks;
                 return false;
             },
+            0x4D, 0x5A => { // Actor pair stream (`slot`, pairs until `0x1E`)
+                _ = readByte(f) orelse return false;
+                var steps: usize = 0;
+                while (steps < 64) : (steps += 1) {
+                    const b = readByte(f) orelse return false;
+                    if (b == 0x1E) break;
+                    _ = readByte(f) orelse return false;
+                }
+            },
+            0x4E => { // Field portrait override byte
+                _ = readByte(f) orelse return false;
+            },
             0x4F => { // Aux flag OR
                 const mask = readByte(f) orelse return false;
                 self.aux_flags |= mask;
@@ -2545,15 +2642,24 @@ pub const State = struct {
                 const mask = readByte(f) orelse return false;
                 if (mask == 0xFE) self.aux_flags = 0 else self.aux_flags &= ~mask;
             },
+            0x51 => { // Wait aux flag (`eq`, `mask`)
+                const eq = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                const set = (self.aux_flags & mask) != 0;
+                if ((eq == 1 and !set) or (eq != 1 and set)) {
+                    f.pc -= 3;
+                    return false;
+                }
+            },
             0x48 => { // Legacy/unclaimed packet: byte consumption only.
                 const mode = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
                 if (mode == 1) _ = readByte(f) orelse return false;
             },
-            0x59 => { // Actor animation/pose (slot, mode[, val if mode != 5])
+            0x59 => { // Actor animation/pose (slot, mode[, val if mode == 2])
                 _ = readByte(f) orelse return false;
                 const mode = readByte(f) orelse return false;
-                if (mode != 5) _ = readByte(f) orelse return false;
+                if (mode == 2) _ = readByte(f) orelse return false;
             },
             0x60 => { // Service/shop/inn call (`800a056c`): selector, 5 header bytes, tail_len, tail bytes
                 const selector = readByte(f) orelse return false;
@@ -2623,6 +2729,11 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
+            0x1E => { // Overlay callback argument bytes (`b1`, `count`, `count` bytes)
+                _ = readByte(f) orelse return false;
+                const count = readByte(f) orelse return false;
+                for (0..count) |_| _ = readByte(f) orelse return false;
+            },
             0x1F => { // 800A0C6C..E30: stage a physical bank, not a camera scroll.
                 const raw = [3]u8{ readByte(f) orelse return false, readByte(f) orelse return false, readByte(f) orelse return false };
                 if (self.portable_stages) {
@@ -2641,12 +2752,140 @@ pub const State = struct {
                             return false;
                         },
                         .advance => {
+                            if (raw[0] <= 2) self.staged_areas[@intFromBool(raw[0] != 0)] = .{ .region = raw[1], .area = raw[2] };
                             f.stage_token = null;
                             f.stage_block = null;
                             f.pc = after;
                         },
                     }
-                } // legacy packets retain their prior no-effect behavior
+                } else {
+                    if (raw[0] <= 2) self.staged_areas[@intFromBool(raw[0] != 0)] = .{ .region = raw[1], .area = raw[2] };
+                }
+            },
+            0x20 => { // Staged area transfer (8009EC18..F13C)
+                const mode = readByte(f) orelse return false;
+                const scene = readByte(f) orelse return false;
+                if (mode > 9) {
+                    f.active = false;
+                    return false;
+                }
+                const expanded = mode == 9 and scene != 0xFA;
+                const hx: i32 = if (expanded) blk: {
+                    const h = readByte(f) orelse return false;
+                    const l = readByte(f) orelse return false;
+                    break :blk @as(i32, h) * 100 + l;
+                } else @as(i32, readByte(f) orelse return false);
+                const hy: i32 = if (expanded) blk: {
+                    const h = readByte(f) orelse return false;
+                    const l = readByte(f) orelse return false;
+                    break :blk @as(i32, h) * 100 + l;
+                } else @as(i32, readByte(f) orelse return false);
+                const target_area: ?StagedArea = switch (mode) {
+                    0, 2, 9 => self.staged_areas[1],
+                    1, 3 => self.staged_areas[0],
+                    4...8 => .{ .region = room.region, .area = room.area },
+                    else => null,
+                };
+                if (target_area) |t| {
+                    if (self.resolveAreaWarp(t.region, t.area, scene, hx, hy)) |warp| {
+                        self.pending_warp = warp;
+                        f.active = false;
+                        return false;
+                    }
+                }
+            },
+            0x21 => { // Project party actors into slots 1..7 (`count`, `count` char IDs)
+                const count = readByte(f) orelse return false;
+                for (0..count) |pi| {
+                    const cid = readByte(f) orelse return false;
+                    if (pi < 7) {
+                        var name: []const u8 = switch (cid) {
+                            80 => "Jowy",
+                            18 => "Nanami",
+                            3 => "Viktor",
+                            2 => "Flik",
+                            else => "",
+                        };
+                        var sprite: ?field.Frame = null;
+                        var portrait: ?field.Rect = null;
+                        for (room.actors) |ra| {
+                            if (ra.char_id == cid) {
+                                if (ra.name.len > 0) name = ra.name;
+                                sprite = ra.sprite;
+                                portrait = ra.portrait;
+                                break;
+                            }
+                        }
+                        self.actors[1 + pi] = .{
+                            .present = true,
+                            .visible = false,
+                            .slot = @intCast(1 + pi),
+                            .char_id = cid,
+                            .name = name,
+                            .x = input.hero_x,
+                            .y = input.hero_y,
+                            .facing = input.hero_facing,
+                            .sprite = sprite,
+                            .portrait = portrait,
+                        };
+                    }
+                }
+            },
+            0x22 => { // Clear/hide projected party actors in slots 1..7
+                for (self.actors[1..8]) |*a| {
+                    a.present = false;
+                    a.visible = false;
+                }
+            },
+            0x26, 0x27, 0x3B, 0x40, 0x52, 0x58, 0x5F, 0x67, 0x6E, 0x6F => {},
+            0x3F => {
+                const count = readByte(f) orelse return false;
+                for (0..count) |_| _ = readByte(f) orelse return false;
+            },
+            0x43 => {
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                const count = readByte(f) orelse return false;
+                for (0..2 + 2 * @as(usize, count)) |_| _ = readByte(f) orelse return false;
+            },
+            0x4A, 0x57, 0x66, 0x6C, 0x79, 0x7A, 0x85 => {
+                _ = readByte(f) orelse return false;
+            },
+            0x3D, 0x5B, 0x6B, 0x6D, 0x75, 0x7E, 0x82 => {
+                for (0..2) |_| _ = readByte(f) orelse return false;
+            },
+            0x5D, 0x72, 0x7F => {
+                for (0..3) |_| _ = readByte(f) orelse return false;
+            },
+            0x37, 0x5E, 0x74, 0x77, 0x78 => {
+                for (0..4) |_| _ = readByte(f) orelse return false;
+            },
+            0x55 => {
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                const count = readByte(f) orelse return false;
+                for (0..count) |_| _ = readByte(f) orelse return false;
+            },
+            0x56, 0x5C, 0x76 => {
+                for (0..5) |_| _ = readByte(f) orelse return false;
+            },
+            0x38 => {
+                for (0..7) |_| _ = readByte(f) orelse return false;
+            },
+            0x7B => {
+                const mode = readByte(f) orelse return false;
+                const rem: usize = if (mode == 2 or mode == 3) 2 else 1;
+                for (0..rem) |_| _ = readByte(f) orelse return false;
+            },
+            0x80 => {
+                _ = readByte(f) orelse return false;
+                const count = readByte(f) orelse return false;
+                for (0..count) |_| _ = readByte(f) orelse return false;
+            },
+            0x81 => {
+                const mode = readByte(f) orelse return false;
+                const rem: usize = if (mode == 0) 3 else 2;
+                for (0..rem) |_| _ = readByte(f) orelse return false;
             },
             0x69 => {
                 // Unknown original audio/CD work must not leave an apparently
@@ -3442,4 +3681,146 @@ test "direct actor lease resamples speed at the next half-cell and does not cons
     vm.afterScriptedActors(input);
     try t.expectError(error.UnboundS2DirectActorPrior, vm.scriptedActor(room, 0, input));
     try t.expect(first.pc == 0 and vm.actors[8].x == 24);
+}
+
+test "0xFF label skip, 0x33 jump, 0x51 aux-flag sync, 0x21/0x22 projection, and checkpoint" {
+    const t = std.testing;
+    const packet = Packet{
+        .schema = schema_id,
+        .rooms = &.{.{
+            .room_id = "va01_room_1",
+            .area_id = "VA01",
+            .region = 0,
+            .area = 0,
+            .scene_index = 1,
+            .dialogues = &.{ "Before", "After" },
+            .actors = &.{
+                .{ .slot = 8, .char_id = 80, .name = "Jowy", .x = 64, .y = 64, .visible = true },
+            },
+            .events = &.{
+                // ev[0]: trigger 1 -> 0x33 jump past trapped label 0x01 (`0xFF 0x00`), then 0x21 project, 0x51 wait aux_flags & 2, 0x09 story, 0x22 hide
+                .{ .trigger_mask = 0x01, .predicate_hex = "00ff", .script_hex = "3301090080ff012101500001510102090002ff0222fffe" },
+                // ev[1]: trigger 0x80 -> set aux_flags |= 2 (`0x4F 0x02`)
+                .{ .trigger_mask = 0x80, .predicate_hex = "00ff", .script_hex = "4f02fffe" },
+            },
+        }},
+    };
+    try packet.validate();
+
+    var vm = State.init(&packet);
+    vm.party_origin_slots = .{ 1, 0, 0, 0, 0, 0, 0, 0 };
+    vm.enterRoom("va01_room_1");
+
+    // Tick 1: ev[0] jumps over `09 00 80` cleanly via `0xFF 0x01`;
+    // ev[1] (trig=0x80) runs on the same tick and sets `aux_flags |= 2`.
+    // Ticks 2..4: `21` projects Jowy, `00` shows slot 1, `51` passes, `09` sets `story[0] |= 2`, `ff 02` is skipped, `22` clears slot 1.
+    vm.tick(.{ .hero_x = 80, .hero_y = 96, .hero_facing = .up, .scene_ticks = 1 });
+    try t.expectEqual(@as(u8, 0), vm.story[0]);
+    try t.expect(vm.party_origin_slots != null);
+
+    vm.tick(.{ .hero_x = 80, .hero_y = 96, .hero_facing = .up, .scene_ticks = 2 });
+    vm.tick(.{ .hero_x = 80, .hero_y = 96, .hero_facing = .up, .scene_ticks = 3 });
+    try t.expect(vm.actors[1].present and vm.actors[1].visible);
+    try t.expectEqualStrings("Jowy", vm.actors[1].name);
+
+    var more: u32 = 4;
+    while (vm.fibers[0].active and more < 12) : (more += 1) {
+        vm.tick(.{ .hero_x = 80, .hero_y = 96, .hero_facing = .up, .scene_ticks = more });
+    }
+    try t.expectEqual(@as(u8, 2), vm.story[0]);
+    try t.expect(!vm.actors[1].present and !vm.actors[1].visible);
+
+    // Also verify checkpoint while slot 1 is projected works cleanly without InvalidSave.
+    vm.fibers[0] = .{ .active = true, .trigger_mask = 1, .script_hex = "210150fffe" };
+    _ = vm.execOpcode(&packet.rooms[0], 0, .{ .hero_x = 80, .hero_y = 96, .hero_facing = .up });
+    try t.expect(vm.actors[1].present);
+    vm.fibers[0].active = false;
+    const saved = try vm.checkpoint("va01_room_1");
+    try vm.restoreCheckpoint("va01_room_1", &saved);
+    try t.expect(!vm.actors[1].present);
+}
+
+test "0x1F staging + 0x20 area/default/world warps and 0x1F/0x20 base-100 predicates" {
+    const t = std.testing;
+    const packet = Packet{
+        .schema = schema_id,
+        .areas = &.{
+            .{ .region = 0, .area = 8, .area_id = "VA09", .default_room = 0, .default_x = 14, .default_y = 15, .bgm_id = 8 },
+        },
+        .rooms = &.{
+            .{
+                .room_id = "va01_room_0",
+                .area_id = "VA01",
+                .region = 0,
+                .area = 0,
+                .scene_index = 0,
+                .actors = &.{},
+                .events = &.{
+                    .{ .trigger_mask = 0x00, .predicate_hex = "00ff", .script_hex = "1f0100082002007479fffe" },
+                    .{ .trigger_mask = 0x00, .predicate_hex = "00ff", .script_hex = "1f0000082003fafffe" },
+                    .{ .trigger_mask = 0x00, .predicate_hex = "00ff", .script_hex = "1f020c0020090002570147fffe" },
+                },
+            },
+            .{
+                .room_id = "va09_room_0",
+                .area_id = "VA09",
+                .region = 0,
+                .area = 8,
+                .scene_index = 0,
+                .actors = &.{},
+                .events = &.{},
+            },
+            .{
+                .room_id = "s2_world_a",
+                .area_id = "WA00",
+                .region = 12,
+                .area = 0,
+                .scene_index = 0,
+                .actors = &.{},
+                .events = &.{
+                    // pred: X in [2*100+80..2*100+90] (280..290), Y in [1*100+70..1*100+75] (170..175)
+                    .{ .trigger_mask = 0x01, .predicate_hex = "1f0250025a200146014bff", .script_hex = "090501fffe" },
+                },
+            },
+        },
+    };
+    try packet.validate();
+
+    // 1. Bank 1 literal transfer (`1f 01 00 08` + `20 02 00 74 79` -> va09_room_0 @(928, 968))
+    var vm = State.init(&packet);
+    vm.enterRoom("va01_room_0");
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = packet.rooms[0].events[0].script_hex };
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
+    const w1 = vm.takeWarp().?;
+    try t.expectEqualStrings("va09_room_0", w1.room_id);
+    try t.expectEqual(@as(i32, 0x74 * 8), w1.x);
+    try t.expectEqual(@as(i32, 0x79 * 8), w1.y);
+
+    // 2. Bank 0 `0xFA` default-area transfer (`1f 00 00 08` + `20 03 fa` -> va09_room_0 @(112, 120))
+    vm.enterRoom("va01_room_0");
+    vm.fibers[0] = .{ .active = true, .event_index = 1, .trigger_mask = 1, .script_hex = packet.rooms[0].events[1].script_hex };
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 3 });
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 4 });
+    const w2 = vm.takeWarp().?;
+    try t.expectEqualStrings("va09_room_0", w2.room_id);
+    try t.expectEqual(@as(i32, 14 * 8), w2.x);
+    try t.expectEqual(@as(i32, 15 * 8), w2.y);
+
+    // 3. Mode 9 base-100 world map transfer (`1f 02 0c 00` + `20 09 00 02 57 01 47` -> s2_world_a @(287*8, 171*8))
+    vm.enterRoom("va01_room_0");
+    vm.fibers[0] = .{ .active = true, .event_index = 2, .trigger_mask = 1, .script_hex = packet.rooms[0].events[2].script_hex };
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 5 });
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 6 });
+    const w3 = vm.takeWarp().?;
+    try t.expectEqualStrings("s2_world_a", w3.room_id);
+    try t.expectEqual(@as(i32, 287 * 8), w3.x);
+    try t.expectEqual(@as(i32, 171 * 8), w3.y);
+
+    // 4. World map base-100 predicates (`0x1F` / `0x20`)
+    vm.enterRoom("s2_world_a");
+    vm.tick(.{ .hero_x = 200 * 8, .hero_y = 171 * 8, .hero_facing = .down, .scene_ticks = 4 });
+    try t.expectEqual(@as(u8, 0), vm.story[5]);
+    vm.tick(.{ .hero_x = 287 * 8, .hero_y = 171 * 8, .hero_facing = .down, .scene_ticks = 5 });
+    try t.expectEqual(@as(u8, 1), vm.story[5]);
 }

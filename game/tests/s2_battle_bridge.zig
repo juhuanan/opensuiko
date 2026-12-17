@@ -1583,3 +1583,123 @@ test "psp s2 opening and chapter1 packages load cleanly with 2D Japanese dialogu
         }
     }
 }
+
+test "s2 chapter1 headless story playthrough: Highland Camp tent choice, aux-flag sync, cliff jump to VA09, and World Map warp" {
+    const s2_event_runtime = journey.s2_event_runtime;
+
+    // Part A: PSP Chapter 1 (`actor_paths == null`) full VA01 ev[15] tent choice + VA01 ev[45] cliff jump -> VA09.
+    {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        if (try openScratchPack(arena.allocator(), "psp-s2-chapter1")) |dir_val| {
+            var dir = dir_val;
+            defer dir.close(io);
+
+            var diagnostic: content.Diagnostic = .{};
+            var bundle = try content.Bundle.load(allocator, io, dir, &diagnostic);
+            defer bundle.deinit();
+
+            const ev_pkt = bundle.s2_events orelse return error.MissingPspS2Events;
+            var vm = s2_event_runtime.State.init(ev_pkt);
+
+            // 1. VA01 Room 1 ev[15]: 0x21 Jowy projection, dialogue, 2-option choice (`28`), branch (`29`), `0xFF 0x00` marker.
+            vm.enterRoom("va01_room_1");
+            const r1 = vm.current_room.?;
+            vm.fibers = @splat(.{});
+            vm.fibers[0] = .{
+                .active = true,
+                .event_index = 15,
+                .trigger_mask = 1,
+                .script_hex = r1.events[15].script_hex,
+            };
+            var saw_dialogue = false;
+            var saw_choice = false;
+            var ticks: u32 = 0;
+            while (vm.fibers[0].active and ticks < 400) : (ticks += 1) {
+                if (vm.active_dialogue != null) saw_dialogue = true;
+                if (vm.active_choice) |c| {
+                    saw_choice = true;
+                    try std.testing.expectEqual(@as(u8, 2), c.count);
+                }
+                const action = vm.active_dialogue != null or vm.active_choice != null;
+                vm.tick(.{ .hero_x = 152, .hero_y = 224, .hero_facing = .up, .action = action, .scene_ticks = ticks });
+            }
+            try std.testing.expect(saw_dialogue and saw_choice);
+            try std.testing.expect(!vm.fibers[0].active);
+
+            // 2. VA01 Room 0 ev[38] (stages VA09 via 0x1F) + ev[45] (cliff escape -> `20 02 00 74 79` -> `va09_room_0`).
+            vm.enterRoom("va01_room_0");
+            const r0 = vm.current_room.?;
+            vm.fibers = @splat(.{});
+            vm.fibers[0] = .{ .active = true, .event_index = 38, .trigger_mask = 0x80, .script_hex = r0.events[38].script_hex };
+            vm.fibers[1] = .{ .active = true, .event_index = 45, .trigger_mask = 1, .script_hex = r0.events[45].script_hex };
+            var cliff_warp: ?s2_event_runtime.WarpRequest = null;
+            ticks = 0;
+            while (cliff_warp == null and ticks < 400) : (ticks += 1) {
+                const action = vm.active_dialogue != null or vm.active_choice != null;
+                vm.tick(.{ .hero_x = 672, .hero_y = 680, .hero_facing = .down, .action = action, .scene_ticks = ticks });
+                if (vm.takeWarp()) |w| cliff_warp = w;
+            }
+            try std.testing.expect(cliff_warp != null);
+            try std.testing.expectEqualStrings("va09_room_0", cliff_warp.?.room_id);
+        }
+    }
+
+    // Part B: Full-disc PS1 `s2-all` runtime walkthrough (VA01 aux-flag sync, VA01->VA09 cliff jump, World Map `0x1F`/`0x20`).
+    {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        var map = std.process.Environ.Map.init(allocator);
+        defer map.deinit();
+
+        var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+        defer boot.deinit();
+
+        var s = &boot.state;
+        s.bind();
+
+        // 1. VA01 Room 1 ev[42] (`51 01 02` aux wait) + ev[43] (parallel `31`/`32` fork setting `4F 02` -> sets `story[1] |= 2`).
+        const va01_r1 = s.package.roomIndex("va01_room_1") orelse return error.MissingVa01Room1;
+        s.field_state.enterRoom(va01_r1, .{ .x = 472, .y = 232 });
+        try s.initializeRoomVisit();
+        var vm = &s.s2_vm.?;
+        const r1 = vm.current_room.?;
+        vm.fibers = @splat(.{});
+        vm.fibers[0] = .{ .active = true, .event_index = 42, .trigger_mask = 1, .script_hex = r1.events[42].script_hex };
+        vm.fibers[1] = .{ .active = true, .event_index = 43, .trigger_mask = 0x80, .script_hex = r1.events[43].script_hex };
+        var steps: usize = 0;
+        while ((vm.story[1] & 0x02) == 0 and steps < 2000) : (steps += 1) {
+            const action = vm.active_dialogue != null or vm.active_choice != null;
+            _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = action } } });
+        }
+        try std.testing.expect((vm.story[1] & 0x02) != 0);
+
+        // 2. VA01 Room 0 ev[38] (0x1F stage VA09) + ev[45] (cliff escape with 3D/31/32/48/20 -> warps into `va09_room_0`).
+        const va01_r0 = s.package.roomIndex("va01_room_0") orelse return error.MissingVa01Room0;
+        s.field_state.enterRoom(va01_r0, .{ .x = 672, .y = 680 });
+        try s.initializeRoomVisit();
+        vm = &s.s2_vm.?;
+        const r0 = vm.current_room.?;
+        vm.fibers = @splat(.{});
+        vm.fibers[0] = .{ .active = true, .event_index = 38, .trigger_mask = 0x80, .script_hex = r0.events[38].script_hex };
+        vm.fibers[1] = .{ .active = true, .event_index = 45, .trigger_mask = 1, .script_hex = r0.events[45].script_hex };
+        steps = 0;
+        while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "va09_room_0") and steps < 2000) : (steps += 1) {
+            const action = vm.active_dialogue != null or vm.active_choice != null;
+            _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = action } } });
+        }
+        try std.testing.expectEqualStrings("va09_room_0", s.package.rooms[s.field_state.room].id);
+
+        // 3. Stage World Map WA (`region=12, area=0`) via `1F 02 0C 00` + warp via mode-9 `20 09 00 02 57 01 47` -> `s2_world_a`.
+        vm = &s.s2_vm.?;
+        vm.fibers = @splat(.{});
+        vm.fibers[0] = .{ .active = true, .trigger_mask = 1, .script_hex = "1f020c0020090002570147fffe" };
+        steps = 0;
+        while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "s2_world_a") and steps < 64) : (steps += 1) {
+            _ = try s.advanceSimulation(.{});
+        }
+        try std.testing.expectEqualStrings("s2_world_a", s.package.rooms[s.field_state.room].id);
+        try std.testing.expectEqual(@as(i32, 287 * 8), s.field_state.x);
+        try std.testing.expectEqual(@as(i32, 171 * 8), s.field_state.y);
+    }
+}

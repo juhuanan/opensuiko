@@ -4,6 +4,16 @@
 const std = @import("std");
 const rl = @import("raylib");
 const form = @import("battle").s2_resident_list.loss_phase.material;
+fn bgr555OpaqueRgba(word: u16) [4]u8 {
+    if (word == 0) return .{ 0, 0, 0, 0 };
+    return .{
+        @intCast((word & 0x1F) * 255 / 31),
+        @intCast(((word >> 5) & 0x1F) * 255 / 31),
+        @intCast(((word >> 10) & 0x1F) * 255 / 31),
+        255,
+    };
+}
+
 pub const Texture = struct {
     handle: rl.Texture2D,
     pub fn init(a: std.mem.Allocator, width: u16, height: u16, source: anytype) !Texture {
@@ -15,7 +25,7 @@ pub const Texture = struct {
             // This narrowly admitted opaque pass must not flatten STP to
             // guessed shared blend semantics, even when RGB happens to match.
             if (w & 0x8000 != 0) return error.UnboundS2MaterialBlend;
-            px[y * @as(usize, width) + x] = @import("../../compiler/ps1_color.zig").rgba(w, false);
+            px[y * @as(usize, width) + x] = bgr555OpaqueRgba(w);
         };
         const t = try rl.loadTextureFromImage(.{ .data = px.ptr, .width = width, .height = height, .mipmaps = 1, .format = .uncompressed_r8g8b8a8 });
         if (t.id == 0) return error.InvalidMaterialTexture;

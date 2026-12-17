@@ -432,6 +432,34 @@ pub fn decodeArea(allocator: std.mem.Allocator, raw: []u8, name: []const u8) !De
             dialogue_banks = try parseDialogueBanks(a, sec1, dlg_off, room_tbl, raw_lines.items);
         }
         if (sc_tbl > 0 and n_scenes > 0 and n_scenes <= 64 and @as(usize, sc_tbl) + n_scenes * 24 <= sec1.len) {
+            var bounds: std.ArrayList(usize) = .empty;
+            for ([_]u32{ top0, sc_tbl, dlg_off, room_tbl }) |b| {
+                if (b > 0 and b <= sec1.len) try bounds.append(a, b);
+            }
+            for (room_ptrs) |rp| {
+                if (rp > 0 and rp <= sec1.len) try bounds.append(a, rp);
+            }
+            try bounds.append(a, sec1.len);
+            for (0..n_scenes) |si| {
+                const base = @as(usize, sc_tbl) + si * 24;
+                const ev_cnt: usize = @min(@as(usize, readU16(sec1, base + 10) orelse 0), 256);
+                const act_off = readU32(sec1, base + 16) orelse 0;
+                const ev_off = readU32(sec1, base + 20) orelse 0;
+                if (act_off > 0 and act_off <= sec1.len) try bounds.append(a, act_off);
+                if (ev_off > 0 and ev_off <= sec1.len) {
+                    try bounds.append(a, ev_off);
+                    for (0..ev_cnt) |ei| {
+                        const eb = @as(usize, ev_off) + ei * 12;
+                        if (eb + 12 > sec1.len) break;
+                        const pred_off = readU32(sec1, eb + 4) orelse break;
+                        const script_off = readU32(sec1, eb + 8) orelse break;
+                        if (pred_off > 0 and pred_off < sec1.len) try bounds.append(a, pred_off);
+                        if (script_off > 0 and script_off < sec1.len) try bounds.append(a, script_off);
+                    }
+                }
+            }
+            std.mem.sort(usize, bounds.items, {}, std.sort.asc(usize));
+
             for (0..n_scenes) |si| {
                 const base = @as(usize, sc_tbl) + si * 24;
                 const room_idx = sec1[base];
@@ -470,18 +498,17 @@ pub fn decodeArea(allocator: std.mem.Allocator, raw: []u8, name: []const u8) !De
                         const script_off = readU32(sec1, eb + 8) orelse break;
                         if (trig > 0xFF or pred_off == 0 or pred_off >= sec1.len or script_off == 0 or script_off >= sec1.len) break;
 
+                        const pred_limit = nextObjectBound(bounds.items, pred_off, 128, sec1.len);
                         var pe: usize = pred_off;
-                        while (pe < sec1.len and sec1[pe] != 0xFF and pe - pred_off < 128) : (pe += 1) {}
-                        if (pe >= sec1.len or sec1[pe] != 0xFF) break;
+                        while (pe < pred_limit and sec1[pe] != 0xFF) : (pe += 1) {}
+                        if (pe >= pred_limit or sec1[pe] != 0xFF) break;
 
-                        var se: usize = script_off;
-                        while (se + 1 < sec1.len and !(sec1[se] == 0xFF and sec1[se + 1] == 0xFE) and se - script_off < 8192) : (se += 1) {}
-                        if (se + 1 >= sec1.len or sec1[se] != 0xFF or sec1[se + 1] != 0xFE) break;
+                        const script_slice = sliceEventScript(bounds.items, sec1, script_off) orelse break;
 
                         try events.append(a, .{
                             .trigger_mask = @truncate(trig),
                             .predicate_hex = try hexEncode(a, sec1[pred_off .. pe + 1]),
-                            .script_hex = try hexEncode(a, sec1[script_off .. se + 2]),
+                            .script_hex = try hexEncode(a, script_slice),
                         });
                     }
                 }
@@ -512,6 +539,21 @@ pub fn decodeArea(allocator: std.mem.Allocator, raw: []u8, name: []const u8) !De
         .raw = raw,
         .arena = arena,
     };
+}
+
+fn nextObjectBound(bounds: []const usize, off: usize, max_len: usize, sec_len: usize) usize {
+    const cap = @min(sec_len, off +| max_len);
+    for (bounds) |b| {
+        if (b > off) return @min(b, cap);
+    }
+    return cap;
+}
+
+pub fn sliceEventScript(bounds: []const usize, sec1: []const u8, script_off: usize) ?[]const u8 {
+    if (script_off == 0 or script_off >= sec1.len) return null;
+    const limit = nextObjectBound(bounds, script_off, 8192, sec1.len);
+    const end_rel = std.mem.lastIndexOf(u8, sec1[script_off..limit], &.{ 0xFF, 0xFE }) orelse return null;
+    return sec1[script_off .. script_off + end_rel + 2];
 }
 
 pub fn parseDialogueBanks(
@@ -711,4 +753,17 @@ test "parseDialogueBanks resolves 1-based line indices, aliased pointers, and em
     try std.testing.expectEqual(@as(usize, 0), banks[1].len);
     try std.testing.expectEqual(@as(usize, 2), banks[2].len);
     try std.testing.expectEqualStrings("Third", banks[3][0]);
+}
+
+test "sliceEventScript preserves 0x31 fork scripts containing interior 0xFF 0xFE markers" {
+    const fork_script = [_]u8{ 0x31, 0x02, 0x08, 0xFF, 0xFE, 0x08, 0xFF, 0xFE, 0x32, 0x20, 0x02, 0x00, 0x74, 0x79, 0xFF, 0xFE };
+    const next_script = [_]u8{ 0x18, 0x08, 0x01, 0x00, 0xFF, 0xFE };
+    var sec1: [64]u8 = @splat(0);
+    @memcpy(sec1[10 .. 10 + fork_script.len], &fork_script);
+    @memcpy(sec1[30 .. 30 + next_script.len], &next_script);
+    const bounds = [_]usize{ 10, 30, sec1.len };
+    const s0 = sliceEventScript(&bounds, &sec1, 10).?;
+    const s1 = sliceEventScript(&bounds, &sec1, 30).?;
+    try std.testing.expectEqualSlices(u8, &fork_script, s0);
+    try std.testing.expectEqualSlices(u8, &next_script, s1);
 }
