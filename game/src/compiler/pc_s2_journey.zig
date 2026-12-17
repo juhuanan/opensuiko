@@ -653,6 +653,14 @@ pub fn decodePcS2Dialogue(allocator: std.mem.Allocator, buf: []const u8) ![]u8 {
 
 // ---------- Area DLL decoding & room rendering ----------
 
+pub fn isPcS2WorldDll(name: []const u8) bool {
+    if (name.len != 6) return false;
+    if (!std.ascii.eqlIgnoreCase(name[2..6], ".dll")) return false;
+    const c0 = std.ascii.toLower(name[0]);
+    const c1 = std.ascii.toLower(name[1]);
+    return c0 == 'w' and ((c1 >= 'a' and c1 <= 'e') or (c1 >= 'g' and c1 <= 'k'));
+}
+
 pub fn isPcS2AreaDll(name: []const u8) bool {
     if (name.len != 8) return false;
     if (!std.ascii.eqlIgnoreCase(name[4..8], ".dll")) return false;
@@ -663,6 +671,10 @@ pub fn isPcS2AreaDll(name: []const u8) bool {
 }
 
 pub fn areaRegionAndNumber(name: []const u8) ?struct { region: u8, area: u8 } {
+    if (isPcS2WorldDll(name)) {
+        const area: u8 = std.ascii.toLower(name[1]) - 'a';
+        return .{ .region = 12, .area = area };
+    }
     if (!isPcS2AreaDll(name)) return null;
     const reg: u8 = std.ascii.toLower(name[1]) - 'a' + 1;
     const num = std.fmt.parseInt(u8, name[2..4], 10) catch return null;
@@ -685,12 +697,19 @@ pub fn parseScope(arena: std.mem.Allocator, raw: []const u8) !Scope {
 }
 
 fn scopeIncludesArea(scope: Scope, name: []const u8) bool {
-    const stem = name[0..4];
+    const stem = if (name.len > 4 and std.ascii.eqlIgnoreCase(name[name.len - 4 ..], ".dll"))
+        name[0 .. name.len - 4]
+    else
+        name;
+    const is_world = isPcS2WorldDll(name);
     return switch (scope) {
-        .opening => std.ascii.eqlIgnoreCase(stem, "va01") or
+        .opening => !is_world and (std.ascii.eqlIgnoreCase(stem, "va01") or
             std.ascii.eqlIgnoreCase(stem, "va05") or
-            std.ascii.eqlIgnoreCase(stem, "va09"),
+            std.ascii.eqlIgnoreCase(stem, "va09")),
         .chapter1 => blk: {
+            if (is_world) {
+                break :blk std.ascii.eqlIgnoreCase(stem, "wa") or std.ascii.eqlIgnoreCase(stem, "wb");
+            }
             if (!std.ascii.eqlIgnoreCase(name[0..2], "va")) break :blk false;
             const n = std.fmt.parseInt(u8, name[2..4], 10) catch break :blk false;
             break :blk n >= 1 and n <= 16;
@@ -746,11 +765,14 @@ fn decodePcArea(
 
     const top0_off = pe.vaToOff(top0_va) orelse return error.InvalidPcS2AreaHeader;
     const rtbl_off = pe.vaToOff(room_tbl_va) orelse return error.InvalidPcS2AreaHeader;
-    const room_ptrs = try arena.alloc(usize, n_rooms);
+    var room_ptrs_list: std.ArrayList(usize) = .empty;
     for (0..n_rooms) |ri| {
-        const rva = readU32(raw, rtbl_off + ri * 4) orelse return error.InvalidPcS2AreaHeader;
-        room_ptrs[ri] = pe.vaToOff(rva) orelse return error.InvalidPcS2AreaHeader;
+        const rva = readU32(raw, rtbl_off + ri * 4) orelse break;
+        const roff = pe.vaToOff(rva) orelse break;
+        try room_ptrs_list.append(arena, roff);
     }
+    if (room_ptrs_list.items.len == 0) return error.InvalidPcS2AreaHeader;
+    const room_ptrs = try room_ptrs_list.toOwnedSlice(arena);
 
     const sc_tbl_va = readU32(raw, top0_off + 0) orelse 0;
     const dlg_va = readU32(raw, top0_off + 4) orelse 0;
@@ -764,12 +786,14 @@ fn decodePcArea(
             const base = sc_off + si * 24;
             if (base + 24 > raw.len) break;
             if (dlg_off_opt) |doff| if (doff > sc_off and base >= doff) break;
+            if (top0_off > sc_off and base >= top0_off) break;
             const r_idx = raw[base];
             const ev_cnt = readU16(raw, base + 10) orelse break;
             const act_va = readU32(raw, base + 16) orelse break;
             const ev_va = readU32(raw, base + 20) orelse break;
-            if (r_idx >= n_rooms or ev_cnt > 256) break;
-            if (pe.vaToOff(ev_va) == null) break;
+            if (r_idx >= room_ptrs.len or ev_cnt > 512) break;
+            if (ev_cnt > 0 and pe.vaToOff(ev_va) == null) break;
+            if (ev_va != 0 and pe.vaToOff(ev_va) == null) break;
             if (act_va != 0 and pe.vaToOff(act_va) == null) break;
             n_scenes += 1;
         }
@@ -851,7 +875,7 @@ fn decodePcArea(
             const room_idx = raw[base];
             const enc_gate = readU16(raw, base + 2) orelse 0;
             const act_cnt: usize = @min(@as(usize, raw[base + 8]), 56);
-            const ev_cnt: usize = @min(@as(usize, readU16(raw, base + 10) orelse 0), 256);
+            const ev_cnt: usize = @min(@as(usize, readU16(raw, base + 10) orelse 0), 512);
             const act_va = readU32(raw, base + 16) orelse 0;
             const ev_va = readU32(raw, base + 20) orelse 0;
 
@@ -910,7 +934,8 @@ fn decodePcArea(
         }
     }
 
-    const area_id = try std.ascii.allocUpperString(arena, name[0..4]);
+    const stem = if (name.len > 4) name[0 .. name.len - 4] else name;
+    const area_id = try std.ascii.allocUpperString(arena, stem);
     return .{
         .region = reg_area.region,
         .area = reg_area.area,
@@ -985,6 +1010,7 @@ fn renderPcRoom(
     aa: std.mem.Allocator,
     pe: PeDll,
     r_off: usize,
+    is_world_8x8: bool,
     ti_pack: *const Gsd2Pack,
     img_pack: *const Gsd2Pack,
     alp_pack: *const Gsd2Pack,
@@ -1000,7 +1026,8 @@ fn renderPcRoom(
     const ldata_va = readU32(raw, r_off + 24) orelse return error.InvalidPcS2RoomHeader;
     const coll_va = readU32(raw, r_off + 40) orelse 0;
 
-    if (width == 0 or height == 0 or width > 4096 or height > 4096 or (width % 16) != 0 or (height % 16) != 0)
+    const tile_px: usize = if (is_world_8x8) 8 else 16;
+    if (width == 0 or height == 0 or width > 4096 or height > 4096 or (width % tile_px) != 0 or (height % tile_px) != 0)
         return error.InvalidPcS2RoomDimensions;
     if (nlayers == 0 or nlayers > 16 or n_pages == 0 or n_pages > 64)
         return error.InvalidPcS2RoomHeader;
@@ -1022,8 +1049,8 @@ fn renderPcRoom(
         sheets[pi] = try loadPcTileSheet(io, aa, pe.readCStringAtOff(ko), ti_pack, img_pack, alp_pack);
     }
 
-    const tw_room: usize = width / 16;
-    const th_room: usize = height / 16;
+    const tw_room: usize = width / tile_px;
+    const th_room: usize = height / tile_px;
     const LayerMeta = struct { z: u16, idx: usize, tw: usize, th: usize, tiles: ?[]const u8 };
     const layers = try aa.alloc(LayerMeta, nlayers);
     for (0..nlayers) |li| {
@@ -1031,8 +1058,8 @@ fn renderPcRoom(
         const lw = readU16(raw, lho + 4) orelse width;
         const lh = readU16(raw, lho + 6) orelse height;
         const z = readU16(raw, lho + 10) orelse 0;
-        const ltw: usize = if (lw > 0 and (lw % 16) == 0) lw / 16 else tw_room;
-        const lth: usize = if (lh > 0 and (lh % 16) == 0) lh / 16 else th_room;
+        const ltw: usize = if (lw > 0 and (lw % tile_px) == 0) lw / tile_px else tw_room;
+        const lth: usize = if (lh > 0 and (lh % tile_px) == 0) lh / tile_px else th_room;
         var decoded_tiles: ?[]const u8 = null;
         if (pe.vaToOff(readU32(raw, ldata_off + li * 4) orelse 0)) |ld_off| {
             if (s2_lzss.decodeContainer(aa, raw, ld_off)) |dec| {
@@ -1061,17 +1088,21 @@ fn renderPcRoom(
             for (0..draw_tw) |tx| {
                 const k = ty * layer.tw + tx;
                 const tid = std.mem.readInt(u16, tmap[k * 2 ..][0..2], .little);
-                if (tid == 0 or (tid & 0xF000) != 0) continue;
-                const sh_idx: usize = tid >> 6;
-                const t_in: usize = tid & 0x3F;
+                if (is_world_8x8) {
+                    if ((tid & 0xF000) != 0) continue;
+                } else {
+                    if (tid == 0 or (tid & 0xF000) != 0) continue;
+                }
+                const sh_idx: usize = if (is_world_8x8) (tid >> 8) else (tid >> 6);
+                const t_in: usize = if (is_world_8x8) (tid & 0xFF) else (tid & 0x3F);
                 if (sh_idx >= sheets.len) continue;
                 const sheet = sheets[sh_idx] orelse continue;
-                const gx0: usize = (t_in & 7) * 16;
-                const gy0: usize = (t_in >> 3) * 16;
-                for (0..16) |py| {
+                const gx0: usize = if (is_world_8x8) (t_in & 15) * 8 else (t_in & 7) * 16;
+                const gy0: usize = if (is_world_8x8) (t_in >> 4) * 8 else (t_in >> 3) * 16;
+                for (0..tile_px) |py| {
                     const srow = (gy0 + py) * 128 + gx0;
-                    const drow = (ty * 16 + py) * width + tx * 16;
-                    for (0..16) |px| {
+                    const drow = (ty * tile_px + py) * width + tx * tile_px;
+                    for (0..tile_px) |px| {
                         const sp = sheet[srow + px];
                         if (sp[3] == 0) continue;
                         const dst = &pixels[drow + px];
@@ -1089,8 +1120,8 @@ fn renderPcRoom(
         }
     }
 
-    const cw: usize = tw_room * 2;
-    const ch: usize = th_room * 2;
+    const cw: usize = if (is_world_8x8) tw_room else tw_room * 2;
+    const ch: usize = if (is_world_8x8) th_room else th_room * 2;
     const walkable = try aa.alloc(u8, cw * ch);
     @memset(walkable, '1');
     if (pe.vaToOff(coll_va)) |co| {
@@ -1102,29 +1133,56 @@ fn renderPcRoom(
             try coll_sels.append(aa, raw[cp_off .. cp_off + 64]);
         }
         if (coll_sels.items.len > 0) {
-            for (layers) |layer| {
-                const tmap = layer.tiles orelse continue;
-                const draw_th = @min(th_room, layer.th);
-                const draw_tw = @min(tw_room, layer.tw);
-                for (0..draw_th) |ty| {
-                    for (0..draw_tw) |tx| {
-                        const tid = std.mem.readInt(u16, tmap[(ty * layer.tw + tx) * 2 ..][0..2], .little);
-                        if (tid == 0) continue;
-                        const is_coll_only = (tid & 0xF000) != 0;
-                        const page_idx: usize = if (is_coll_only) n_pages else (tid >> 6);
-                        const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
-                        if (page_idx >= coll_sels.items.len) continue;
-                        const cpage = coll_sels.items[page_idx];
-                        const tcol = tile_in_page & 7;
-                        const trow = (tile_in_page >> 3) & 7;
-                        for (0..2) |qy| {
-                            for (0..2) |qx| {
-                                const hx = tcol * 2 + qx;
-                                const hy = trow * 2 + qy;
-                                const cbyte = cpage[hy * 4 + (hx >> 2)];
-                                const shift: u3 = @intCast(6 - (hx & 3) * 2);
-                                const v: u8 = (cbyte >> shift) & 0x03;
-                                if ((v & 1) != 0) walkable[(ty * 2 + qy) * cw + (tx * 2 + qx)] = '0';
+            if (is_world_8x8) {
+                if (layers[0].tiles) |tmap| {
+                    const raw_terrain = try aa.alloc(u8, cw * ch);
+                    @memset(raw_terrain, '1');
+                    const draw_th = @min(ch, layers[0].th);
+                    const draw_tw = @min(cw, layers[0].tw);
+                    for (0..draw_th) |ty| {
+                        for (0..draw_tw) |tx| {
+                            const tid = std.mem.readInt(u16, tmap[(ty * layers[0].tw + tx) * 2 ..][0..2], .little);
+                            const page: usize = if ((tid & 0xF000) != 0) n_pages else (tid >> 8);
+                            if (page >= coll_sels.items.len) continue;
+                            const tile_idx: usize = tid & 0xFF;
+                            const cbyte = coll_sels.items[page][tile_idx / 4];
+                            const shift: u3 = @intCast(6 - (tile_idx % 4) * 2);
+                            raw_terrain[ty * cw + tx] = if (((cbyte >> shift) & 1) == 0) '1' else '0';
+                        }
+                    }
+                    for (0..ch) |y| {
+                        const r = (y -| 1) * cw;
+                        for (walkable[y * cw ..][0..cw], 0..) |*cell, x| {
+                            const west = if (r + x == 0) '0' else raw_terrain[r + x - 1];
+                            cell.* = if (west == '1' and raw_terrain[r + x] == '1') '1' else '0';
+                        }
+                    }
+                }
+            } else {
+                for (layers) |layer| {
+                    const tmap = layer.tiles orelse continue;
+                    const draw_th = @min(th_room, layer.th);
+                    const draw_tw = @min(tw_room, layer.tw);
+                    for (0..draw_th) |ty| {
+                        for (0..draw_tw) |tx| {
+                            const tid = std.mem.readInt(u16, tmap[(ty * layer.tw + tx) * 2 ..][0..2], .little);
+                            if (tid == 0) continue;
+                            const is_coll_only = (tid & 0xF000) != 0;
+                            const page_idx: usize = if (is_coll_only) n_pages else (tid >> 6);
+                            const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
+                            if (page_idx >= coll_sels.items.len) continue;
+                            const cpage = coll_sels.items[page_idx];
+                            const tcol = tile_in_page & 7;
+                            const trow = (tile_in_page >> 3) & 7;
+                            for (0..2) |qy| {
+                                for (0..2) |qx| {
+                                    const hx = tcol * 2 + qx;
+                                    const hy = trow * 2 + qy;
+                                    const cbyte = cpage[hy * 4 + (hx >> 2)];
+                                    const shift: u3 = @intCast(6 - (hx & 3) * 2);
+                                    const v: u8 = (cbyte >> shift) & 0x03;
+                                    if ((v & 1) != 0) walkable[(ty * 2 + qy) * cw + (tx * 2 + qx)] = '0';
+                                }
                             }
                         }
                     }
@@ -1527,7 +1585,7 @@ pub fn exportPcS2JourneyPackage(
     var area_it = area_dir.iterate();
     while (try area_it.next(io)) |ent| {
         if (ent.kind != .file) continue;
-        if (!isPcS2AreaDll(ent.name)) continue;
+        if (!isPcS2AreaDll(ent.name) and !isPcS2WorldDll(ent.name)) continue;
         if (!scopeIncludesArea(scope, ent.name)) continue;
         try area_names.append(arena, try arena.dupe(u8, ent.name));
     }
@@ -1550,13 +1608,17 @@ pub fn exportPcS2JourneyPackage(
         defer aa_impl.deinit();
         const aa = aa_impl.allocator();
 
+        const is_world = isPcS2WorldDll(dll_name);
         const raw = try area_dir.readFileAlloc(io, dll_name, aa, .limited(8 * 1024 * 1024));
-        const decoded = try decodePcArea(aa, raw, dll_name);
+        const decoded = decodePcArea(aa, raw, dll_name) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => continue,
+        };
 
-        const reg0: u8 = if (decoded.region > 0) decoded.region - 1 else 0;
-        const area0: u8 = if (decoded.area > 0) decoded.area - 1 else 0;
+        const reg0: u8 = if (is_world) decoded.region else if (decoded.region > 0) decoded.region - 1 else 0;
+        const area0: u8 = if (is_world) decoded.area else if (decoded.area > 0) decoded.area - 1 else 0;
         const lower = try std.ascii.allocLowerString(arena, decoded.area_id);
-        const area_bgm_id: u16 = switch (area0) {
+        const area_bgm_id: u16 = if (is_world) 2 else switch (area0) {
             0 => 2,
             4 => 11,
             8 => 8,
@@ -1588,8 +1650,11 @@ pub fn exportPcS2JourneyPackage(
         for (decoded.scenes) |scene_data| {
             if (scene_data.room_idx >= decoded.room_ptrs.len or scene_data.room_idx >= geom_cache.len) continue;
             if (geom_cache[scene_data.room_idx] == null) {
-                const rr = renderPcRoom(io, aa, decoded.pe, decoded.room_ptrs[scene_data.room_idx], &ti_pack, &img_pack, &alp_pack) catch continue;
-                const png_name = try std.fmt.allocPrint(aa, "{s}_geom_{d}.png", .{ lower, scene_data.room_idx });
+                const rr = renderPcRoom(io, aa, decoded.pe, decoded.room_ptrs[scene_data.room_idx], is_world, &ti_pack, &img_pack, &alp_pack) catch continue;
+                const png_name = if (is_world)
+                    try std.fmt.allocPrint(aa, "s2_world_{c}.png", .{std.ascii.toLower(decoded.area_id[1])})
+                else
+                    try std.fmt.allocPrint(aa, "{s}_geom_{d}.png", .{ lower, scene_data.room_idx });
                 try field_dir.writeFile(io, .{ .sub_path = png_name, .data = try rgba_png.encode(aa, @intCast(rr.width), @intCast(rr.height), rr.pixels) });
                 geom_cache[scene_data.room_idx] = .{
                     .width = rr.width,
@@ -1606,8 +1671,11 @@ pub fn exportPcS2JourneyPackage(
                 ev_areas.items[ev_area_idx].default_x = @intCast(@max(@as(i32, 0), @divTrunc(def_spawn.x, 8)));
                 ev_areas.items[ev_area_idx].default_y = @intCast(@max(@as(i32, 0), @divTrunc(def_spawn.y, 8)));
             }
-            const room_id = try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, scene_data.scene_index });
-            if (start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = built_rooms.items.len;
+            const room_id = if (is_world)
+                try std.fmt.allocPrint(arena, "s2_world_{c}", .{std.ascii.toLower(decoded.area_id[1])})
+            else
+                try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower, scene_data.scene_index });
+            if (!is_world and start_room_idx == null and std.mem.eql(u8, room_id, "va01_room_0")) start_room_idx = built_rooms.items.len;
 
             var warps: std.ArrayList(WarpZone) = .empty;
             var cross_warps: std.ArrayList(CrossWarpZone) = .empty;
@@ -1684,7 +1752,11 @@ pub fn exportPcS2JourneyPackage(
             });
             added_any = true;
         }
-        if (added_any) areas_exported += 1;
+        if (added_any) {
+            areas_exported += 1;
+        } else {
+            _ = ev_areas.pop();
+        }
     }
 
     if (built_rooms.items.len == 0) return error.NoPcS2RoomsExported;
@@ -3720,10 +3792,25 @@ test "parseScope handles opening, chapter1, all, and area lists cleanly" {
     try std.testing.expectEqual(Scope.all, try parseScope(a, "all"));
     try std.testing.expect(isPcS2AreaDll("va01.dll"));
     try std.testing.expect(!isPcS2AreaDll("va1.dll"));
+    try std.testing.expect(isPcS2WorldDll("wa.dll"));
+    try std.testing.expect(isPcS2WorldDll("wk.dll"));
+    try std.testing.expect(!isPcS2WorldDll("wf.dll"));
+    try std.testing.expect(!isPcS2WorldDll("va01.dll"));
+    const wa = areaRegionAndNumber("wa.dll").?;
+    try std.testing.expectEqual(@as(u8, 12), wa.region);
+    try std.testing.expectEqual(@as(u8, 0), wa.area);
+    const wk = areaRegionAndNumber("wk.dll").?;
+    try std.testing.expectEqual(@as(u8, 12), wk.region);
+    try std.testing.expectEqual(@as(u8, 10), wk.area);
     try std.testing.expect(scopeIncludesArea(.chapter1, "va01.dll"));
+    try std.testing.expect(scopeIncludesArea(.chapter1, "wa.dll"));
+    try std.testing.expect(scopeIncludesArea(.chapter1, "wb.dll"));
+    try std.testing.expect(!scopeIncludesArea(.chapter1, "wc.dll"));
     try std.testing.expect(!scopeIncludesArea(.chapter1, "va17.dll"));
-    const list = try parseScope(a, "va01, VA05");
-    try std.testing.expectEqual(@as(usize, 2), list.area_list.len);
+    try std.testing.expect(scopeIncludesArea(.all, "wk.dll"));
+    const list = try parseScope(a, "va01, VA05, wa");
+    try std.testing.expectEqual(@as(usize, 3), list.area_list.len);
+    try std.testing.expect(scopeIncludesArea(list, "wa.dll"));
 }
 
 test "decodePcS2Dialogue converts GBK bytes and inline control codes cleanly" {

@@ -795,6 +795,17 @@ pub const Checkpoint = struct {
     s1_hero_name_len: u8 = 0,
     s1_castle_name_buf: [32]u8 = @splat(0),
     s1_castle_name_len: u8 = 0,
+    hero_name_buf: [32]u8 = @splat(0),
+    hero_name_len: u8 = 0,
+    castle_name_buf: [32]u8 = @splat(0),
+    castle_name_len: u8 = 0,
+    army_name_buf: [32]u8 = @splat(0),
+    army_name_len: u8 = 0,
+    alias_hero_buf: [32]u8 = @splat(0),
+    alias_hero_len: u8 = 0,
+    alias_nanami_buf: [32]u8 = @splat(0),
+    alias_nanami_len: u8 = 0,
+    script_number: u32 = 0,
 
     pub fn validateFollow(self: *const Checkpoint, width: i32, height: i32, x: i32, y: i32) !void {
         if (self.camera_follow) |s| {
@@ -935,27 +946,90 @@ pub const State = struct {
     s1_hero_name_len: u8 = 0,
     s1_castle_name_buf: [32]u8 = @splat(0),
     s1_castle_name_len: u8 = 0,
+    hero_name_buf: [32]u8 = @splat(0),
+    hero_name_len: u8 = 0,
+    castle_name_buf: [32]u8 = @splat(0),
+    castle_name_len: u8 = 0,
+    army_name_buf: [32]u8 = @splat(0),
+    army_name_len: u8 = 0,
+    alias_hero_buf: [32]u8 = @splat(0),
+    alias_hero_len: u8 = 0,
+    alias_nanami_buf: [32]u8 = @splat(0),
+    alias_nanami_len: u8 = 0,
+    script_number: u32 = 0,
     dialogue_buf: [2048]u8 = undefined,
+    choice_bufs: [4][256]u8 = undefined,
 
     pub fn init(packet: *const Packet) State {
         return .{ .packet = packet };
     }
 
+    fn copyNameSlot(buf: *[32]u8, len_out: *u8, name: []const u8) void {
+        const take: usize = @min(name.len, buf.len);
+        @memset(buf, 0);
+        if (take > 0) @memcpy(buf[0..take], name[0..take]);
+        len_out.* = @intCast(take);
+    }
+
     pub fn applyS1Carryover(self: *State, hero_name: []const u8, castle_name: []const u8, full_108_stars: bool) void {
         self.s1_imported = true;
         self.s1_gremio_alive = full_108_stars;
-        const hlen: usize = @min(hero_name.len, self.s1_hero_name_buf.len);
-        @memset(&self.s1_hero_name_buf, 0);
-        if (hlen > 0) @memcpy(self.s1_hero_name_buf[0..hlen], hero_name[0..hlen]);
-        self.s1_hero_name_len = @intCast(hlen);
-
-        const clen: usize = @min(castle_name.len, self.s1_castle_name_buf.len);
-        @memset(&self.s1_castle_name_buf, 0);
-        if (clen > 0) @memcpy(self.s1_castle_name_buf[0..clen], castle_name[0..clen]);
-        self.s1_castle_name_len = @intCast(clen);
+        copyNameSlot(&self.s1_hero_name_buf, &self.s1_hero_name_len, hero_name);
+        copyNameSlot(&self.s1_castle_name_buf, &self.s1_castle_name_len, castle_name);
 
         self.story[0x96] |= 0x02;
         if (full_108_stars) self.story[0x96] |= 0x04;
+    }
+
+    pub fn setHeroName(self: *State, name: []const u8) void {
+        copyNameSlot(&self.hero_name_buf, &self.hero_name_len, name);
+    }
+
+    pub fn setCastleName(self: *State, name: []const u8) void {
+        copyNameSlot(&self.castle_name_buf, &self.castle_name_len, name);
+    }
+
+    pub fn setArmyName(self: *State, name: []const u8) void {
+        copyNameSlot(&self.army_name_buf, &self.army_name_len, name);
+    }
+
+    pub fn setUndercoverAliases(self: *State, hero_alias: []const u8, nanami_alias: []const u8) void {
+        copyNameSlot(&self.alias_hero_buf, &self.alias_hero_len, hero_alias);
+        copyNameSlot(&self.alias_nanami_buf, &self.alias_nanami_len, nanami_alias);
+    }
+
+    pub fn heroName(self: *const State) []const u8 {
+        if (self.hero_name_len == 0) return "Riou";
+        return self.hero_name_buf[0..self.hero_name_len];
+    }
+
+    pub fn castleName(self: *const State) []const u8 {
+        if (self.castle_name_len == 0) return "Dunan";
+        return self.castle_name_buf[0..self.castle_name_len];
+    }
+
+    pub fn armyName(self: *const State) []const u8 {
+        if (self.army_name_len == 0) return "Allied";
+        return self.army_name_buf[0..self.army_name_len];
+    }
+
+    pub fn heroAlias(self: *const State) []const u8 {
+        if (self.alias_hero_len == 0) return "Pete";
+        return self.alias_hero_buf[0..self.alias_hero_len];
+    }
+
+    pub fn nanamiAlias(self: *const State) []const u8 {
+        if (self.alias_nanami_len == 0) return "Beth";
+        return self.alias_nanami_buf[0..self.alias_nanami_len];
+    }
+
+    pub fn heroInitial(self: *const State) []const u8 {
+        const name = self.heroName();
+        if (name.len == 0) return "R";
+        const seq_len = std.unicode.utf8ByteSequenceLength(name[0]) catch return name[0..1];
+        if (seq_len > name.len) return name[0..1];
+        _ = std.unicode.utf8Decode(name[0..seq_len]) catch return name[0..1];
+        return name[0..seq_len];
     }
 
     pub fn s1HeroName(self: *const State) []const u8 {
@@ -968,28 +1042,54 @@ pub const State = struct {
         return self.s1_castle_name_buf[0..self.s1_castle_name_len];
     }
 
-    fn expandDialogueTokens(self: *State, raw: []const u8) []const u8 {
-        const needle = "{name:10}";
-        if (std.mem.indexOf(u8, raw, needle) == null) return raw;
-        const repl = self.s1HeroName();
+    fn expandTokensInto(self: *const State, raw: []const u8, out: []u8) []const u8 {
+        if (std.mem.indexOfScalar(u8, raw, '{') == null) return raw;
+        var num_buf: [16]u8 = undefined;
+        const Token = struct { pat: []const u8, repl: []const u8 };
+        const num_str = std.fmt.bufPrint(&num_buf, "{d}", .{self.script_number}) catch "0";
+        const hero = self.heroName();
+        const tokens = [_]Token{
+            .{ .pat = "{hero}", .repl = hero },
+            .{ .pat = "{name:1}", .repl = self.castleName() },
+            .{ .pat = "{name:2}", .repl = self.armyName() },
+            .{ .pat = "{name:3}", .repl = num_str },
+            .{ .pat = "{name:4}", .repl = self.heroAlias() },
+            .{ .pat = "{name:5}", .repl = self.nanamiAlias() },
+            .{ .pat = "{name:10}", .repl = self.s1HeroName() },
+            .{ .pat = "{name:11}", .repl = self.s1CastleName() },
+            .{ .pat = "{name:12}", .repl = self.heroInitial() },
+            .{ .pat = "{name:13}", .repl = hero },
+            .{ .pat = "{name:242}", .repl = "" },
+        };
         var written: usize = 0;
         var pos: usize = 0;
         while (pos < raw.len) {
-            if (pos + needle.len <= raw.len and std.mem.eql(u8, raw[pos .. pos + needle.len], needle)) {
-                const take = @min(repl.len, self.dialogue_buf.len - written);
-                if (take > 0) {
-                    @memcpy(self.dialogue_buf[written .. written + take], repl[0..take]);
-                    written += take;
+            if (raw[pos] == '{') {
+                var matched = false;
+                for (tokens) |tok| {
+                    if (pos + tok.pat.len <= raw.len and std.mem.eql(u8, raw[pos .. pos + tok.pat.len], tok.pat)) {
+                        const take = @min(tok.repl.len, out.len - written);
+                        if (take > 0) {
+                            @memcpy(out[written .. written + take], tok.repl[0..take]);
+                            written += take;
+                        }
+                        pos += tok.pat.len;
+                        matched = true;
+                        break;
+                    }
                 }
-                pos += needle.len;
-            } else {
-                if (written >= self.dialogue_buf.len) break;
-                self.dialogue_buf[written] = raw[pos];
-                written += 1;
-                pos += 1;
+                if (matched) continue;
             }
+            if (written >= out.len) break;
+            out[written] = raw[pos];
+            written += 1;
+            pos += 1;
         }
-        return self.dialogue_buf[0..written];
+        return out[0..written];
+    }
+
+    fn expandDialogueTokens(self: *State, raw: []const u8) []const u8 {
+        return self.expandTokensInto(raw, &self.dialogue_buf);
     }
 
     pub fn bindColdNames(self: *State, claim: names.Claim, roster: *const NameRoster, choice: ?[]const u8) !void {
@@ -1153,14 +1253,14 @@ pub const State = struct {
         for (&self.actors, &actors, 0..) |a, *out, slot| if (a.present and slot >= 8) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len };
+        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len, .hero_name_buf = self.hero_name_buf, .hero_name_len = self.hero_name_len, .castle_name_buf = self.castle_name_buf, .castle_name_len = self.castle_name_len, .army_name_buf = self.army_name_buf, .army_name_len = self.army_name_len, .alias_hero_buf = self.alias_hero_buf, .alias_hero_len = self.alias_hero_len, .alias_nanami_buf = self.alias_nanami_buf, .alias_nanami_len = self.alias_nanami_len, .script_number = self.script_number };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len };
+        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len, .hero_name_buf = saved.hero_name_buf, .hero_name_len = saved.hero_name_len, .castle_name_buf = saved.castle_name_buf, .castle_name_len = saved.castle_name_len, .army_name_buf = saved.army_name_buf, .army_name_len = saved.army_name_len, .alias_hero_buf = saved.alias_hero_buf, .alias_hero_len = saved.alias_hero_len, .alias_nanami_buf = saved.alias_nanami_buf, .alias_nanami_len = saved.alias_nanami_len, .script_number = saved.script_number };
         // The full State reset above also intentionally drops the live-only
         // physical occupancy witness even when restoring into the same room.
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
@@ -2558,9 +2658,9 @@ pub const State = struct {
                     const idx = readByte(f) orelse return false;
                     if (ci < 4) {
                         if (bank < room.dialogue_banks.len and idx < room.dialogue_banks[bank].len) {
-                            choice.options[ci] = room.dialogue_banks[bank][idx];
+                            choice.options[ci] = self.expandTokensInto(room.dialogue_banks[bank][idx], &self.choice_bufs[ci]);
                         } else if (idx < room.dialogues.len) {
-                            choice.options[ci] = room.dialogues[idx];
+                            choice.options[ci] = self.expandTokensInto(room.dialogues[idx], &self.choice_bufs[ci]);
                         }
                     }
                 }
@@ -3926,4 +4026,59 @@ test "applyS1Carryover sets story[0x96], expands {name:10}, and round-trips thro
     try t.expectEqual(@as(u8, 0x06), vm2.story[0x96]);
     try t.expectEqualStrings("Tir", vm2.s1HeroName());
     try t.expectEqualStrings("Toran", vm2.s1CastleName());
+}
+
+test "dynamic S2 dialogue tokens {hero} and {name:1..242} expand and round-trip through Checkpoint" {
+    const t = std.testing;
+    const areas = [_]AreaEntry{.{ .region = 0, .area = 0, .area_id = "VC01" }};
+    const events = [_]EventEntry{
+        .{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = "1a0000fffe" },
+    };
+    const dlgs = [_][]const u8{
+        "{name:12}, {hero} ({name:13}) of {name:1} Castle & {name:2} Army! {name:3}x {name:4}/{name:5} via {name:10}/{name:11}{name:242}.{unknown}",
+    };
+    const rooms = [_]RoomEvents{.{
+        .room_id = "vc01_room_0",
+        .area_id = "VC01",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .dialogues = &dlgs,
+        .actors = &.{},
+        .events = &events,
+    }};
+    const pkt = Packet{ .schema = "suikoden2-events/1", .areas = &areas, .rooms = &rooms };
+    var vm = State.init(&pkt);
+
+    // 1. Default values before customization
+    vm.enterRoom("vc01_room_0");
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    try t.expect(vm.active_dialogue != null);
+    try t.expectEqualStrings("R, Riou (Riou) of Dunan Castle & Allied Army! 0x Pete/Beth via McDohl/Toran.{unknown}", vm.active_dialogue.?.full_text);
+
+    // 2. Customized ASCII/UTF-8 names + numeric scratch + Checkpoint round-trip
+    vm.active_dialogue = null;
+    vm.fibers = @splat(.{});
+    vm.setHeroName("リオウ");
+    vm.setCastleName("Liberation");
+    vm.setArmyName("NewState");
+    vm.setUndercoverAliases("HeroAlias", "NanamiAlias");
+    vm.applyS1Carryover("Tir", "Toran", true);
+    vm.script_number = 42;
+
+    const cp = try vm.checkpoint("vc01_room_0");
+    var vm2 = State.init(&pkt);
+    try vm2.restoreCheckpoint("vc01_room_0", &cp);
+    try t.expectEqualStrings("リ", vm2.heroInitial());
+    try t.expectEqualStrings("リオウ", vm2.heroName());
+    try t.expectEqualStrings("Liberation", vm2.castleName());
+    try t.expectEqualStrings("NewState", vm2.armyName());
+    try t.expectEqualStrings("HeroAlias", vm2.heroAlias());
+    try t.expectEqualStrings("NanamiAlias", vm2.nanamiAlias());
+    try t.expectEqual(@as(u32, 42), vm2.script_number);
+
+    vm2.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = events[0].script_hex };
+    vm2.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
+    try t.expect(vm2.active_dialogue != null);
+    try t.expectEqualStrings("リ, リオウ (リオウ) of Liberation Castle & NewState Army! 42x HeroAlias/NanamiAlias via Tir/Toran.{unknown}", vm2.active_dialogue.?.full_text);
 }

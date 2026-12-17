@@ -194,6 +194,9 @@ pub const Boot = struct {
             state.s2_merchants = self.bundle.s2_merchants;
             state.s2_item_catalogue = self.bundle.s2_item_catalogue;
             state.s2_vm = journey.s2_event_runtime.State.init(packet);
+            if (self.hero_name_override) |hero_name| if (hero_name.len > 0) {
+                state.s2_vm.?.setHeroName(hero_name);
+            };
             state.s2_vm.?.effect_asset = if (retail_s2) self.bundle.s2_effect_asset else null;
             state.s2_vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;
             if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.level_growth) |*rates| {

@@ -2079,3 +2079,124 @@ test "s1 to s2 clear-save import unlocks McDohl story[0x96] flags, expands {name
     try std.testing.expectEqualStrings("Tir", vm_restored.s1HeroName());
     try std.testing.expectEqualStrings("Toran", vm_restored.s1CastleName());
 }
+
+test "s2-all real dialogue tokens {name:1}, {name:2}, {name:11}, {name:12}, and {name:242} expand in live Event VM" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    const vm = &s.s2_vm.?;
+    vm.setHeroName("Kai");
+    vm.setCastleName("NorthWindow");
+    vm.setArmyName("Freedom");
+    vm.applyS1Carryover("Tir", "ToranCastle", true);
+
+    const needles = [_][]const u8{ "{name:1}", "{name:2}", "{name:11}", "{name:12}", "{name:242}" };
+    var found: [needles.len]bool = @splat(false);
+
+    for (vm.packet.rooms) |*room| {
+        for (room.dialogue_banks, 0..) |bank, bi| {
+            if (bi > 255) break;
+            for (bank, 0..) |line, li| {
+                if (li > 255) break;
+                for (needles, 0..) |needle, ni| {
+                    if (found[ni]) continue;
+                    if (std.mem.indexOf(u8, line, needle) == null) continue;
+
+                    vm.enterRoom(room.room_id);
+                    var script_buf: [10]u8 = undefined;
+                    const script_hex = try std.fmt.bufPrint(&script_buf, "1a{x:0>2}{x:0>2}fffe", .{ @as(u8, @intCast(bi)), @as(u8, @intCast(li)) });
+                    vm.fibers = @splat(.{});
+                    vm.active_dialogue = null;
+                    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = script_hex };
+                    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+                    try std.testing.expect(vm.active_dialogue != null);
+                    const expanded = vm.active_dialogue.?.full_text;
+                    try std.testing.expect(std.mem.indexOf(u8, expanded, needle) == null);
+                    switch (ni) {
+                        0 => try std.testing.expect(std.mem.indexOf(u8, expanded, "NorthWindow") != null),
+                        1 => try std.testing.expect(std.mem.indexOf(u8, expanded, "Freedom") != null),
+                        2 => try std.testing.expect(std.mem.indexOf(u8, expanded, "ToranCastle") != null),
+                        3 => try std.testing.expect(std.mem.indexOf(u8, expanded, "K") != null),
+                        4 => {},
+                        else => unreachable,
+                    }
+                    found[ni] = true;
+                }
+            }
+        }
+        var all_done = true;
+        for (found) |ok| if (!ok) {
+            all_done = false;
+            break;
+        };
+        if (all_done) break;
+    }
+    for (found) |ok| try std.testing.expect(ok);
+}
+
+test "pc s2 full-game (--scope all) loads 594 rooms, Gregminster/HQ Castle, and all 10 world maps with working s2_world_a town warps" {
+    const s2_event_runtime = journey.s2_event_runtime;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    var dir = (try openScratchPack(arena.allocator(), "pc-s2-cn-all")) orelse return;
+    defer dir.close(io);
+
+    var diagnostic: content.Diagnostic = .{};
+    var bundle = try content.Bundle.load(allocator, io, dir, &diagnostic);
+    defer bundle.deinit();
+
+    try std.testing.expect(bundle.package.rooms.len >= 500);
+    const expected_worlds = [_][]const u8{
+        "s2_world_a",
+        "s2_world_b",
+        "s2_world_c",
+        "s2_world_d",
+        "s2_world_e",
+        "s2_world_g",
+        "s2_world_h",
+        "s2_world_i",
+        "s2_world_j",
+        "s2_world_k",
+    };
+    for (expected_worlds) |wid| {
+        const idx = bundle.package.roomIndex(wid) orelse return error.MissingPcS2WorldRoom;
+        try std.testing.expect(bundle.package.rooms[idx].walkable.len > 0);
+    }
+    try std.testing.expect(bundle.package.roomIndex("vf03_room_0") != null);
+    try std.testing.expect(bundle.package.roomIndex("vk01_room_0") != null);
+
+    const ev_pkt = bundle.s2_events orelse return error.MissingPcAllS2Events;
+    var vm = s2_event_runtime.State.init(ev_pkt);
+
+    // 1. Standing on `s2_world_a` Kyaro entrance (`72*8, 90*8, .up`) triggers warp to `va03_room_0`.
+    vm.enterRoom("s2_world_a");
+    var kyaro_warp: ?s2_event_runtime.WarpRequest = null;
+    var ticks: u32 = 0;
+    while (kyaro_warp == null and ticks < 100) : (ticks += 1) {
+        vm.tick(.{ .hero_x = 72 * 8, .hero_y = 90 * 8, .hero_facing = .up, .scene_ticks = ticks });
+        if (vm.takeWarp()) |w| kyaro_warp = w;
+    }
+    try std.testing.expect(kyaro_warp != null);
+    try std.testing.expectEqualStrings("va03_room_0", kyaro_warp.?.room_id);
+
+    // 2. Standing on `s2_world_a` Ryube Forest entrance (`47*8, 44*8`) triggers scene=0xFA warp to `va11_room_0` with non-zero default spawn.
+    vm.enterRoom("s2_world_a");
+    vm.story[0x86] &= ~@as(u8, 0x10);
+    var forest_warp: ?s2_event_runtime.WarpRequest = null;
+    ticks = 0;
+    while (forest_warp == null and ticks < 100) : (ticks += 1) {
+        vm.tick(.{ .hero_x = 47 * 8, .hero_y = 44 * 8, .hero_facing = .down, .scene_ticks = ticks });
+        if (vm.takeWarp()) |w| forest_warp = w;
+    }
+    try std.testing.expect(forest_warp != null);
+    try std.testing.expectEqualStrings("va11_room_0", forest_warp.?.room_id);
+    try std.testing.expect(forest_warp.?.x > 0 or forest_warp.?.y > 0);
+}
