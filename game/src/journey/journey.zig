@@ -209,6 +209,49 @@ pub fn roomId(package: field.Package, index: usize) []const u8 {
     return package.rooms[index].id;
 }
 
+pub const S2NamingKind = enum { castle, army, hero_alias, nanami_alias };
+
+pub const S2NamingPrompt = struct {
+    kind: S2NamingKind,
+    buf: [16]u8 = @splat(0),
+    len: u8 = 0,
+
+    pub fn open(kind: S2NamingKind, initial: []const u8) S2NamingPrompt {
+        var prompt: S2NamingPrompt = .{ .kind = kind };
+        prompt.appendText(initial);
+        return prompt;
+    }
+
+    pub fn slice(self: *const S2NamingPrompt) []const u8 {
+        return self.buf[0..self.len];
+    }
+
+    pub fn appendText(self: *S2NamingPrompt, text: []const u8) void {
+        for (text) |byte| {
+            if (byte < 0x20 or byte == 0x7f) continue;
+            if (self.len >= self.buf.len) break;
+            self.buf[self.len] = byte;
+            self.len += 1;
+        }
+    }
+
+    pub fn backspace(self: *S2NamingPrompt) void {
+        while (self.len > 0 and (self.buf[self.len - 1] & 0xC0) == 0x80) {
+            self.len -= 1;
+        }
+        if (self.len > 0) self.len -= 1;
+    }
+
+    pub fn promptTitle(self: *const S2NamingPrompt) []const u8 {
+        return switch (self.kind) {
+            .castle => "Name your HQ Castle",
+            .army => "Name the Allied Army",
+            .hero_alias => "Choose Hero Alias",
+            .nanami_alias => "Choose Nanami Alias",
+        };
+    }
+};
+
 pub const S2TeleportDestination = struct { label: []const u8, room_id: []const u8 };
 
 pub const S2TeleportMenu = struct {
@@ -291,6 +334,7 @@ pub const State = struct {
     s2_merchants: ?*const s2_merchants.Packet = null,
     s2_item_catalogue: ?*const s2_item_catalogue.Packet = null,
     s2_teleport: ?S2TeleportMenu = null,
+    s2_naming: ?S2NamingPrompt = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
     dice_game: ?dice.Active = null,
@@ -552,9 +596,25 @@ pub const State = struct {
     pub fn requireIdleField(self: *const State) !void {
         const world = &self.field_state;
         if (self.mode != .field or self.dice_game != null or self.side_game != null or
-            self.teleport_session != null or self.s2_teleport != null or self.party_selection != null or self.item_overload != null or
+            self.teleport_session != null or self.s2_teleport != null or self.s2_naming != null or
+            self.party_selection != null or self.item_overload != null or
             self.auto_travel != null or world.auto_route_id != null or world.remaining != 0 or
             world.dialogue != null or world.rest_ticks != 0) return error.GameBusy;
+    }
+
+    pub fn openS2Naming(self: *State, kind: S2NamingKind) void {
+        const initial: []const u8 = if (self.s2_vm) |*vm| switch (kind) {
+            .castle => vm.castleName(),
+            .army => vm.armyName(),
+            .hero_alias => vm.heroAlias(),
+            .nanami_alias => vm.nanamiAlias(),
+        } else switch (kind) {
+            .castle => "Dunan",
+            .army => "Allied",
+            .hero_alias => "Pete",
+            .nanami_alias => "Beth",
+        };
+        self.s2_naming = S2NamingPrompt.open(kind, initial);
     }
 
     // Event/service callers must establish recruitment and forced-member rules first.

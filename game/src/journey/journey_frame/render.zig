@@ -57,6 +57,7 @@ const Scene = union(enum) {
     ending,
     dice,
     side_game,
+    s2_naming,
     teleport,
     party_selection,
     crossing: world.State,
@@ -66,6 +67,7 @@ fn resolveScene(state: *const journey.State, title: pause.title.State) Scene {
     if (title.phase != .playing) return .title;
     if (state.dice_game != null) return .dice;
     if (state.side_game != null) return .side_game;
+    if (state.s2_naming != null) return .s2_naming;
     if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.party_selection != null) return .party_selection;
     if (crossingState(state)) |motion| return .{ .crossing = motion };
@@ -506,6 +508,14 @@ fn drawTeleportOverlay(context: *const ui.Context, session: anytype) void {
     context.text(if (destinations.len > catalogue.rows_per_page) "Left/Right: Page    Cancel: Return" else "Cancel: Return", 126, 379, 16, .gold);
 }
 
+fn drawS2NamingOverlay(context: *const ui.Context, prompt: journey.S2NamingPrompt) void {
+    context.panel(118, 128, 404, 172);
+    context.text(prompt.promptTitle(), 146, 152, 22, .gold);
+    context.panel(146, 194, 348, 40);
+    context.numberText("{s}_", .{prompt.slice()}, 162, 204, 20, .ray_white);
+    context.text("Type Name    Confirm: Accept    Cancel: Return", 146, 256, 15, .gold);
+}
+
 fn drawS2TeleportOverlay(context: *const ui.Context, menu: journey.S2TeleportMenu) void {
     const items = menu.items();
     const rows_per_page: usize = 9;
@@ -757,6 +767,7 @@ fn drawActiveScene(
         },
         .dice => try drawDiceScene(context, boot_state, state, state.dice_game.?, res),
         .side_game => side_game_view.draw(context, state),
+        .s2_naming => if (state.s2_naming) |prompt| drawS2NamingOverlay(context, prompt),
         .teleport => {
             if (state.s2_teleport) |menu| {
                 drawS2TeleportOverlay(context, menu);

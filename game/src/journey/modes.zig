@@ -135,7 +135,11 @@ pub fn startEnding(state: *journey.State, allocator: std.mem.Allocator) !void {
     var parsed = try endings.openZon(allocator, ending_data.zon);
     errdefer parsed.deinit();
     var recruit_flags: [108]u8 = @splat(0);
-    if (state.field_state.progress.story.scenario) |story| recruit_flags = roster.recruitFlags(story);
+    if (state.s2_vm) |*vm| {
+        recruit_flags = vm.tabletFlags();
+    } else if (state.field_state.progress.story.scenario) |story| {
+        recruit_flags = roster.recruitFlags(story);
+    }
     recruit_flags[8] |= 1;
     const census = try endings.census(parsed.value, &recruit_flags);
     state.active_ending = .{ .parsed = parsed, .census = census, .recruit_flags = recruit_flags };

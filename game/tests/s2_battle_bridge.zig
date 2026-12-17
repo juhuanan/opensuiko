@@ -2354,3 +2354,189 @@ test "live s2-all executes real Region-13 HQ & field 0x1F+0x46 services through 
     try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
     try std.testing.expectEqual(journey.Mode.ending, s.mode);
 }
+
+fn stepUntilRoom(s: *journey.State, target_room: []const u8, max_steps: usize) !void {
+    var step_i: usize = 0;
+    while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, target_room) and step_i < max_steps) : (step_i += 1) {
+        const vm = &s.s2_vm.?;
+        const confirm = vm.active_dialogue != null or vm.active_choice != null;
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = confirm } } });
+    }
+    try std.testing.expectEqualStrings(target_room, s.package.rooms[s.field_state.room].id);
+}
+
+fn submitS2Naming(s: *journey.State, kind: journey.S2NamingKind, erase_count: usize, typed: []const u8) !void {
+    s.openS2Naming(kind);
+    try std.testing.expect(s.s2_naming != null);
+    for (0..erase_count) |_| {
+        _ = try s.advanceSimulation(.{ .menu = .{ .erase = true } });
+    }
+    _ = try s.advanceSimulation(.{ .menu = .{ .text = typed } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_naming == null);
+}
+
+test "Chapter 1-3 overworld progression, HQ naming, 108-star recruitment, Duel, War, and Ending playthrough on s2-all" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+
+    // 1. Chapter 1: Toto (`va12_room_0` ev[3] @(0x39, 0x3b, .down)) -> Mercenary Fortress (`va05_room_0`).
+    const va12_idx = s.package.roomIndex("va12_room_0") orelse return error.MissingVa12Room0;
+    s.field_state.enterRoom(va12_idx, .{ .x = 0x39 * 8, .y = 0x3b * 8 });
+    s.field_state.facing = .down;
+    try s.initializeRoomVisit();
+    vm.story[0x00] |= 0x04;
+    try stepUntilRoom(s, "va05_room_0", 120);
+
+    // 2. Chapter 2: Muse (`vb05_room_0` -> `s2_world_b` <-> `vb05_room_0`) and Coronet (`vb08_room_0` -> `s2_world_b` <-> `vb08_room_0`).
+    const vb05_idx = s.package.roomIndex("vb05_room_0") orelse return error.MissingVb05Room0;
+    s.field_state.enterRoom(vb05_idx, .{ .x = 0x01 * 8, .y = 0x20 * 8 });
+    s.field_state.facing = .left;
+    try s.initializeRoomVisit();
+    try stepUntilRoom(s, "s2_world_b", 120);
+
+    vm.story[0xa3] &= ~@as(u8, 0x80);
+    s.field_state.x = 0xaa * 8;
+    s.field_state.y = 0x78 * 8;
+    s.field_state.destination = .{ .x = s.field_state.x, .y = s.field_state.y };
+    try stepUntilRoom(s, "vb05_room_0", 120);
+
+    const vb08_idx = s.package.roomIndex("vb08_room_0") orelse return error.MissingVb08Room0;
+    s.field_state.enterRoom(vb08_idx, .{ .x = 0x01 * 8, .y = 0x50 * 8 });
+    s.field_state.facing = .left;
+    try s.initializeRoomVisit();
+    try stepUntilRoom(s, "s2_world_b", 120);
+
+    vm.story[0xa4] &= ~@as(u8, 0x20);
+    s.field_state.x = 0xa7 * 8;
+    s.field_state.y = 0x3f * 8;
+    s.field_state.destination = .{ .x = s.field_state.x, .y = s.field_state.y };
+    try stepUntilRoom(s, "vb08_room_0", 120);
+
+    // 3. Chapter 3: South Window (`vc01_room_0` -> `s2_world_c` -> `vc01_room_0`), Radat (`vc04_room_0`), Lakewest (`vc06_room_0`), Greenhill (`ve05_room_0`).
+    const vc01_idx = s.package.roomIndex("vc01_room_0") orelse return error.MissingVc01Room0;
+    s.field_state.enterRoom(vc01_idx, .{ .x = 0x10 * 8, .y = 0x30 * 8 });
+    s.field_state.facing = .down;
+    try s.initializeRoomVisit();
+    try stepUntilRoom(s, "s2_world_c", 120);
+
+    const world_c_idx = s.package.roomIndex("s2_world_c") orelse return error.MissingS2WorldC;
+    vm.story[0x0e] &= ~@as(u8, 0x80);
+    vm.story[0x11] &= ~@as(u8, 0x50);
+    vm.story[0x14] &= ~@as(u8, 0x80);
+    vm.story[0x17] &= ~@as(u8, 0x81);
+    s.field_state.x = 0xd0 * 8;
+    s.field_state.y = 0x84 * 8;
+    s.field_state.destination = .{ .x = s.field_state.x, .y = s.field_state.y };
+    try stepUntilRoom(s, "vc01_room_0", 120);
+
+    // Radat (`vc04_room_0`)
+    s.field_state.enterRoom(world_c_idx, .{ .x = 0xf2 * 8, .y = 0x87 * 8 });
+    try s.initializeRoomVisit();
+    try stepUntilRoom(s, "vc04_room_0", 120);
+
+    // Lakewest (`vc06_room_0`)
+    s.field_state.enterRoom(world_c_idx, .{ .x = 0xa9 * 8, .y = 0xae * 8 });
+    try s.initializeRoomVisit();
+    try stepUntilRoom(s, "vc06_room_0", 120);
+
+    // Greenhill (`ve05_room_0`)
+    s.field_state.enterRoom(world_c_idx, .{ .x = 0x1c * 8, .y = 0x6b * 8 });
+    s.field_state.facing = .left;
+    try s.initializeRoomVisit();
+    try stepUntilRoom(s, "ve05_room_0", 120);
+
+    // 4. HQ War Room (`vk07_room_3`): interactive Castle & Army naming + {name:1}/{name:2} expansion in real dialogues.
+    const vk07_idx = s.package.roomIndex("vk07_room_3") orelse return error.MissingVk07Room3;
+    s.field_state.enterRoom(vk07_idx, .{ .x = 120, .y = 120 });
+    try s.initializeRoomVisit();
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+
+    try submitS2Naming(s, .castle, "Dunan".len, "ToranHQ");
+    try std.testing.expectEqualStrings("ToranHQ", vm.castleName());
+    try submitS2Naming(s, .army, "Allied".len, "Liberty");
+    try std.testing.expectEqualStrings("Liberty", vm.armyName());
+
+    // Open a real vk07_room_3 dialogue containing {name:1} -> expands to ToranHQ.
+    var castle_b: ?u8 = null;
+    var castle_l: ?u8 = null;
+    for (vm.current_room.?.dialogue_banks, 0..) |bank, bi| {
+        if (bi > 255) break;
+        for (bank, 0..) |line, li| {
+            if (li > 255) break;
+            if (std.mem.indexOf(u8, line, "{name:1}") != null) {
+                castle_b = @intCast(bi);
+                castle_l = @intCast(li);
+                break;
+            }
+        }
+        if (castle_b != null) break;
+    }
+    try std.testing.expect(castle_b != null and castle_l != null);
+    var hex1: [10]u8 = undefined;
+    const scr1 = try std.fmt.bufPrint(&hex1, "1a{x:0>2}{x:0>2}fffe", .{ castle_b.?, castle_l.? });
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = scr1 };
+    vm.tick(.{ .hero_x = 120, .hero_y = 120, .hero_facing = .down, .scene_ticks = 1 });
+    try std.testing.expect(vm.active_dialogue != null);
+    try std.testing.expect(std.mem.indexOf(u8, vm.active_dialogue.?.full_text, "ToranHQ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vm.active_dialogue.?.full_text, "{name:1}") == null);
+    vm.active_dialogue = null;
+
+    // 5. Live 0x83 recruitment + 108-star tablet view + live Duel + live War + 108-star Ending census.
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "2e830101830201fffe" };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expect(vm.recruitedStarCount() >= 3);
+
+    for (0..108) |idx| vm.setStarRecruited(@intCast(idx), true);
+    try std.testing.expectEqual(@as(u8, 108), vm.recruitedStarCount());
+
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f000d02460001fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .tablet), s.menu.phase);
+    try std.testing.expect(s.menu.tablet_view != null);
+    s.menu.phase = .closed;
+
+    // Live Duel trigger (0x53 0x02 0x00)
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "530200fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.duel, s.mode);
+    try std.testing.expect(s.active_duel != null);
+    s.deinitActiveModes();
+    vm.pending_battle = null;
+    s.mode = .field;
+
+    // Live War trigger (0x2A 0x00)
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "2a000000000000fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.war, s.mode);
+    try std.testing.expect(s.s2_active_war != null);
+    s.deinitActiveModes();
+    vm.pending_battle = null;
+    s.mode = .field;
+
+    // Final 108-star Ending trigger (0x1F 0x01 0x0D 0x21 + 0x46 0x01 0x01)
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d21460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.ending, s.mode);
+    try std.testing.expect(s.active_ending != null);
+    try std.testing.expectEqual(@as(u16, 0), s.active_ending.?.census.absent);
+    try std.testing.expectEqual(@as(u16, 108), s.active_ending.?.census.recruited + s.active_ending.?.census.recruited_alternate);
+}

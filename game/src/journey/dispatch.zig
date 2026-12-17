@@ -21,6 +21,7 @@ const s2_battle_bridge = @import("s2_battle_bridge.zig");
 /// 9. `field_menu` — open pause menu without an owning field event bypasses room-event admission.
 /// 10. `world_or_event` — normal room event admission and mode-specific `tickCore`.
 pub const ModalOwner = enum {
+    s2_naming,
     teleport,
     side_game,
     item_overload,
@@ -34,6 +35,7 @@ pub const ModalOwner = enum {
 };
 
 pub fn modalOwner(state: *const journey.State, input: pause.Input) ModalOwner {
+    if (state.s2_naming != null) return .s2_naming;
     if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.side_game != null) return .side_game;
     if (state.item_overload != null) return .item_overload;
@@ -102,6 +104,28 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     }
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
     switch (owner) {
+        .s2_naming => {
+            if (state.s2_naming) |*prompt| {
+                if (input.erase) prompt.backspace();
+                if (input.text.len > 0) prompt.appendText(input.text);
+                if (input.field.cancel) {
+                    state.s2_naming = null;
+                } else if (input.field.action) {
+                    const name = prompt.slice();
+                    if (name.len > 0) {
+                        if (state.s2_vm) |*vm| switch (prompt.kind) {
+                            .castle => vm.setCastleName(name),
+                            .army => vm.setArmyName(name),
+                            .hero_alias => vm.setUndercoverAliases(name, vm.nanamiAlias()),
+                            .nanami_alias => vm.setUndercoverAliases(vm.heroAlias(), name),
+                        };
+                        state.s2_naming = null;
+                    }
+                }
+            }
+            state.elapsed_ticks +|= 1;
+            return .{};
+        },
         .teleport => {
             if (state.s2_teleport) |*menu| {
                 if (input.field.cancel) {
@@ -466,12 +490,10 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
         },
         .tablet => {
             var flags: [108]u8 = @splat(0);
-            if (state.field_state.progress.story.scenario) |story| {
+            if (state.s2_vm) |*vm| {
+                flags = vm.tabletFlags();
+            } else if (state.field_state.progress.story.scenario) |story| {
                 flags = story.recruit_flags;
-            } else if (state.s2_vm) |vm| {
-                for (0..108) |i| {
-                    if (vm.recruit_flags[i] != 0) flags[i] = 1;
-                }
             }
             flags[8] |= 1;
             state.menu.tablet_view = pause.tablet.loadView(flags);

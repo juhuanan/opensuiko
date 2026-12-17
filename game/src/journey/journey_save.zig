@@ -433,6 +433,7 @@ pub const Snapshot = struct {
         state.optional_games = self.optional_games orelse .{};
         state.teleport_session = null;
         state.s2_teleport = null;
+        state.s2_naming = null;
         if (state.side_game != null) {
             state.dice_host.?.owner = .field;
             state.dice_host.?.session = null;

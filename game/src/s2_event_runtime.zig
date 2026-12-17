@@ -1034,6 +1034,33 @@ pub const State = struct {
         copyNameSlot(&self.alias_nanami_buf, &self.alias_nanami_len, nanami_alias);
     }
 
+    pub fn setStarRecruited(self: *State, idx: u8, recruited: bool) void {
+        if (idx >= 108) return;
+        if (recruited) {
+            self.recruit_flags[idx] |= 1;
+        } else {
+            self.recruit_flags[idx] &= ~@as(u8, 1);
+        }
+    }
+
+    pub fn tabletFlags(self: *const State) [108]u8 {
+        var out: [108]u8 = @splat(0);
+        for (0..108) |i| {
+            if (self.recruit_flags[i] != 0) out[i] = 1;
+        }
+        out[8] |= 1;
+        return out;
+    }
+
+    pub fn recruitedStarCount(self: *const State) u8 {
+        const flags = self.tabletFlags();
+        var n: u8 = 0;
+        for (flags) |f| {
+            if (f != 0) n += 1;
+        }
+        return n;
+    }
+
     pub fn heroName(self: *const State) []const u8 {
         if (self.hero_name_len == 0) return "Riou";
         return self.hero_name_buf[0..self.hero_name_len];
@@ -4193,4 +4220,40 @@ test "live_services dispatches region-13 0x1F+0x46 services and preserves confor
         try t.expectEqual(@as(u16, c.sel), svc.id);
         try t.expectEqual(c.expected_price, svc.price_per_member);
     }
+}
+
+test "0x83/0x84 recruitment flags feed tabletFlags and recruitedStarCount with Hero preserved" {
+    const t = std.testing;
+    const areas = [_]AreaEntry{.{ .region = 10, .area = 0, .area_id = "VK01" }};
+    const events = [_]EventEntry{
+        .{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = "830001830501fffe" },
+        .{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = "840001fffe" },
+    };
+    const rooms = [_]RoomEvents{.{
+        .room_id = "vk01_room_0",
+        .area_id = "VK01",
+        .region = 10,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{},
+        .events = &events,
+    }};
+    const pkt = Packet{ .schema = "suikoden2-events/1", .areas = &areas, .rooms = &rooms };
+    var vm = State.init(&pkt);
+    try t.expectEqual(@as(u8, 1), vm.recruitedStarCount());
+    try t.expectEqual(@as(u8, 1), vm.tabletFlags()[8]);
+
+    vm.enterRoom("vk01_room_0");
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = events[0].script_hex };
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
+    try t.expectEqual(@as(u8, 3), vm.recruitedStarCount());
+    try t.expectEqual(@as(u8, 1), vm.tabletFlags()[0]);
+    try t.expectEqual(@as(u8, 1), vm.tabletFlags()[5]);
+
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 1, .trigger_mask = 1, .script_hex = events[1].script_hex };
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 3 });
+    try t.expectEqual(@as(u8, 2), vm.recruitedStarCount());
+    try t.expectEqual(@as(u8, 0), vm.tabletFlags()[0]);
 }
