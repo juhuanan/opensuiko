@@ -26,8 +26,8 @@ pub const checkSpellAtlas = atlas_checks.checkSpellAtlas;
 pub const checkBattlefieldAtlas = atlas_checks.checkBattlefieldAtlas;
 pub const showStartupError = render_mod.showStartupError;
 
-fn inspectTitleSaves(init: std.process.Init, save_path: ?[]const u8, state: *journey.State, title: *pause.title.State) void {
-    if (save_path) |save| {
+fn inspectTitleSaves(init: std.process.Init, boot_state: *boot.Boot, state: *journey.State, title: *pause.title.State) void {
+    if (boot_state.save_path) |save| {
         persistence.apply(init, save, state, .inspect_saves) catch {
             title.message = "The save directory could not be read.";
             return;
@@ -41,8 +41,27 @@ fn inspectTitleSaves(init: std.process.Init, save_path: ?[]const u8, state: *jou
                 defer loaded.deinit();
                 title.applyClearData(loaded.value.gallery, loaded.value.ending);
             } else |_| {}
+            if (boot_state.loadS1ClearData(init.io, dir)) {
+                if (boot_state.s1_clear_data) |*cd| {
+                    title.setS1ClearDataAvailable(cd.value.hero_name, cd.value.ending == .full_108_stars);
+                }
+            }
         } else |_| {}
     }
+}
+
+fn s1CarryoverIdForProfile(id: []const u8) ?u16 {
+    if (std.mem.eql(u8, id, "hero")) return 0;
+    if (std.mem.eql(u8, id, "gremio")) return 1;
+    if (std.mem.eql(u8, id, "ted")) return 2;
+    if (std.mem.eql(u8, id, "cleopatra")) return 3;
+    if (std.mem.eql(u8, id, "viktor")) return 4;
+    if (std.mem.eql(u8, id, "flik")) return 5;
+    if (std.mem.eql(u8, id, "pahn")) return 6;
+    if (std.mem.startsWith(u8, id, "s1_char_")) {
+        return std.fmt.parseInt(u16, id["s1_char_".len..], 10) catch null;
+    }
+    return null;
 }
 
 fn persistClearData(init: std.process.Init, save_path: ?[]const u8, state: *const journey.State, stars_recruited: u8, title: *pause.title.State) void {
@@ -52,6 +71,22 @@ fn persistClearData(init: std.process.Init, save_path: ?[]const u8, state: *cons
     const hero_name = if (hero_raw.len > 0 and hero_raw.len <= 32) hero_raw else "Tir";
     const castle_raw = state.progress().story.castleName();
     const castle_name = if (castle_raw.len > 0 and castle_raw.len <= 32) castle_raw else "Toran";
+    var party_buf: [6]pause.clear_data.CarryoverMember = undefined;
+    var party_len: usize = 0;
+    if (!state.data.isSuikoden2()) {
+        const count = @min(state.combat.partyCount(), party_buf.len);
+        for (0..count) |i| {
+            const m_id = state.combat.progress.party.at(i).id;
+            const cid = s1CarryoverIdForProfile(m_id) orelse continue;
+            const ch = state.combat.characterAt(i);
+            party_buf[party_len] = .{
+                .character_id = cid,
+                .level = @max(@as(u8, 1), @min(@as(u8, 99), ch.level)),
+                .weapon_level = @max(@as(u8, 1), @min(@as(u8, 16), ch.weapon_level)),
+            };
+            party_len += 1;
+        }
+    }
     const record: pause.clear_data.Record = .{
         .edition = if (state.data.isSuikoden2()) "s2" else "s1",
         .hero_name = hero_name,
@@ -60,6 +95,7 @@ fn persistClearData(init: std.process.Init, save_path: ?[]const u8, state: *cons
         .stars_recruited = stars,
         .play_ticks = state.elapsed_ticks,
         .money = state.progress().money,
+        .party = party_buf[0..party_len],
         .gallery = .allUnlocked(),
     };
     title.applyClearData(record.gallery, record.ending);
@@ -93,7 +129,7 @@ const App = struct {
         };
         app.state.s2_live_battles = true;
         _ = app.input.recovery.begin(.title);
-        inspectTitleSaves(init_ctx, boot_state.save_path, &app.state, &app.title);
+        inspectTitleSaves(init_ctx, boot_state, &app.state, &app.title);
         return app;
     }
 
@@ -264,7 +300,7 @@ const App = struct {
             self.title = self.boot_state.prepareTitle();
             self.title.phase = .title;
             self.title.awaiting_start = false;
-            inspectTitleSaves(self.init_ctx, self.boot_state.save_path, &self.state, &self.title);
+            inspectTitleSaves(self.init_ctx, self.boot_state, &self.state, &self.title);
             try self.resources.audio_player.update(package.rooms[self.state.field_state.room].id, self.state.audioScene(), null);
             _ = self.input.recovery.begin(.title);
             self.simulation_clock = .{};

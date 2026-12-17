@@ -4,6 +4,7 @@
 const std = @import("std");
 const audio_route = @import("audio_route");
 const battle = @import("battle");
+const clear_data = @import("clear_data");
 const content = @import("journey_content");
 const host = @import("journey_boot");
 const journey = @import("journey");
@@ -1953,4 +1954,128 @@ test "psp s2 full-game (--scope all) loads 500+ rooms and 9 world maps with work
     try std.testing.expect(forest_warp != null);
     try std.testing.expectEqualStrings("va11_room_0", forest_warp.?.room_id);
     try std.testing.expect(forest_warp.?.x > 0 or forest_warp.?.y > 0);
+}
+
+test "s1 to s2 clear-save import unlocks McDohl story[0x96] flags, expands {name:10} in Gregminster dialogue, applies returning cast bonuses, and persists across checkpoint" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const s1_party = [_]clear_data.CarryoverMember{
+        .{ .character_id = 0, .level = 62, .weapon_level = 16 },
+        .{ .character_id = 4, .level = 60, .weapon_level = 15 }, // Viktor -> +5 lvl, +3 wep
+        .{ .character_id = 5, .level = 50, .weapon_level = 13 }, // Flik -> +3 lvl, +2 wep
+    };
+    try clear_data.write(io, allocator, tmp.dir, .{
+        .edition = "s1",
+        .hero_name = "Tir",
+        .castle_name = "Toran",
+        .ending = .full_108_stars,
+        .stars_recruited = 108,
+        .money = 99999,
+        .party = &s1_party,
+    });
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    try std.testing.expect(boot.loadS1ClearData(io, tmp.dir));
+    try std.testing.expect(boot.s1_clear_data != null);
+
+    var menu = boot.prepareTitle();
+    menu.setS1ClearDataAvailable(boot.s1_clear_data.?.value.hero_name, true);
+    try std.testing.expect(menu.s1_clear_data_available);
+
+    var s = &boot.state;
+    s.bind();
+
+    // Capture baseline Viktor/Flik levels & weapon levels before import.
+    var viktor_idx: ?usize = null;
+    var flik_idx: ?usize = null;
+    var base_viktor_lvl: u8 = 0;
+    var base_viktor_wep: u8 = 0;
+    var base_flik_lvl: u8 = 0;
+    var base_flik_wep: u8 = 0;
+    for (0..s.combat.partyCount()) |i| {
+        const id = s.combat.progress.party.at(i).id;
+        if (std.mem.eql(u8, id, "viktor")) {
+            viktor_idx = i;
+            base_viktor_lvl = s.combat.characterAt(i).level;
+            base_viktor_wep = s.combat.characterAt(i).weapon_level;
+        } else if (std.mem.eql(u8, id, "flik")) {
+            flik_idx = i;
+            base_flik_lvl = s.combat.characterAt(i).level;
+            base_flik_wep = s.combat.characterAt(i).weapon_level;
+        }
+    }
+
+    host.Boot.applyS1ClearData(s, boot.s1_clear_data.?.value);
+
+    const vm = &s.s2_vm.?;
+    try std.testing.expectEqual(@as(u8, 0x06), vm.story[0x96] & 0x06);
+    try std.testing.expect(vm.s1_imported);
+    try std.testing.expect(vm.s1_gremio_alive);
+    try std.testing.expectEqualStrings("Tir", vm.s1HeroName());
+    try std.testing.expectEqualStrings("Toran", vm.s1CastleName());
+
+    if (viktor_idx) |vi| {
+        try std.testing.expectEqual(@min(@as(u8, 99), base_viktor_lvl +| 5), s.combat.characterAt(vi).level);
+        try std.testing.expectEqual(@min(@as(u8, 16), base_viktor_wep +| 3), s.combat.characterAt(vi).weapon_level);
+    }
+    if (flik_idx) |fi| {
+        try std.testing.expectEqual(@min(@as(u8, 99), base_flik_lvl +| 3), s.combat.characterAt(fi).level);
+        try std.testing.expectEqual(@min(@as(u8, 16), base_flik_wep +| 2), s.combat.characterAt(fi).weapon_level);
+    }
+
+    // Enter Gregminster (`vf03_room_0`): `ev[23]` (`03 96 04`) makes Gremio actor slot 12 visible!
+    const vf03_idx = s.package.roomIndex("vf03_room_0") orelse return error.MissingVf03Room0;
+    s.field_state.enterRoom(vf03_idx, .{ .x = 392, .y = 304 });
+    try s.initializeRoomVisit();
+    try std.testing.expectEqualStrings("vf03_room_0", vm.current_room.?.room_id);
+    try std.testing.expect(vm.actors[12].present);
+    try std.testing.expect(vm.actors[12].visible);
+
+    // Find a Gregminster dialogue bank/line containing `Lord {name:10}` and open it via 0x1A.
+    const room = vm.current_room.?;
+    var target_bank: ?u8 = null;
+    var target_line: ?u8 = null;
+    for (room.dialogue_banks, 0..) |bank, bi| {
+        if (bi > 255) break;
+        for (bank, 0..) |line, li| {
+            if (li > 255) break;
+            if (std.mem.indexOf(u8, line, "Lord {name:10}") != null) {
+                target_bank = @intCast(bi);
+                target_line = @intCast(li);
+                break;
+            }
+        }
+        if (target_bank != null) break;
+    }
+    try std.testing.expect(target_bank != null and target_line != null);
+
+    var script_buf: [10]u8 = undefined;
+    const script_hex = try std.fmt.bufPrint(&script_buf, "1a{x:0>2}{x:0>2}fffe", .{ target_bank.?, target_line.? });
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = script_hex };
+    vm.tick(.{ .hero_x = 392, .hero_y = 304, .hero_facing = .down, .scene_ticks = 1 });
+    try std.testing.expect(vm.active_dialogue != null);
+    try std.testing.expect(std.mem.indexOf(u8, vm.active_dialogue.?.full_text, "Lord Tir") != null);
+    try std.testing.expect(std.mem.indexOf(u8, vm.active_dialogue.?.full_text, "{name:10}") == null);
+
+    // Verify Checkpoint save/restore preserves S1 carryover flags and names.
+    vm.active_dialogue = null;
+    vm.fibers = @splat(.{});
+    const cp = try vm.checkpoint("vf03_room_0");
+    var vm_restored = journey.s2_event_runtime.State.init(vm.packet);
+    try vm_restored.restoreCheckpoint("vf03_room_0", &cp);
+    try std.testing.expectEqual(@as(u8, 0x06), vm_restored.story[0x96] & 0x06);
+    try std.testing.expect(vm_restored.s1_imported);
+    try std.testing.expect(vm_restored.s1_gremio_alive);
+    try std.testing.expectEqualStrings("Tir", vm_restored.s1HeroName());
+    try std.testing.expectEqualStrings("Toran", vm_restored.s1CastleName());
 }

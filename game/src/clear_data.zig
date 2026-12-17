@@ -96,6 +96,99 @@ pub fn write(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, re
     try atomic.replace(io);
 }
 
+pub const s2_flag_imported: u8 = 0x02;
+pub const s2_flag_gremio_alive: u8 = 0x04;
+
+pub const ReturningBonus = struct {
+    s1_char_id: u16,
+    s2_char_id: u16,
+    s2_profile_id: []const u8,
+    level_bonus: u8,
+    weapon_level_bonus: u8,
+};
+
+pub const S2Carryover = struct {
+    hero_name: []const u8,
+    castle_name: []const u8,
+    full_108_stars: bool,
+    story_96_mask: u8,
+    bonuses: [6]ReturningBonus = undefined,
+    bonus_len: usize = 0,
+
+    pub fn activeBonuses(self: *const S2Carryover) []const ReturningBonus {
+        return self.bonuses[0..self.bonus_len];
+    }
+
+    pub fn bonusForS2CharId(self: *const S2Carryover, s2_char_id: u16) ?ReturningBonus {
+        for (self.bonuses[0..self.bonus_len]) |b| {
+            if (b.s2_char_id == s2_char_id) return b;
+        }
+        return null;
+    }
+
+    pub fn bonusForProfileId(self: *const S2Carryover, profile_id: []const u8) ?ReturningBonus {
+        for (self.bonuses[0..self.bonus_len]) |b| {
+            if (std.mem.eql(u8, b.s2_profile_id, profile_id)) return b;
+        }
+        return null;
+    }
+};
+
+pub fn isSuikoden1ClearData(record: Record) bool {
+    return std.mem.eql(u8, record.edition, "s1") or
+        std.mem.eql(u8, record.edition, "ps1") or
+        std.mem.eql(u8, record.edition, "psp");
+}
+
+pub fn mapS1ToS2Character(s1_char_id: u16) ?struct { s2_char_id: u16, profile_id: []const u8 } {
+    return switch (s1_char_id) {
+        0 => .{ .s2_char_id = 82, .profile_id = "s2_char_82" }, // Tir / McDohl
+        4 => .{ .s2_char_id = 3, .profile_id = "viktor" },
+        5 => .{ .s2_char_id = 2, .profile_id = "flik" },
+        10 => .{ .s2_char_id = 48, .profile_id = "s2_char_48" }, // Humphrey
+        16 => .{ .s2_char_id = 41, .profile_id = "s2_char_41" }, // Luc
+        18 => .{ .s2_char_id = 60, .profile_id = "s2_char_60" }, // Tai Ho
+        19 => .{ .s2_char_id = 61, .profile_id = "s2_char_61" }, // Yam Koo
+        24 => .{ .s2_char_id = 51, .profile_id = "s2_char_51" }, // Hix
+        25 => .{ .s2_char_id = 52, .profile_id = "s2_char_52" }, // Tengaar
+        27 => .{ .s2_char_id = 36, .profile_id = "s2_char_36" }, // Valeria
+        29 => .{ .s2_char_id = 54, .profile_id = "s2_char_54" }, // Futch
+        35 => .{ .s2_char_id = 55, .profile_id = "s2_char_55" }, // Meg
+        37 => .{ .s2_char_id = 46, .profile_id = "s2_char_46" }, // Clive
+        39 => .{ .s2_char_id = 58, .profile_id = "s2_char_58" }, // Stallion
+        44 => .{ .s2_char_id = 63, .profile_id = "s2_char_63" }, // Sheena
+        55 => .{ .s2_char_id = 35, .profile_id = "s2_char_35" }, // Kasumi
+        65 => .{ .s2_char_id = 64, .profile_id = "s2_char_64" }, // Apple
+        72 => .{ .s2_char_id = 49, .profile_id = "s2_char_49" }, // Pesmerga
+        else => null,
+    };
+}
+
+pub fn buildS2Carryover(record: Record) S2Carryover {
+    const full_108 = record.ending == .full_108_stars and record.stars_recruited >= max_stars;
+    var out = S2Carryover{
+        .hero_name = record.hero_name,
+        .castle_name = record.castle_name,
+        .full_108_stars = full_108,
+        .story_96_mask = s2_flag_imported | (if (full_108) s2_flag_gremio_alive else 0),
+    };
+    for (record.party) |m| {
+        if (out.bonus_len >= out.bonuses.len) break;
+        const mapped = mapS1ToS2Character(m.character_id) orelse continue;
+        const lvl_bonus: u8 = if (m.level >= 60) 5 else if (m.level >= 45) 3 else if (m.level >= 30) 1 else 0;
+        const wep_bonus: u8 = if (m.weapon_level >= 15) 3 else if (m.weapon_level >= 12) 2 else if (m.weapon_level >= 9) 1 else 0;
+        out.bonuses[out.bonus_len] = .{
+            .s1_char_id = m.character_id,
+            .s2_char_id = mapped.s2_char_id,
+            .s2_profile_id = mapped.profile_id,
+            .level_bonus = lvl_bonus,
+            .weapon_level_bonus = wep_bonus,
+        };
+        out.bonus_len += 1;
+    }
+    return out;
+}
+
 pub fn read(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !ParsedClearData {
     const bytes = try directory.readFileAlloc(io, filename, allocator, .limited(max_bytes));
     defer allocator.free(bytes);
@@ -155,4 +248,43 @@ test "clear_data rejects inconsistent 108-star ending with fewer stars" {
         .stars_recruited = 107,
     };
     try std.testing.expectError(error.InconsistentEnding, bad.validate());
+}
+
+test "buildS2Carryover computes story[0x96] mask and returning cast bonuses" {
+    const party = [_]CarryoverMember{
+        .{ .character_id = 0, .level = 62, .weapon_level = 16 },
+        .{ .character_id = 4, .level = 48, .weapon_level = 12 },
+        .{ .character_id = 5, .level = 32, .weapon_level = 9 },
+        .{ .character_id = 2, .level = 40, .weapon_level = 10 }, // non-returning S1 char
+    };
+    const full_rec: Record = .{
+        .edition = "s1",
+        .hero_name = "Tir",
+        .castle_name = "Toran",
+        .ending = .full_108_stars,
+        .stars_recruited = 108,
+        .party = &party,
+    };
+    try std.testing.expect(isSuikoden1ClearData(full_rec));
+    try std.testing.expect(!isSuikoden1ClearData(.{ .edition = "s2" }));
+
+    const carry = buildS2Carryover(full_rec);
+    try std.testing.expectEqual(@as(u8, s2_flag_imported | s2_flag_gremio_alive), carry.story_96_mask);
+    try std.testing.expectEqualStrings("Tir", carry.hero_name);
+    try std.testing.expectEqualStrings("Toran", carry.castle_name);
+    try std.testing.expectEqual(@as(usize, 3), carry.activeBonuses().len);
+
+    const viktor = carry.bonusForProfileId("viktor").?;
+    try std.testing.expectEqual(@as(u16, 3), viktor.s2_char_id);
+    try std.testing.expectEqual(@as(u8, 3), viktor.level_bonus);
+    try std.testing.expectEqual(@as(u8, 2), viktor.weapon_level_bonus);
+
+    const partial = buildS2Carryover(.{
+        .edition = "psp",
+        .ending = .partial_roster,
+        .stars_recruited = 80,
+        .party = &party,
+    });
+    try std.testing.expectEqual(@as(u8, s2_flag_imported), partial.story_96_mask);
+    try std.testing.expect(!partial.full_108_stars);
 }

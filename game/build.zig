@@ -413,7 +413,7 @@ pub fn build(b: *std.Build) !void {
         .{ "duel_presentation", "src/duel_presentation.zig", &.{ "field", "journey" } },
         .{ "journey_content", "src/journey/journey_content.zig", &.{ "new_game", "s2_start_party", "s2_stage_exchange", "s2_campaign_graph", "s2_roster", "s2_merchants", "s2_item_catalogue", "journey_manifest", "field_dialogue", "pause_menu", "field", "field_events", "s2_event_runtime", "battle", "journey", "journey_battle", "duel_presentation", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
         .{ "engine", "src/engine.zig", &.{"journey"} },
-        .{ "journey_boot", "src/journey/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
+        .{ "journey_boot", "src/journey/journey_boot.zig", &.{ "clear_data", "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey/journey_persistence.zig", &.{ "engine", "pause_menu" } },
         .{ "dice_view", "src/dice/dice_view.zig", &.{ "raylib", "raylib_app", "journey" } },
         .{ "platform_views", "src/platform_views.zig", &.{ "raylib", "raylib_app", "field", "battle", "pause_menu", "journey", "journey_boot", "journey_content", "ui", "menu_layout", "battle_camera", "world_view", "world", "audio_route", "war_audio_platform", "game", "endings", "zon_load" } },
@@ -932,7 +932,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_slice_tests, "tests/s2_duel_campaign_package.zig", &.{ "journey_content", "duel", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
-    const s2_bridge_test = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "audio_route" }, true);
+    const s2_bridge_test = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "clear_data", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "audio_route" }, true);
     s2_bridge_test.stack_size = 64 * 1024 * 1024;
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);

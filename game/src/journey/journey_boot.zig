@@ -1,6 +1,7 @@
 //! Headless boot: resolve content, load the bundle, build the initial state and
 //! locate the save directory. The launcher owns window, input and rendering.
 const std = @import("std");
+const clear_data = @import("clear_data");
 const field = @import("field");
 const battle = @import("battle");
 const engine = @import("engine");
@@ -31,8 +32,44 @@ pub const Boot = struct {
     hero_name_override: ?[]u8 = null,
     s2_opening_media: bool = false,
     s2_startup_logo: bool = false,
+    s1_clear_data: ?clear_data.ParsedClearData = null,
     members: []battle.Member,
     state: engine.State,
+
+    pub fn loadS1ClearData(self: *Boot, io: std.Io, dir: std.Io.Dir) bool {
+        var loaded = clear_data.read(io, self.allocator, dir) catch return false;
+        if (!clear_data.isSuikoden1ClearData(loaded.value)) {
+            loaded.deinit();
+            return false;
+        }
+        if (self.s1_clear_data) |*prior| prior.deinit();
+        self.s1_clear_data = loaded;
+        return true;
+    }
+
+    pub fn applyS1ClearData(state: *engine.State, record: clear_data.Record) void {
+        const carry = clear_data.buildS2Carryover(record);
+        if (state.s2_vm) |*vm| {
+            vm.applyS1Carryover(carry.hero_name, carry.castle_name, carry.full_108_stars);
+        }
+        for (0..state.combat.partyCount()) |i| {
+            const pid = state.combat.progress.party.at(i).id;
+            if (carry.bonusForProfileId(pid)) |b| {
+                const ch = state.combat.characterMut(i);
+                ch.level = @min(@as(u8, 99), ch.level +| b.level_bonus);
+                ch.weapon_level = @min(@as(u8, 16), ch.weapon_level +| b.weapon_level_bonus);
+            }
+        }
+        for (state.roster.reserves) |maybe_slot| {
+            const slot = maybe_slot orelse break;
+            const pid = state.combat.progress.party.backing()[slot].id;
+            if (carry.bonusForProfileId(pid)) |b| {
+                const ch = &state.combat.characters[slot];
+                ch.level = @min(@as(u8, 99), ch.level +| b.level_bonus);
+                ch.weapon_level = @min(@as(u8, 16), ch.weapon_level +| b.weapon_level_bonus);
+            }
+        }
+    }
 
     pub fn s2StartupLogoRgba(self: *const Boot, io: std.Io) !?[]u8 {
         if (!self.s2_startup_logo or !self.bundle.s2_retail_start_origin) return null;
@@ -98,12 +135,18 @@ pub const Boot = struct {
         errdefer state.* = before;
         if (state.s2_name_keys != null) {
             const draft = state.s2_named orelse return error.UnboundS2TitleName;
-            if (!std.meta.eql(draft, state.s2_name.draft) or draft.len == 0 or state.s2_prompt != .import_save or state.yes)
+            const allow_yes = state.s1_clear_data_available and state.s1_import_requested;
+            if (!std.meta.eql(draft, state.s2_name.draft) or draft.len == 0 or state.s2_prompt != .import_save or (state.yes and !allow_yes))
                 return error.UnboundS2TitleName;
             const text = try draft.toText();
             if (!std.mem.eql(u8, state.heroName(), text.slice())) return error.UnboundS2TitleName;
         }
         self.state = try self.newStateNamed(state.heroName());
+        if (state.s1_import_requested) {
+            if (self.s1_clear_data) |*cd| {
+                applyS1ClearData(&self.state, cd.value);
+            }
+        }
         return .{ .effect = effect, .opening = &self.state };
     }
 
@@ -195,6 +238,7 @@ pub const Boot = struct {
     }
 
     pub fn deinit(self: *Boot) void {
+        if (self.s1_clear_data) |*cd| cd.deinit();
         if (self.hero_name_override) |name| self.allocator.free(name);
         if (self.party) |*value| value.deinit();
         if (self.seed) |seed| seed.deinit();

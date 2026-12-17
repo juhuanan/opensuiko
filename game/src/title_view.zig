@@ -220,7 +220,13 @@ fn drawS2Naming(state: title.State, episode_name: []const u8, context: *const ui
         .import_save => {
             context.window(96, 156, 448, 188);
             context.text("Import a Suikoden I save?", 127, 181, 22, .ray_white);
-            context.text("Save import is not available yet.", 127, 220, 15, .light_gray);
+            if (state.s1_clear_data_available) {
+                var sub_buf: [96]u8 = undefined;
+                const sub = std.fmt.bufPrint(&sub_buf, "Suikoden I Clear Data ready ({s}).", .{state.s1HeroLabel()}) catch "Suikoden I Clear Data ready.";
+                context.text(sub, 127, 220, 15, .gold);
+            } else {
+                context.text("Save import is not available yet.", 127, 220, 15, .light_gray);
+            }
             context.text(if (state.yes) "> Yes     No" else "  Yes   > No", 194, 263, 22, .gold);
         },
     }

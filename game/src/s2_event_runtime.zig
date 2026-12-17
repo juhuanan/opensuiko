@@ -789,6 +789,12 @@ pub const Checkpoint = struct {
     local_flags: u8,
     aux_flags: u8,
     last_choice: u8,
+    s1_imported: bool = false,
+    s1_gremio_alive: bool = false,
+    s1_hero_name_buf: [32]u8 = @splat(0),
+    s1_hero_name_len: u8 = 0,
+    s1_castle_name_buf: [32]u8 = @splat(0),
+    s1_castle_name_len: u8 = 0,
 
     pub fn validateFollow(self: *const Checkpoint, width: i32, height: i32, x: i32, y: i32) !void {
         if (self.camera_follow) |s| {
@@ -923,9 +929,67 @@ pub const State = struct {
     pending_battle: ?PendingBattle = null,
     pending_party_change: ?PartyChangeRequest = null,
     pending_service: ?ServiceRequest = null,
+    s1_imported: bool = false,
+    s1_gremio_alive: bool = false,
+    s1_hero_name_buf: [32]u8 = @splat(0),
+    s1_hero_name_len: u8 = 0,
+    s1_castle_name_buf: [32]u8 = @splat(0),
+    s1_castle_name_len: u8 = 0,
+    dialogue_buf: [2048]u8 = undefined,
 
     pub fn init(packet: *const Packet) State {
         return .{ .packet = packet };
+    }
+
+    pub fn applyS1Carryover(self: *State, hero_name: []const u8, castle_name: []const u8, full_108_stars: bool) void {
+        self.s1_imported = true;
+        self.s1_gremio_alive = full_108_stars;
+        const hlen: usize = @min(hero_name.len, self.s1_hero_name_buf.len);
+        @memset(&self.s1_hero_name_buf, 0);
+        if (hlen > 0) @memcpy(self.s1_hero_name_buf[0..hlen], hero_name[0..hlen]);
+        self.s1_hero_name_len = @intCast(hlen);
+
+        const clen: usize = @min(castle_name.len, self.s1_castle_name_buf.len);
+        @memset(&self.s1_castle_name_buf, 0);
+        if (clen > 0) @memcpy(self.s1_castle_name_buf[0..clen], castle_name[0..clen]);
+        self.s1_castle_name_len = @intCast(clen);
+
+        self.story[0x96] |= 0x02;
+        if (full_108_stars) self.story[0x96] |= 0x04;
+    }
+
+    pub fn s1HeroName(self: *const State) []const u8 {
+        if (self.s1_hero_name_len == 0) return "McDohl";
+        return self.s1_hero_name_buf[0..self.s1_hero_name_len];
+    }
+
+    pub fn s1CastleName(self: *const State) []const u8 {
+        if (self.s1_castle_name_len == 0) return "Toran";
+        return self.s1_castle_name_buf[0..self.s1_castle_name_len];
+    }
+
+    fn expandDialogueTokens(self: *State, raw: []const u8) []const u8 {
+        const needle = "{name:10}";
+        if (std.mem.indexOf(u8, raw, needle) == null) return raw;
+        const repl = self.s1HeroName();
+        var written: usize = 0;
+        var pos: usize = 0;
+        while (pos < raw.len) {
+            if (pos + needle.len <= raw.len and std.mem.eql(u8, raw[pos .. pos + needle.len], needle)) {
+                const take = @min(repl.len, self.dialogue_buf.len - written);
+                if (take > 0) {
+                    @memcpy(self.dialogue_buf[written .. written + take], repl[0..take]);
+                    written += take;
+                }
+                pos += needle.len;
+            } else {
+                if (written >= self.dialogue_buf.len) break;
+                self.dialogue_buf[written] = raw[pos];
+                written += 1;
+                pos += 1;
+            }
+        }
+        return self.dialogue_buf[0..written];
     }
 
     pub fn bindColdNames(self: *State, claim: names.Claim, roster: *const NameRoster, choice: ?[]const u8) !void {
@@ -1089,14 +1153,14 @@ pub const State = struct {
         for (&self.actors, &actors, 0..) |a, *out, slot| if (a.present and slot >= 8) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
+        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len };
         // The full State reset above also intentionally drops the live-only
         // physical occupancy witness even when restoring into the same room.
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
@@ -1768,7 +1832,7 @@ pub const State = struct {
             speaker = self.actors[actor_slot].name;
             portrait = self.actors[actor_slot].portrait;
         }
-        self.active_dialogue = LiveDialogue.fromFull(speaker, text, portrait, now, fiber_idx);
+        self.active_dialogue = LiveDialogue.fromFull(speaker, self.expandDialogueTokens(text), portrait, now, fiber_idx);
     }
 
     fn pendBattle(self: *State, room: *const RoomEvents, fiber: *const Fiber, pc: usize, mode: ?u8, selector: u8) void {
@@ -3823,4 +3887,43 @@ test "0x1F staging + 0x20 area/default/world warps and 0x1F/0x20 base-100 predic
     try t.expectEqual(@as(u8, 0), vm.story[5]);
     vm.tick(.{ .hero_x = 287 * 8, .hero_y = 171 * 8, .hero_facing = .down, .scene_ticks = 5 });
     try t.expectEqual(@as(u8, 1), vm.story[5]);
+}
+
+test "applyS1Carryover sets story[0x96], expands {name:10}, and round-trips through Checkpoint" {
+    const t = std.testing;
+    const areas = [_]AreaEntry{.{ .region = 0, .area = 0, .area_id = "VF03" }};
+    const events = [_]EventEntry{.{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = "1a0000fffe" }};
+    const rooms = [_]RoomEvents{.{
+        .room_id = "vf03_room_0",
+        .area_id = "VF03",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .dialogues = &.{"Lord {name:10}, welcome!"},
+        .actors = &.{},
+        .events = &events,
+    }};
+    const pkt = Packet{ .schema = "suikoden2-events/1", .areas = &areas, .rooms = &rooms };
+    var vm = State.init(&pkt);
+    vm.applyS1Carryover("Tir", "Toran", true);
+    try t.expectEqual(@as(u8, 0x06), vm.story[0x96]);
+    try t.expectEqualStrings("Tir", vm.s1HeroName());
+    try t.expectEqualStrings("Toran", vm.s1CastleName());
+
+    vm.enterRoom("vf03_room_0");
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    try t.expect(vm.active_dialogue != null);
+    try t.expectEqualStrings("Lord Tir, welcome!", vm.active_dialogue.?.full_text);
+
+    // Clear modal and running fiber so checkpoint() succeeds cleanly.
+    vm.active_dialogue = null;
+    vm.fibers = @splat(.{});
+    const cp = try vm.checkpoint("vf03_room_0");
+
+    var vm2 = State.init(&pkt);
+    try vm2.restoreCheckpoint("vf03_room_0", &cp);
+    try t.expect(vm2.s1_imported and vm2.s1_gremio_alive);
+    try t.expectEqual(@as(u8, 0x06), vm2.story[0x96]);
+    try t.expectEqualStrings("Tir", vm2.s1HeroName());
+    try t.expectEqualStrings("Toran", vm2.s1CastleName());
 }

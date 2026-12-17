@@ -111,10 +111,29 @@ pub const State = struct {
     s2_prompt: enum { board, confirm_name, import_save } = .board,
     s2_edges: u3 = 0,
     s2_named: ?native_names.Draft = null,
+    s1_clear_data_available: bool = false,
+    s1_import_requested: bool = false,
+    s1_hero_label_buf: [32]u8 = @splat(0),
+    s1_hero_label_len: u8 = 0,
+    s1_full_108_stars: bool = false,
     name_cursor_row: usize = 6,
     name_cursor_col: usize = 6,
     message: []const u8 = "",
     summaries: [slots.count]slots.Summary = slots.emptySummaries(),
+
+    pub fn setS1ClearDataAvailable(self: *State, hero_name: []const u8, full_108_stars: bool) void {
+        self.s1_clear_data_available = true;
+        self.s1_full_108_stars = full_108_stars;
+        const n: usize = @min(hero_name.len, self.s1_hero_label_buf.len);
+        @memset(&self.s1_hero_label_buf, 0);
+        if (n > 0) @memcpy(self.s1_hero_label_buf[0..n], hero_name[0..n]);
+        self.s1_hero_label_len = @intCast(n);
+    }
+
+    pub fn s1HeroLabel(self: *const State) []const u8 {
+        if (self.s1_hero_label_len == 0) return "McDohl";
+        return self.s1_hero_label_buf[0..self.s1_hero_label_len];
+    }
 
     pub fn heroName(self: *const State) []const u8 {
         if (self.hero_name_len == 0 and self.s2_name_keys == null) return self.default_hero_name;
@@ -356,11 +375,18 @@ pub const State = struct {
             },
             .import_save => {
                 if (input.confirm and self.yes) {
+                    if (self.s1_clear_data_available) {
+                        if (self.s2_named == null) return .none;
+                        self.s1_import_requested = true;
+                        self.phase = .playing;
+                        return .start_opening;
+                    }
                     self.message = "Suikoden I save import is not available.";
                 } else if (input.confirm or ((input.cancel or input.erase) and !input.up and !input.down)) {
                     // The original cancel resolves to NO; portable launch
                     // never opens a card or claims the original callback.
                     if (self.s2_named == null) return .none;
+                    self.s1_import_requested = false;
                     self.yes = false;
                     self.phase = .playing;
                     return .start_opening;
@@ -478,4 +504,41 @@ test "retail S2 opening uses its own last frame and waits for a draw" {
     s1.movie_tick = s1.currentMovie().ticks_60hz - 1;
     _ = s1.advanceFrame(.{});
     try std.testing.expect(s1.phase == .title);
+}
+
+test "S2 import_save accepts Yes only when S1 Clear Data is available" {
+    const std = @import("std");
+    const dummy_profile = native_names.Profile{
+        .rows = @splat(@splat(0)),
+        .widths = native_names.widths,
+    };
+    const dummy_draft: native_names.Draft = .{};
+
+    // Without S1 clear data: Yes is blocked with informative message.
+    var blocked = State{
+        .opening_context = true,
+        .phase = .hero_name,
+        .s2_name_keys = &dummy_profile,
+        .s2_named = dummy_draft,
+        .s2_prompt = .import_save,
+        .yes = true,
+    };
+    try std.testing.expectEqual(Effect.none, blocked.tick(.{ .confirm = true }));
+    try std.testing.expectEqualStrings("Suikoden I save import is not available.", blocked.message);
+    try std.testing.expect(!blocked.s1_import_requested);
+
+    // With S1 clear data: Yes triggers start_opening with s1_import_requested = true.
+    var ready_state = State{
+        .opening_context = true,
+        .phase = .hero_name,
+        .s2_name_keys = &dummy_profile,
+        .s2_named = dummy_draft,
+        .s2_prompt = .import_save,
+        .yes = true,
+    };
+    ready_state.setS1ClearDataAvailable("Tir", true);
+    try std.testing.expectEqualStrings("Tir", ready_state.s1HeroLabel());
+    try std.testing.expectEqual(Effect.start_opening, ready_state.tick(.{ .confirm = true }));
+    try std.testing.expect(ready_state.s1_import_requested);
+    try std.testing.expectEqual(@as(@TypeOf(ready_state.phase), .playing), ready_state.phase);
 }
