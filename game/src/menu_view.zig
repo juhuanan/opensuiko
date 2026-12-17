@@ -183,6 +183,25 @@ fn drawBathhouse(menu: pause.State, context: *const ui.Context) void {
 fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Appraisal", 174, 65, 22, .gold);
+    if (menu.is_s2) {
+        menuText(context, "Party Bag", 174, 100, 18, .sky_blue);
+        const bag = menu.s2BagItems();
+        const start = menu.slot -| 7;
+        if (bag.len == 0) menuText(context, "No items.", 174, 142, 18, .light_gray);
+        for (start..@min(bag.len, start + 9)) |i| {
+            const offer = bag[i];
+            context.numberText("{s}{s}", .{ if (i == menu.slot) "> " else "  ", offer.name }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 15, if (offer.category == 4) .ray_white else .gray);
+        }
+        if (menu.phase == .confirm_appraisal and menu.slot < bag.len) {
+            frame(context, layout.dialog);
+            context.numberText("Appraise {s} for 100 potch?", .{bag[menu.slot].name}, 80, 174, 18, .ray_white);
+            drawYesNo(context, menu.yes, 100, 230, 20, .gold);
+        } else if (menu.phase == .appraisal_notice) {
+            frame(context, layout.notice);
+            context.text(menu.message, 48, 191, 17, .gold);
+        }
+        return;
+    }
     const inventory = game.progress.party.at(menu.member).inventory;
     context.numberText("< {s} >", .{context.memberName(game.progress.party.at(menu.member))}, 174, 100, 18, .sky_blue);
     for (inventory.slots, 0..) |slot, i| if (slot) |item| {
@@ -214,6 +233,25 @@ fn drawStorage(menu: pause.State, context: *const ui.Context) void {
 fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, if (menu.storage_withdraw) "Withdraw" else "Deposit", 174, 65, 22, .gold);
+    if (menu.is_s2) {
+        menuText(context, if (menu.storage_withdraw) "Warehouse" else "Party Bag", 174, 103, 18, .sky_blue);
+        const items = if (menu.storage_withdraw) menu.s2StorageItems() else menu.s2BagItems();
+        const start = menu.slot -| 7;
+        if (items.len == 0) menuText(context, "No items.", 174, 153, 18, .light_gray);
+        for (start..@min(items.len, start + 9)) |i| {
+            const offer = items[i];
+            context.numberText("{s}{s}  {d}p", .{ if (i == menu.slot) "> " else "  ", offer.name, offer.price }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 14, .ray_white);
+        }
+        if (menu.phase == .confirm_storage and menu.slot < items.len) {
+            frame(context, layout.dialog);
+            context.numberText("{s} {s}?", .{ if (menu.storage_withdraw) "Withdraw" else "Deposit", items[menu.slot].name }, 80, 172, 17, .ray_white);
+            drawYesNo(context, menu.yes, 100, 230, 20, .gold);
+        } else if (menu.phase == .storage_notice) {
+            context.window(24, 166, 464, 116);
+            context.text(menu.message, 38, 191, 16, .gold);
+        }
+        return;
+    }
     context.numberText("< {s} >", .{context.memberName(game.progress.party.at(menu.member))}, 174, 103, 18, .sky_blue);
     const count = if (menu.storage_withdraw) game.progress.storage.count() else game.progress.party.at(menu.member).inventory.count();
     const start = menu.slot -| 7;

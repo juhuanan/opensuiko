@@ -339,6 +339,8 @@ pub const ServiceKind = enum {
     inn,
     item_shop,
     armor_shop,
+    hq_shop,
+    trading_post,
     blacksmith,
     rune_master,
     appraisal,
@@ -2561,10 +2563,12 @@ pub const State = struct {
                 self.invalidatePartyOrigin();
                 self.direct_quiet = false;
                 const kind: ?ServiceKind = switch (selector) {
-                    7, 8, 31, 32 => .item_shop,
-                    9, 10 => .blacksmith,
-                    11, 12 => .appraisal,
-                    13, 14 => .rune_master,
+                    7, 8 => .item_shop,
+                    34 => .hq_shop,
+                    31, 32 => .trading_post,
+                    9, 10, 37 => .blacksmith,
+                    11, 12, 36 => .appraisal,
+                    13, 14, 35 => .rune_master,
                     15, 16 => .inn,
                     else => null,
                 };

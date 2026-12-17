@@ -17,6 +17,7 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
                     state.shop_stock_len = 0;
                     state.shop_allow_equipment = false;
                     state.s2_shop_len = 0;
+                    state.s2_trading_post = false;
                 }
                 state.slot = 0;
                 state.yes = false;
@@ -124,7 +125,12 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
                     state.phase = .sell_items;
                 } else if (state.s2_shop_len > 0) {
                     if (state.s2BagRemove(state.slot)) |sold| {
-                        const refund: u32 = @max(@as(u32, 1), sold.price / 2);
+                        const refund: u32 = if (state.s2_trading_post and sold.category == 4) blk: {
+                            for (state.s2_shop_buf[0..state.s2_shop_len]) |offer| {
+                                if (offer.category == 4 and offer.index == sold.index) break :blk offer.price;
+                            }
+                            break :blk pause.State.s2TradePrice(sold.price, state.s2_trade_region, state.s2_trade_area, sold.index);
+                        } else @max(@as(u32, 1), sold.price / 2);
                         game.progress.money = @intCast(@min(field.game_state.max_money, @as(u64, game.progress.money) + refund));
                         state.slot = @min(state.slot, state.s2_bag_len -| 1);
                         state.message = "Sold the selected item.";

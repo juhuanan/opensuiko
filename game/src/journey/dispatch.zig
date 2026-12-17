@@ -326,10 +326,10 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
             state.syncProgressFromField();
             return .none;
         },
-        .item_shop, .armor_shop, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point => {
+        .item_shop, .armor_shop, .hq_shop, .trading_post, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point => {
             const use_s2_rune_shop = svc.kind == .rune_master and state.s2_item_catalogue != null;
             const facility: field.game_state.event_runtime.FieldService = switch (svc.kind) {
-                .item_shop, .armor_shop => .shop,
+                .item_shop, .armor_shop, .hq_shop, .trading_post => .shop,
                 .blacksmith => .blacksmith,
                 .rune_master => if (use_s2_rune_shop) .shop else .rune_master,
                 .appraisal => .appraisal,
@@ -337,50 +337,98 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
                 .save_point, .inn => .save_point,
             };
             state.menu.s2_shop_len = 0;
+            state.menu.s2_trading_post = svc.kind == .trading_post;
+            state.menu.s2_trade_region = svc.region;
+            state.menu.s2_trade_area = svc.area;
             state.menu.s2_shop_title = switch (svc.kind) {
                 .armor_shop => "Armor Shop",
-                .rune_master => "Rune Shop",
+                .hq_shop => "HQ Item & Armor Shop",
+                .trading_post => "Trading Post",
+                .rune_master => if (svc.id == 35) "HQ Rune Shop" else "Rune Shop",
                 else => "Item Shop",
             };
-            if (svc.kind == .item_shop or svc.kind == .armor_shop or use_s2_rune_shop) {
+            if (svc.kind == .item_shop or svc.kind == .armor_shop or svc.kind == .hq_shop or svc.kind == .trading_post or use_s2_rune_shop) {
                 if (state.s2_item_catalogue) |cat| {
-                    if (resource) |r| if (r.shelf) |shelf| {
-                        for (shelf.primary) |key| {
-                            if (state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
-                            if (cat.named(key.category, key.index)) |row| {
+                    if (svc.kind == .trading_post) {
+                        const rows = cat.banks[4].rows;
+                        var priced_count: usize = 0;
+                        for (rows) |row| {
+                            if (row.label == .named and row.base_potch > 0) priced_count += 1;
+                        }
+                        if (priced_count > 0) {
+                            const start = (@as(usize, svc.region) * 5 + svc.area) % priced_count;
+                            var seen: usize = 0;
+                            for (0..2) |_| {
+                                for (rows) |row| {
+                                    if (row.label != .named or row.base_potch == 0) continue;
+                                    if (seen >= start and state.menu.s2_shop_len < 10 and state.menu.s2_shop_len < state.menu.s2_shop_buf.len) {
+                                        state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
+                                            .category = 4,
+                                            .index = row.index,
+                                            .name = row.name.?,
+                                            .price = pause.State.s2TradePrice(row.base_potch, svc.region, svc.area, row.index),
+                                        };
+                                        state.menu.s2_shop_len += 1;
+                                    }
+                                    seen += 1;
+                                }
+                            }
+                        }
+                    } else if (svc.kind == .hq_shop) {
+                        for ([2]u8{ 0, 1 }) |cat_idx| {
+                            var added: usize = 0;
+                            for (cat.banks[cat_idx].rows) |row| {
+                                if (row.label != .named or row.base_potch == 0) continue;
+                                if (added >= 6 or state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
                                 state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
-                                    .category = key.category,
-                                    .index = key.index,
+                                    .category = cat_idx,
+                                    .index = row.index,
+                                    .name = row.name.?,
+                                    .price = row.base_potch,
+                                };
+                                state.menu.s2_shop_len += 1;
+                                added += 1;
+                            }
+                        }
+                    } else {
+                        if (resource) |r| if (r.shelf) |shelf| {
+                            for (shelf.primary) |key| {
+                                if (state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
+                                if (cat.named(key.category, key.index)) |row| {
+                                    state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
+                                        .category = key.category,
+                                        .index = key.index,
+                                        .name = row.name.?,
+                                        .price = row.base_potch,
+                                    };
+                                    state.menu.s2_shop_len += 1;
+                                }
+                            }
+                        };
+                        if (state.menu.s2_shop_len == 0) {
+                            const cat_idx: u8 = switch (svc.kind) {
+                                .armor_shop => 1,
+                                .rune_master => 2,
+                                else => 0,
+                            };
+                            for (cat.banks[cat_idx].rows) |row| {
+                                if (row.label != .named or row.base_potch == 0) continue;
+                                if (state.menu.s2_shop_len >= 6 or state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
+                                state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
+                                    .category = cat_idx,
+                                    .index = row.index,
                                     .name = row.name.?,
                                     .price = row.base_potch,
                                 };
                                 state.menu.s2_shop_len += 1;
                             }
                         }
-                    };
-                    if (state.menu.s2_shop_len == 0) {
-                        const cat_idx: u8 = switch (svc.kind) {
-                            .armor_shop => 1,
-                            .rune_master => 2,
-                            else => 0,
-                        };
-                        for (cat.banks[cat_idx].rows) |row| {
-                            if (row.label != .named or row.base_potch == 0) continue;
-                            if (state.menu.s2_shop_len >= 6 or state.menu.s2_shop_len >= state.menu.s2_shop_buf.len) break;
-                            state.menu.s2_shop_buf[state.menu.s2_shop_len] = .{
-                                .category = cat_idx,
-                                .index = row.index,
-                                .name = row.name.?,
-                                .price = row.base_potch,
-                            };
-                            state.menu.s2_shop_len += 1;
-                        }
                     }
                 }
                 state.menu.stock_slot = 0;
             }
             const service_id: u8 = if (svc.kind == .blacksmith)
-                if (resource) |r| @max(@as(u8, 1), @min(@as(u8, 16), r.index +| 5)) else @as(u8, 16)
+                if (svc.id == 37) @as(u8, 16) else if (resource) |r| @max(@as(u8, 1), @min(@as(u8, 16), r.index +| 5)) else @as(u8, 16)
             else
                 @truncate(svc.id);
             state.field_state.pending_service = .{ .kind = facility, .id = service_id };

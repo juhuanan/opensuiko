@@ -194,6 +194,14 @@ pub fn returnFromBattle(state: anytype, won: bool) void {
     state.encounter_trigger = null;
     state.checkpoint = null;
     state.mode = .field;
-    state.menu = .{ .preferences = state.menu.preferences, .save_slot = state.menu.save_slot, .region_bgm = state.menu.region_bgm };
+    state.menu = .{
+        .preferences = state.menu.preferences,
+        .save_slot = state.menu.save_slot,
+        .region_bgm = state.menu.region_bgm,
+        .s2_bag_buf = state.menu.s2_bag_buf,
+        .s2_bag_len = state.menu.s2_bag_len,
+        .s2_storage_buf = state.menu.s2_storage_buf,
+        .s2_storage_len = state.menu.s2_storage_len,
+    };
     state.bind();
 }

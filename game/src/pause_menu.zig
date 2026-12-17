@@ -87,6 +87,11 @@ pub const State = struct {
     s2_shop_title: []const u8 = "Item Shop",
     s2_bag_buf: [32]S2ShopOffer = @splat(.{}),
     s2_bag_len: u8 = 0,
+    s2_trading_post: bool = false,
+    s2_trade_region: u8 = 0,
+    s2_trade_area: u8 = 0,
+    s2_storage_buf: [64]S2ShopOffer = @splat(.{}),
+    s2_storage_len: u8 = 0,
     is_s2: bool = false,
     appraisal_from_service: bool = false,
     field_facility: ?field.game_state.event_runtime.FieldService = null,
@@ -138,6 +143,35 @@ pub const State = struct {
         self.s2_bag_len -= 1;
         self.s2_bag_buf[self.s2_bag_len] = .{};
         return removed;
+    }
+
+    pub fn s2StorageItems(self: *const State) []const S2ShopOffer {
+        return self.s2_storage_buf[0..self.s2_storage_len];
+    }
+
+    pub fn s2StoragePush(self: *State, offer: S2ShopOffer) bool {
+        if (self.s2_storage_len >= self.s2_storage_buf.len) return false;
+        self.s2_storage_buf[self.s2_storage_len] = offer;
+        self.s2_storage_len += 1;
+        return true;
+    }
+
+    pub fn s2StorageRemove(self: *State, index: usize) ?S2ShopOffer {
+        if (index >= self.s2_storage_len) return null;
+        const removed = self.s2_storage_buf[index];
+        var i: usize = index;
+        while (i + 1 < self.s2_storage_len) : (i += 1) {
+            self.s2_storage_buf[i] = self.s2_storage_buf[i + 1];
+        }
+        self.s2_storage_len -= 1;
+        self.s2_storage_buf[self.s2_storage_len] = .{};
+        return removed;
+    }
+
+    pub fn s2TradePrice(base_potch: u32, region: u8, area: u8, item_index: u8) u32 {
+        const hash: u32 = (@as(u32, region) *% 37 +% @as(u32, area) *% 17 +% @as(u32, item_index) *% 13) % 13;
+        const pct: u32 = 75 + hash * 5;
+        return @max(@as(u32, 10), (base_potch * pct) / 100);
     }
 
     pub fn s2ParseId(prefix: []const u8, id: []const u8) ?u8 {

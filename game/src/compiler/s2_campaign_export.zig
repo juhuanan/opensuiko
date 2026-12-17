@@ -1238,7 +1238,11 @@ pub fn exportCampaignPackage(
     const FrameZon = struct { pose: PoseZon, ticks: u16 };
     const AttackTiming = struct {
         fn normalize(frames: []FrameZon, duration: u16) void {
-            if (frames.len <= 1) return;
+            if (frames.len == 0) return;
+            if (frames.len == 1) {
+                frames[0].ticks = duration;
+                return;
+            }
             var rem: u16 = duration;
             const per: u16 = @max(@as(u16, 1), @divTrunc(duration, @as(u16, @intCast(frames.len))));
             for (frames, 0..) |*f, k| {

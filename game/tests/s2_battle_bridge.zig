@@ -1229,3 +1229,201 @@ test "s2 exported audio bank, CD-XA tracks, combat themes, STAY.VAB SFX, scene r
         try std.testing.expectEqual(@as(u32, 2377), title.currentMovie().frames);
     } else |_| {}
 }
+
+test "s2 trading post arbitrage, HQ 0x60 facilities (34..37), appraisal, and warehouse save/load round-trip" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadOpeningBoot(&arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    const vm = &s.s2_vm.?;
+    if (s.package.roomIndex("va05_room_0")) |kyaro| {
+        s.field_state.enterRoom(kyaro, .{ .x = 64, .y = 64 });
+        try s.initializeRoomVisit();
+        vm.enterRoom("va05_room_0");
+    }
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+
+    // Give enough potch for trading, HQ shopping, and 100p appraisal fee.
+    s.field_state.progress.money = 50000;
+    s.syncProgressFromField();
+
+    // 1. Trigger KOUEKI Trading Post (0x60 selector 31) in Region 3 / Area 16.
+    vm.pending_service = .{ .kind = .trading_post, .id = 31, .region = 3, .area = 16 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expectEqualStrings("Trading Post", s.menu.s2_shop_title);
+    try std.testing.expect(s.menu.s2_trading_post);
+    try std.testing.expect(s.menu.s2_shop_len > 0);
+    const bought_trade = s.menu.s2_shop_buf[0];
+    try std.testing.expectEqual(@as(u8, 4), bought_trade.category);
+
+    // Buy item 0 into Party Bag, confirm notice, and exit shop.
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .closed), s.menu.phase);
+
+    // 2. Deposit traded good into SOUKO Warehouse, save + reload snapshot, then withdraw back.
+    vm.pending_service = .{ .kind = .warehouse, .id = 1 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .storage), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .storage_items), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .storage_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u8, 0), s.menu.s2_bag_len);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_storage_len);
+    try std.testing.expectEqual(bought_trade.index, s.menu.s2_storage_buf[0].index);
+
+    // Exit Warehouse cleanly to field before capturing Snapshot.
+    _ = try s.advanceSimulation(.{ .menu = .{ .menu = true } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .closed), s.menu.phase);
+    vm.fibers = @splat(.{});
+    vm.pending_service = null;
+
+    const snap = try journey.Snapshot.capture(s);
+    const bytes = try journey.encodeSnapshot(allocator, &snap);
+    defer allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, ".s2_storage_len = 1") != null);
+
+    s.menu.s2_storage_len = 0;
+    s.menu.s2_storage_buf = @splat(.{});
+    var parsed = try journey.decodeSnapshot(allocator, bytes, s);
+    defer parsed.deinit();
+    try parsed.value.apply(s);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_storage_len);
+    try std.testing.expectEqual(@as(u8, 4), s.menu.s2_storage_buf[0].category);
+    try std.testing.expectEqual(bought_trade.index, s.menu.s2_storage_buf[0].index);
+
+    // Withdraw back to Party Bag.
+    vm.pending_service = .{ .kind = .warehouse, .id = 1 };
+    _ = try s.advanceSimulation(.{});
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(u8, 1), s.menu.s2_bag_len);
+    try std.testing.expectEqual(@as(u8, 0), s.menu.s2_storage_len);
+    _ = try s.advanceSimulation(.{ .menu = .{ .menu = true } });
+
+    // 3. Appraise Bank 4 item via HQ Appraisal (selector 36, 100 potch fee).
+    const money_before_appraise = s.field_state.progress.money;
+    vm.pending_service = .{ .kind = .appraisal, .id = 36 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .appraisal), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .confirm_appraisal), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .appraisal_notice), s.menu.phase);
+    try std.testing.expectEqual(money_before_appraise - 100, s.field_state.progress.money);
+    _ = try s.advanceSimulation(.{ .menu = .{ .menu = true } });
+
+    // 4. Sell traded good at a different region Trading Post (Region 5 / Area 0).
+    const money_before_sell = s.field_state.progress.money;
+    vm.pending_service = .{ .kind = .trading_post, .id = 31, .region = 5, .area = 0 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .sell_items), s.menu.phase);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .right = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop_notice), s.menu.phase);
+    try std.testing.expectEqual(@as(u8, 0), s.menu.s2_bag_len);
+    try std.testing.expect(s.field_state.progress.money > money_before_sell);
+    _ = try s.advanceSimulation(.{ .menu = .{ .menu = true } });
+
+    // 5. Verify HQ Item & Armor Shop (sel 34), HQ Rune Shop (sel 35), HQ Blacksmith (sel 37 -> Lv 16).
+    vm.pending_service = .{ .kind = .hq_shop, .id = 34 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expectEqualStrings("HQ Item & Armor Shop", s.menu.s2_shop_title);
+    try std.testing.expect(s.menu.s2_shop_len >= 6);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+
+    vm.pending_service = .{ .kind = .rune_master, .id = 35 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expectEqualStrings("HQ Rune Shop", s.menu.s2_shop_title);
+    try std.testing.expect(s.menu.s2_shop_len >= 1);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+
+    vm.pending_service = .{ .kind = .blacksmith, .id = 37 };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .blacksmith), s.menu.phase);
+    try std.testing.expectEqual(@as(u8, 16), s.menu.service_limit);
+}
+
+test "s2-all full-disc Regions B-K rooms, all 11 world maps, BGM routing, and live HQ Castle 0x60 selectors" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadPackBoot("s2-all", &arena, &map)) orelse return;
+    defer boot.deinit();
+
+    var s = &boot.state;
+    s.bind();
+    const bgm = boot.bundle.region_bgm orelse return error.MissingS2AllBgm;
+
+    // 1. All 11 world maps A..K exist in package.
+    for ("abcdefghijk") |letter| {
+        const wid = try std.fmt.allocPrint(arena.allocator(), "s2_world_{c}", .{letter});
+        try std.testing.expect(s.package.roomIndex(wid) != null);
+    }
+
+    // 2. Representative rooms across Regions B-K exist, bind BGM tracks, and enter cleanly.
+    const sample_rooms = [_][]const u8{
+        "vb02_room_0",
+        "vc01_room_0",
+        "vd01_room_0",
+        "ve01_room_0",
+        "vf01_room_0",
+        "vg01_room_0",
+        "vh01_room_0",
+        "vi01_room_0",
+        "vj01_room_0",
+        "vk02_room_1",
+    };
+    for (sample_rooms) |rid| {
+        const ridx = s.package.roomIndex(rid) orelse return error.MissingRegionRoom;
+        try std.testing.expect(bgm.trackForRoom(rid) != null);
+        s.field_state.enterRoom(ridx, .{ .x = 64, .y = 64 });
+        try s.initializeRoomVisit();
+        s.s2_vm.?.enterRoom(rid);
+        try std.testing.expectEqualStrings(rid, s.s2_vm.?.current_room.?.room_id);
+    }
+
+    // 3. Inside HQ Castle (vk02_room_1, already entered last), execute live 0x60 event 6 (selector 34 -> .hq_shop).
+    const vm = &s.s2_vm.?;
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{
+        .active = true,
+        .event_index = 6,
+        .pc = 0,
+        .trigger_mask = 1,
+        .script_hex = vm.current_room.?.events[6].script_hex,
+    };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
+    try std.testing.expectEqualStrings("HQ Item & Armor Shop", s.menu.s2_shop_title);
+    try std.testing.expect(s.menu.s2_shop_len >= 6);
+}

@@ -91,6 +91,8 @@ pub const Snapshot = struct {
     s2_bgm_override: ?u16 = null,
     s2_bag_entries: ?[32]S2BagEntry = null,
     s2_bag_len: ?u8 = null,
+    s2_storage_entries: ?[64]S2BagEntry = null,
+    s2_storage_len: ?u8 = null,
     optional_games: ?OptionalGames = null,
     world_context: ?WorldContext = null,
     room_actors: ?ordinary.State = null,
@@ -183,6 +185,15 @@ pub const Snapshot = struct {
                 snapshot.s2_bag_entries = bag_entries;
                 snapshot.s2_bag_len = bag_len;
             }
+            if (state.menu.s2_storage_len > 0) {
+                const storage_len = @min(state.menu.s2_storage_len, state.menu.s2_storage_buf.len);
+                var storage_entries: [64]S2BagEntry = @splat(.{});
+                for (state.menu.s2_storage_buf[0..storage_len], 0..) |item, i| {
+                    storage_entries[i] = .{ .category = item.category, .index = item.index, .price = item.price };
+                }
+                snapshot.s2_storage_entries = storage_entries;
+                snapshot.s2_storage_len = storage_len;
+            }
         }
         for (active.rune_slots[0..count]) |slots| {
             if (!slots.isEmpty()) {
@@ -258,10 +269,12 @@ pub const Snapshot = struct {
             if (self.s2_bgm_override) |id| if (id == 0 or id > 255) return error.InvalidSave;
             if ((self.s2_bag_entries != null) != (self.s2_bag_len != null)) return error.InvalidSave;
             if (self.s2_bag_len) |bag_len| if (bag_len > 32) return error.InvalidSave;
+            if ((self.s2_storage_entries != null) != (self.s2_storage_len != null)) return error.InvalidSave;
+            if (self.s2_storage_len) |storage_len| if (storage_len > 64) return error.InvalidSave;
             if ((vm.character_status != null) != (saved.character_status != null)) return error.IncompatibleS2CampaignState;
         } else {
             if (!std.mem.eql(u8, self.schema, save_schema)) return error.UnsupportedSaveVersion;
-            if (self.s2_events != null or self.s2_bgm_override != null or self.s2_bag_entries != null or self.s2_bag_len != null) return error.InvalidSave;
+            if (self.s2_events != null or self.s2_bgm_override != null or self.s2_bag_entries != null or self.s2_bag_len != null or self.s2_storage_entries != null or self.s2_storage_len != null) return error.InvalidSave;
         }
         if (self.room_actors) |actors| {
             const rooms = state.room_battles orelse return error.InvalidSave;
@@ -515,6 +528,21 @@ pub const Snapshot = struct {
                     };
                 }
                 state.menu.s2_bag_len = bag_len;
+            };
+            if (self.s2_storage_entries) |entries| if (self.s2_storage_len) |storage_len| {
+                for (entries[0..storage_len], 0..) |entry, i| {
+                    const name: []const u8 = if (state.s2_item_catalogue) |cat|
+                        if (cat.named(entry.category, entry.index)) |row| row.name orelse "Item" else "Item"
+                    else
+                        "Item";
+                    state.menu.s2_storage_buf[i] = .{
+                        .category = entry.category,
+                        .index = entry.index,
+                        .name = name,
+                        .price = entry.price,
+                    };
+                }
+                state.menu.s2_storage_len = storage_len;
             };
         }
         state.encounter_trigger = null;
