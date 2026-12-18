@@ -91,8 +91,8 @@ pub fn emitRecordPages(io: std.Io, scratch: std.mem.Allocator, battle_dir: std.I
     for ([_][2]u32{
         .{ 0x8003f378, 0x3c028007 }, .{ 0x8003f37c, 0x344263e0 }, .{ 0x8003f380, 0x2404004c },
         .{ 0x8003f3a4, 0x3c038005 }, .{ 0x8003f3bc, 0x8c651ab4 }, .{ 0x8003f3c4, 0x0040f809 },
-        .{ 0x8003f440, 0x3c028007 }, .{ 0x8003f444, 0x344263e0 }, .{ 0x8003f450, 0x3c038005 }, .{ 0x8003f454, 0x8c651ab8 },
-        .{ 0x8003f458, 0x2404004d }, .{ 0x8003f460, 0x0040f809 },
+        .{ 0x8003f440, 0x3c028007 }, .{ 0x8003f444, 0x344263e0 }, .{ 0x8003f450, 0x3c038005 },
+        .{ 0x8003f454, 0x8c651ab8 }, .{ 0x8003f458, 0x2404004d }, .{ 0x8003f460, 0x0040f809 },
     }) |w| if (try program.word(w[0]) != w[1]) return error.UnboundS2RecordSource;
     for ([_][2]u32{
         .{ 0x8007627c, 0x8c42112c }, .{ 0x80076288, 0x14400007 }, .{ 0x800762a4, 0xac62112c },

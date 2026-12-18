@@ -189,7 +189,7 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
                     } else if (state.field_state.progress.story.scenario) |story| {
                         flags = story.recruit_flags;
                     }
-                    flags[0] |= 1;
+                    flags[8] |= 1;
                     state.menu.tablet_view = pause.tablet.loadView(flags);
                     state.menu.field_facility = null;
                     state.menu.phase = .tablet;

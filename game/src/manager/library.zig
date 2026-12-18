@@ -197,7 +197,10 @@ pub fn scanLibrary(io: std.Io, gpa: std.mem.Allocator, root_dir: []const u8) !Li
 
     var entries: std.ArrayList(PackageEntry) = .empty;
     var root = std.Io.Dir.cwd().openDir(io, root_dir, .{ .iterate = true }) catch {
-        return .{ .arena = arena, .entries = &.{}, };
+        return .{
+            .arena = arena,
+            .entries = &.{},
+        };
     };
     defer root.close(io);
 

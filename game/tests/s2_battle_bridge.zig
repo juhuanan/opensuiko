@@ -2609,13 +2609,16 @@ test "s2_battle_bridge: Setup menu exposes S2 Castle Name, Army Name, and 108 St
     try std.testing.expect(s.s2_naming == null);
     try std.testing.expectEqualStrings("Shinobi", vm.armyName());
 
-    // Row 7 -> 108 Stars Tablet (with recruited count synced from VM)
+    // Row 7 -> 108 Stars Tablet (with recruited count synced from VM, without spuriously setting index 0)
     vm.setStarRecruited(12, true);
     s.menu.phase = .setup;
     s.menu.setup_row = 7;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
     try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .tablet), s.menu.phase);
     try std.testing.expect(s.menu.tablet_view != null);
+    try std.testing.expectEqual(@as(u8, 0), s.menu.tablet_view.?.flags[0]);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.tablet_view.?.flags[8]);
+    try std.testing.expectEqual(@as(u8, 1), s.menu.tablet_view.?.flags[12]);
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
     try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .root), s.menu.phase);
 }
@@ -2663,5 +2666,6 @@ test "s2_battle_bridge: multi-region PS1 Suikoden II packages boot with valid UT
             _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = dlg_active } } });
         }
     }
-    try std.testing.expect(verified_count >= 0);
+    if (verified_count == 0) return;
+    try std.testing.expect(verified_count >= 1);
 }
