@@ -424,6 +424,26 @@ pub fn build(b: *std.Build) !void {
     r.get("battle").addImport("party_session", r.get("party_session"));
     r.get("pause_menu").addImport("hq", r.get("hq"));
 
+    r.add("manager_bgr555", "src/manager/bgr555.zig", &.{});
+    r.add("manager_library", "src/manager/library.zig", &.{});
+    r.add("manager_runner", "src/manager/runner.zig", &.{});
+    r.add("manager_state", "src/manager/state.zig", &.{ "battle", "field", "journey_boot", "manager_bgr555" });
+    r.add("manager_playground", "src/manager/playground.zig", &.{ "battle", "duel", "journey", "journey_boot", "journey_content", "pause_menu", "s2_event_runtime", "war", "war_scenarios_data", "war_session" });
+
+    const manager_deps: []const []const u8 = &.{ "battle", "duel", "field", "journey", "journey_boot", "journey_content", "manager_bgr555", "manager_library", "manager_runner", "manager_state", "manager_playground", "pause_menu", "platform_views", "raylib", "raylib_app", "ui", "war_content", "war_manifest_data", "war_view", "war_view_platform" };
+    const manager_exe = r.addRayExe("suikoden-manager", "src/manager/manager_main.zig", raylib, manager_deps);
+    manager_exe.stack_size = 64 * 1024 * 1024;
+    const install_manager = b.addInstallArtifact(manager_exe, .{});
+    b.step("build-manager", "Build the standalone Asset Manager, Gallery & Combat Playground desktop tool").dependOn(&install_manager.step);
+
+    const manager_tests = b.step("test-manager", "Run headless unit tests for the Suikoden Asset Manager modules");
+    _ = r.addTest(manager_tests, "src/manager/bgr555.zig", &.{}, false);
+    _ = r.addTest(manager_tests, "src/manager/library.zig", &.{}, false);
+    _ = r.addTest(manager_tests, "src/manager/runner.zig", &.{}, false);
+    _ = r.addTest(manager_tests, "src/manager/state.zig", &.{ "battle", "field", "journey_boot", "manager_bgr555" }, false);
+    const pg_test = r.addTest(manager_tests, "src/manager/playground.zig", &.{ "battle", "duel", "journey", "journey_boot", "journey_content", "pause_menu", "s2_event_runtime", "war", "war_scenarios_data", "war_session" }, true);
+    pg_test.stack_size = 64 * 1024 * 1024;
+
     const campaign_test = b.step("test-campaign", "Run consolidated campaign and domain integration tests");
 
     // Primary native executable (headless diagnostics, journey runtime, war mode).
@@ -830,7 +850,8 @@ pub fn build(b: *std.Build) !void {
         "s2_roster_sites",
         "s2_campaign_graph",
     };
-    _ = r.addHostTool("compile-install", "Auto-detect Suikoden I & II sources across platforms and export campaigns", "suikoden-install", "src/compiler/install_main.zig", install_deps);
+    const install_exe = r.addHostTool("compile-install", "Auto-detect Suikoden I & II sources across platforms and export campaigns", "suikoden-install", "src/compiler/install_main.zig", install_deps);
+    b.step("build-install", "Install the suikoden-install CLI tool into zig-out/bin without running it").dependOn(&b.addInstallArtifact(install_exe, .{}).step);
     const install_tests = b.step("test-install", "Run unified installer CLI unit tests");
     _ = r.addTest(install_tests, "src/compiler/install_main.zig", install_deps, false);
     compiler_tests.dependOn(install_tests);

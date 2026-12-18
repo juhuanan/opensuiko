@@ -871,6 +871,8 @@ pub const State = struct {
 
     pub const startDuelById = modes.startDuelById;
     pub const startDuel = modes.startDuel;
+    pub const startS2Duel = modes.startS2Duel;
+    pub const startS2BattleBridge = @import("s2_battle_bridge.zig").begin;
     pub const chooseDuelCommand = modes.chooseDuelCommand;
     pub const tickDuel = modes.tickDuel;
     pub const startEnding = modes.startEnding;
