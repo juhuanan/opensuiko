@@ -57,6 +57,7 @@ const Scene = union(enum) {
     ending,
     dice,
     side_game,
+    s2_minigame,
     s2_naming,
     teleport,
     party_selection,
@@ -67,6 +68,7 @@ fn resolveScene(state: *const journey.State, title: pause.title.State) Scene {
     if (title.phase != .playing) return .title;
     if (state.dice_game != null) return .dice;
     if (state.side_game != null) return .side_game;
+    if (state.s2_minigame != null) return .s2_minigame;
     if (state.s2_naming != null) return .s2_naming;
     if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.party_selection != null) return .party_selection;
@@ -476,7 +478,7 @@ fn prepareSubRenderers(
 ) !void {
     switch (scene) {
         // Keep the retained field canvas current under field overlays.
-        .field, .side_game, .teleport => try prepareFieldCanvas(context, boot_state, state, res, collision),
+        .field, .side_game, .s2_minigame, .teleport => try prepareFieldCanvas(context, boot_state, state, res, collision),
         .war => if (state.active_war) |*active| try res.war_renderer.prepare(res.allocator, &active.session.engine, active.session.command_index, context),
         .battle => battle_view.prepare(context, state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect),
         else => {},
@@ -506,6 +508,19 @@ fn drawTeleportOverlay(context: *const ui.Context, session: anytype) void {
         context.numberText("{s}{s}", .{ if (row == session.state.row) "> " else "  ", session.viki.destinations[index].name }, 126, 104 + @as(i32, @intCast(row)) * 28, 18, .ray_white);
     }
     context.text(if (destinations.len > catalogue.rows_per_page) "Left/Right: Page    Cancel: Return" else "Cancel: Return", 126, 379, 16, .gold);
+}
+
+fn drawS2MinigameOverlay(context: *const ui.Context, session: *const journey.s2_minigames.Session) void {
+    context.panel(70, 110, 500, 230);
+    context.text(session.title(), 96, 132, 22, .gold);
+    context.text(session.statusText(), 96, 178, 16, .ray_white);
+    context.numberText("Score: {d}", .{session.score}, 96, 224, 18, .sky_blue);
+    const hint: []const u8 = switch (session.phase) {
+        .intro => "Confirm: Start   Cancel: Leave",
+        .active => "Arrows/WASD + Confirm: Play   Cancel: Quit",
+        .result => "Confirm / Cancel: Return to field",
+    };
+    context.text(hint, 96, 294, 14, .light_gray);
 }
 
 fn drawS2NamingOverlay(context: *const ui.Context, prompt: journey.S2NamingPrompt) void {
@@ -767,6 +782,7 @@ fn drawActiveScene(
         },
         .dice => try drawDiceScene(context, boot_state, state, state.dice_game.?, res),
         .side_game => side_game_view.draw(context, state),
+        .s2_minigame => if (state.s2_minigame) |*session| drawS2MinigameOverlay(context, session),
         .s2_naming => if (state.s2_naming) |prompt| drawS2NamingOverlay(context, prompt),
         .teleport => {
             if (state.s2_teleport) |menu| {

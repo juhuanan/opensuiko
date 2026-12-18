@@ -24,6 +24,7 @@ pub const ModalOwner = enum {
     s2_naming,
     teleport,
     side_game,
+    s2_minigame,
     item_overload,
     pending_field_music,
     auto_travel,
@@ -38,6 +39,7 @@ pub fn modalOwner(state: *const journey.State, input: pause.Input) ModalOwner {
     if (state.s2_naming != null) return .s2_naming;
     if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.side_game != null) return .side_game;
+    if (state.s2_minigame != null) return .s2_minigame;
     if (state.item_overload != null) return .item_overload;
     if (state.pendingFieldMusic() != null) return .pending_field_music;
     if (state.auto_travel != null) return .auto_travel;
@@ -153,6 +155,27 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
         },
         .side_game => {
             try journey.side_games.tick(state, input);
+            state.elapsed_ticks +|= 1;
+            return .{};
+        },
+        .s2_minigame => {
+            if (state.s2_minigame) |*session| {
+                const done = session.tick(.{
+                    .direction = input.field.menu_direction orelse input.field.direction,
+                    .confirm = input.field.action,
+                    .cancel = input.field.cancel,
+                });
+                if (done) |res| {
+                    if (res.potch_reward > 0) {
+                        state.field_state.progress.money = @min(@as(u32, 999_999), state.field_state.progress.money +| res.potch_reward);
+                    }
+                    if (state.s2_vm) |*vm| {
+                        vm.last_choice = if (res.won) 0 else 1;
+                    }
+                    state.s2_minigame = null;
+                    state.syncProgressFromField();
+                }
+            }
             state.elapsed_ticks +|= 1;
             return .{};
         },
@@ -610,6 +633,19 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
         },
         .dice => {
             state.menu.notify("Tai Ho's Chinchirorin: roll 4-5-6 to win triple potch.");
+            return .none;
+        },
+        .cook_off, .dance, .fishing, .whack_a_mole, .rope_climb => {
+            const kind: journey.s2_minigames.Kind = switch (svc.kind) {
+                .cook_off => .cook_off,
+                .dance => .dance,
+                .fishing => .fishing,
+                .whack_a_mole => .whack_a_mole,
+                .rope_climb => .rope_climb,
+                else => unreachable,
+            };
+            const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)) ^ @as(u32, svc.id));
+            state.s2_minigame = journey.s2_minigames.Session.init(kind, @truncate(svc.id), seed);
             return .none;
         },
     }

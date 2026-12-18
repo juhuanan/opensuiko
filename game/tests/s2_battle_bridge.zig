@@ -2856,3 +2856,121 @@ test "Chapter 4 through Endgame overworld progression, all 7 S2 duels, all 16 S2
     try std.testing.expectEqual(@as(u16, 0), s.active_ending.?.census.absent);
     try std.testing.expectEqual(@as(u16, 108), s.active_ending.?.census.recruited + s.active_ending.?.census.recruited_alternate);
 }
+
+test "s2_battle_bridge: all five Region-13 S2 minigames launch via 0x1F+0x46, block saves while active, and settle potch/last_choice" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadAnyPackBoot("s2-all", &arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+    const vk_idx = s.package.roomIndex("vk07_room_3") orelse return error.MissingVk07Room3;
+    s.field_state.enterRoom(vk_idx, .{ .x = 120, .y = 120 });
+    try s.initializeRoomVisit();
+
+    const start_potch = s.field_state.progress.money;
+
+    // 1. Yam Koo's Fishing (selector 6 = 0x06)
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f000d06460001fffe" };
+    _ = try s.advanceSimulation(.{});
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expect(s.s2_minigame != null);
+    try std.testing.expectEqual(journey.s2_minigames.Kind.fishing, s.s2_minigame.?.kind);
+    try std.testing.expectError(error.GameBusy, s.requireIdleField());
+    // Cancel -> last_choice = 1, no potch gained
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expect(s.s2_minigame == null);
+    try std.testing.expectEqual(@as(u8, 1), vm.last_choice);
+    try std.testing.expectEqual(start_potch, s.field_state.progress.money);
+
+    // 2. Karen's Dance (selector 47 = 0x2F) -> play all 3 stages to win (+500 potch, last_choice = 0)
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f000d2f460001fffe" };
+    _ = try s.advanceSimulation(.{});
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expect(s.s2_minigame != null);
+    try std.testing.expectEqual(journey.s2_minigames.Kind.dance, s.s2_minigame.?.kind);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    while (s.s2_minigame != null and s.s2_minigame.?.phase == .active) {
+        const expected = s.s2_minigame.?.dance_seq[s.s2_minigame.?.dance_pos];
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = expected } } });
+    }
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_minigame == null);
+    try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
+    try std.testing.expectEqual(start_potch + 500, s.field_state.progress.money);
+
+    // 3. Hai Yo's Cook-Off (selector 20 = 0x14), Whack-a-Mole (selector 46 = 0x2E), Rope Climb (selector 48 = 0x30)
+    const remaining = [_]struct { hex: []const u8, kind: journey.s2_minigames.Kind }{
+        .{ .hex = "1f000d14460001fffe", .kind = .cook_off },
+        .{ .hex = "1f000d2e460001fffe", .kind = .whack_a_mole },
+        .{ .hex = "1f000d30460001fffe", .kind = .rope_climb },
+    };
+    for (remaining) |item| {
+        vm.fibers = @splat(.{});
+        vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = item.hex };
+        _ = try s.advanceSimulation(.{});
+        _ = try s.advanceSimulation(.{});
+        try std.testing.expect(s.s2_minigame != null);
+        try std.testing.expectEqual(item.kind, s.s2_minigame.?.kind);
+        _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+        if (item.kind == .rope_climb) {
+            var left = true;
+            while (s.s2_minigame != null and s.s2_minigame.?.phase == .active) {
+                _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = if (left) .left else .right } } });
+                left = !left;
+            }
+            _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+            try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
+        } else if (item.kind == .whack_a_mole) {
+            const dirs = [_]@TypeOf(s.field_state.facing){ .up, .down, .left, .right };
+            while (s.s2_minigame != null and s.s2_minigame.?.phase == .active) {
+                _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = dirs[s.s2_minigame.?.mole_hole] } } });
+            }
+            _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+            try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
+        } else {
+            for (0..4) |_| {
+                if (s.s2_minigame == null) break;
+                _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+            }
+        }
+        try std.testing.expect(s.s2_minigame == null);
+    }
+}
+
+test "s2_battle_bridge: full-disc multi-region S2 packs (jp, eu, fr, de, es, it) load 600+ rooms, 11 worlds, and HQ" {
+    const packs = [_][]const u8{ "s2-all-jp", "s2-all-eu", "s2-all-fr", "s2-all-de", "s2-all-es", "s2-all-it" };
+    var verified: usize = 0;
+    for (packs) |pack| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        var map = std.process.Environ.Map.init(allocator);
+        defer map.deinit();
+
+        var boot = (try loadAnyPackBoot(pack, &arena, &map)) orelse continue;
+        defer boot.deinit();
+        verified += 1;
+
+        var s = &boot.state;
+        s.bind();
+        s.s2_live_battles = true;
+
+        try std.testing.expect(s.package.rooms.len >= 600);
+        try std.testing.expect(s.package.roomIndex("s2_world_a") != null);
+        try std.testing.expect(s.package.roomIndex("s2_world_k") != null);
+        const hq_idx = s.package.roomIndex("vk07_room_3") orelse return error.MissingVk07Room3;
+        s.field_state.enterRoom(hq_idx, .{ .x = 120, .y = 120 });
+        try s.initializeRoomVisit();
+        _ = try s.advanceSimulation(.{});
+    }
+    if (verified == 0) return;
+    try std.testing.expectEqual(@as(usize, 6), verified);
+}

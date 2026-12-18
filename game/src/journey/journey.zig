@@ -18,6 +18,7 @@ const field_events = @import("field_events");
 pub const s2_event_runtime = @import("s2_event_runtime");
 pub const s2_merchants = @import("s2_merchants");
 pub const s2_item_catalogue = @import("s2_item_catalogue");
+pub const s2_minigames = @import("s2_minigames");
 pub const random_custody = @import("s2_random_custody.zig");
 pub const field_growth = @import("s2_field_growth.zig");
 pub const program_stage = @import("s2_program_stage.zig");
@@ -335,6 +336,7 @@ pub const State = struct {
     s2_item_catalogue: ?*const s2_item_catalogue.Packet = null,
     s2_teleport: ?S2TeleportMenu = null,
     s2_naming: ?S2NamingPrompt = null,
+    s2_minigame: ?s2_minigames.Session = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
     dice_game: ?dice.Active = null,
@@ -597,7 +599,7 @@ pub const State = struct {
         const world = &self.field_state;
         if (self.mode != .field or self.dice_game != null or self.side_game != null or
             self.teleport_session != null or self.s2_teleport != null or self.s2_naming != null or
-            self.party_selection != null or self.item_overload != null or
+            self.s2_minigame != null or self.party_selection != null or self.item_overload != null or
             self.auto_travel != null or world.auto_route_id != null or world.remaining != 0 or
             world.dialogue != null or world.rest_ticks != 0) return error.GameBusy;
     }

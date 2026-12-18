@@ -324,6 +324,7 @@ pub fn build(b: *std.Build) !void {
         .{ "s2_field_isa", "src/content/s2_field_isa/s2_opcode_walk.zig", &.{} },
         .{ "s2_program_args", "src/content/s2_program_args.zig", &.{"s2_field_isa"} },
         .{ "s2_event_runtime", "src/s2_event_runtime.zig", &.{ "s2_actor_names", "s2_roster", "field", "validation", "zon_load", "s2_program_args" } },
+        .{ "s2_minigames", "src/s2_minigames.zig", &.{"field"} },
         .{ "s2_stage_exchange", "src/content/s2_stage_exchange.zig", &.{ "field", "s2_campaign_graph", "s2_event_runtime", "s2_program_args" } },
         .{ "field_audio", "src/field/field_audio.zig", &.{"zon_load"} },
         .{ "field_presentation", "src/field/field_presentation.zig", &.{ "field", "field_dialogue" } },
@@ -409,7 +410,7 @@ pub fn build(b: *std.Build) !void {
         .{ "dice_result", "src/dice/dice_result.zig", &.{ "hq", "field_dialogue", "dice_presentation", "dice_entry" } },
         .{ "field_dialogue_view", "src/field/field_dialogue_view.zig", &.{ "validation", "zon_load", "field", "field_dialogue", "ui_font", "field_presentation" } },
         .{ "party_selector_view", "src/party_selector_view.zig", &.{ "field", "party_session", "battle", "field_presentation" } },
-        .{ "journey", "src/journey/journey.zig", &.{ "s2_field_frame_random", "s2_level_growth", "s2_stage_exchange", "s2_party_in_worker", "s2_start_party", "s2_roster", "s2_merchants", "s2_item_catalogue", "character", "campaign_state", "hq_state", "hq", "new_game", "s2_event_runtime", "field", "field_events", "field_dialogue", "field_presentation", "field_dialogue_view", "party_selector_view", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "dice_entry", "dice_result", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
+        .{ "journey", "src/journey/journey.zig", &.{ "s2_field_frame_random", "s2_level_growth", "s2_stage_exchange", "s2_party_in_worker", "s2_start_party", "s2_roster", "s2_merchants", "s2_item_catalogue", "s2_minigames", "character", "campaign_state", "hq_state", "hq", "new_game", "s2_event_runtime", "field", "field_events", "field_dialogue", "field_presentation", "field_dialogue_view", "party_selector_view", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "dice_entry", "dice_result", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
         .{ "duel_presentation", "src/duel_presentation.zig", &.{ "field", "journey" } },
         .{ "journey_content", "src/journey/journey_content.zig", &.{ "new_game", "s2_start_party", "s2_stage_exchange", "s2_campaign_graph", "s2_roster", "s2_merchants", "s2_item_catalogue", "journey_manifest", "field_dialogue", "pause_menu", "field", "field_events", "s2_event_runtime", "battle", "journey", "journey_battle", "duel_presentation", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
         .{ "engine", "src/engine.zig", &.{"journey"} },
@@ -909,6 +910,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_tests, "src/compiler/s2_route_defaults.zig", &.{"s2_campaign_graph"}, false);
     _ = r.addTest(s2_tests, "src/journey/s2_random_custody.zig", &.{ "s2_field_frame_random", "s2_event_runtime", "s2_start_party", "battle" }, true);
     _ = r.addTest(s2_tests, "src/journey/s2_field_growth.zig", &.{ "s2_level_growth", "s2_event_runtime", "journey_roster", "s2_start_party", "battle" }, true);
+    _ = r.addTest(s2_tests, "src/s2_minigames.zig", &.{"field"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_level_growth.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_field_frame_random.zig", &.{"battle_rules"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_random_origin.zig", &.{}, false);

@@ -373,6 +373,11 @@ pub const ServiceKind = enum {
     teleport,
     ending,
     dice,
+    cook_off,
+    dance,
+    fishing,
+    whack_a_mole,
+    rope_climb,
 };
 
 pub fn region13ServiceKind(selector: u8) ?ServiceKind {
@@ -382,13 +387,15 @@ pub fn region13ServiceKind(selector: u8) ?ServiceKind {
         2 => .tablet,
         3 => .window_styles,
         4 => .sound_themes,
-        5, 29, 39 => .party_change,
+        5, 26, 29, 39, 49 => .party_change,
+        6 => .fishing,
         7, 8 => .item_shop,
         9, 10, 37 => .blacksmith,
         11, 12, 36 => .appraisal,
         13, 14, 35 => .rune_master,
         15, 16, 19 => .inn,
         17 => .library,
+        20 => .cook_off,
         24 => .bathhouse,
         25 => .music_player,
         31, 32 => .trading_post,
@@ -396,6 +403,9 @@ pub fn region13ServiceKind(selector: u8) ?ServiceKind {
         34 => .hq_shop,
         38 => .teleport,
         44, 45 => .save_point,
+        46 => .whack_a_mole,
+        47 => .dance,
+        48 => .rope_climb,
         else => null,
     };
 }
