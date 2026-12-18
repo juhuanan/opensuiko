@@ -67,7 +67,8 @@ pub const Config = struct {
     hero: Hero,
     story_defaults: enum { field_programs, none },
     pub fn isPcProfile(self: Config) bool {
-        return std.mem.eql(u8, self.schema, "suikoden-new-game/pc-1");
+        return std.mem.eql(u8, self.schema, "suikoden-new-game/pc-1") or
+            std.mem.eql(u8, self.schema, "suikoden-new-game/psp-1");
     }
 
     pub fn validate(self: Config, package: field.Package) !void {

@@ -14,6 +14,7 @@ const pc_s2_journey = @import("pc_s2_journey.zig");
 const ps1_release = @import("ps1_release.zig");
 const psp_iso = @import("psp_iso.zig");
 const psp_package = @import("psp_package.zig");
+const psp_s1_journey = @import("psp_s1_journey.zig");
 const psp_s2_journey = @import("psp_s2_journey.zig");
 const s2_campaign_export = @import("s2_campaign_export.zig");
 const s2_release = @import("s2_release.zig");
@@ -270,7 +271,7 @@ pub fn main(init: std.process.Init) !void {
                 var iso = try psp_iso.PspIso.open(init.io, arena, init.environ_map, src_path);
                 defer iso.close(init.io);
                 if (opts.game != null and opts.game.? == .s1) {
-                    const summary = try psp_package.compilePackage(init.io, init.gpa, &iso, out_path, .{});
+                    const summary = try psp_s1_journey.exportS1JourneyPackage(init.io, init.gpa, &iso, out_path, opts.scope);
                     return writeStdout(init.io, try zon.stringifyAlloc(arena, summary));
                 }
                 const summary = try psp_s2_journey.exportS2JourneyPackage(init.io, init.gpa, &iso, out_path, opts.scope);
@@ -294,7 +295,7 @@ pub fn main(init: std.process.Init) !void {
                 var out_dir = try openCandidateDir(init.io, arena, out_path);
                 defer out_dir.close(init.io);
                 const full_world = std.mem.eql(u8, opts.scope, "all");
-                const summary = try pc_package.compilePackage(init.io, init.gpa, &iso, out_dir, full_world, opts.opening_movie);
+                const summary = try pc_package.compilePackage(init.io, arena, &iso, out_dir, full_world, opts.opening_movie);
                 return writeStdout(init.io, try zon.stringifyAlloc(arena, summary));
             },
             .ps1_s1 => {
@@ -310,7 +311,7 @@ pub fn main(init: std.process.Init) !void {
                 _ = try openCandidateDir(init.io, arena, out_path);
                 const msg = try std.fmt.allocPrint(
                     arena,
-                    "Sega Saturn Suikoden I ({s} / {s}) uses the Saturn compiler:\n  make build ZIG_BUILD_ARGS='compile-saturn -- export-playable \"{s}\" \"{s}\"'\n",
+                    "Sega Saturn Suikoden I ({s} / {s}) uses the Saturn compiler:\n  make build ZIG_BUILD_ARGS='compile-saturn -- build-playable \"{s}\" \"{s}\"'\n",
                     .{ det.release_label, det.disc_id, src_path, out_path },
                 );
                 return writeStdout(init.io, msg);

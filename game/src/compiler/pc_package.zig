@@ -1545,7 +1545,14 @@ pub fn compilePackage(io: std.Io, allocator: std.mem.Allocator, iso: *pc_iso.PcI
                 pt.* = .{ ex_px, ey_px };
             }
             try room_dat_exits.append(allocator, pts);
-            try room_entrances.append(allocator, dat_room.entrances);
+            const entrances_copy = try allocator.alloc(pc_dat.EntranceRecord, dat_room.entrances.len);
+            for (dat_room.entrances, entrances_copy) |en, *dst| {
+                dst.* = en;
+                dst.target_path = try allocator.dupe(u8, en.target_path);
+                dst.entry_cells = try allocator.dupe([3]u16, en.entry_cells);
+                dst.return_cells = try allocator.dupe([3]u16, en.return_cells);
+            }
+            try room_entrances.append(allocator, entrances_copy);
             const default_bgm: u8 = if (std.mem.eql(u8, area.id_prefix, "gregcast"))
                 109
             else if (std.mem.eql(u8, area.id_prefix, "gregtown"))

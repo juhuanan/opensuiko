@@ -7,6 +7,7 @@ const psp_iso = @import("psp_iso.zig");
 const psp_mwo3 = @import("psp_mwo3.zig");
 const psp_package = @import("psp_package.zig");
 const psp_rooms = @import("psp_rooms.zig");
+const psp_s1_journey = @import("psp_s1_journey.zig");
 const psp_s2_graphics = @import("psp_s2_graphics.zig");
 const psp_s2_journey = @import("psp_s2_journey.zig");
 const psp_s2_rooms = @import("psp_s2_rooms.zig");
@@ -109,6 +110,9 @@ pub fn main(init: std.process.Init) !void {
     }
     if (std.mem.eql(u8, cmd, "extract-s2-rooms")) {
         return cmdExtract(init, arena, iso_path, out_path, .s2_rooms, extra_args);
+    }
+    if (std.mem.eql(u8, cmd, "export-s1-journey")) {
+        return cmdExtract(init, arena, iso_path, out_path, .s1_journey, extra_args);
     }
     if (std.mem.eql(u8, cmd, "export-s2-journey")) {
         return cmdExtract(init, arena, iso_path, out_path, .s2_journey, extra_args);
@@ -303,6 +307,7 @@ const Mode = enum {
     s2_rooms,
     s2_all,
     s2_package,
+    s1_journey,
     s2_journey,
     all,
 };
@@ -382,6 +387,25 @@ fn cmdExtract(
     if (mode == .s2_rooms) {
         const s = try psp_s2_rooms.exportS2Rooms(init.io, arena, &iso, out_dir, parseAreaFilter(extra));
         try w.print("s2-rooms: areas={d} rendered={d} PNGs\n", .{ s.areas_processed, s.rooms_rendered });
+        try w.flush();
+        return;
+    }
+    if (mode == .s1_journey) {
+        var scope_raw: []const u8 = "opening";
+        var ei: usize = 0;
+        while (ei < extra.len) : (ei += 1) {
+            if (std.mem.eql(u8, extra[ei], "--scope") and ei + 1 < extra.len) {
+                scope_raw = extra[ei + 1];
+                ei += 1;
+            } else if (std.mem.startsWith(u8, extra[ei], "--scope=")) {
+                scope_raw = extra[ei]["--scope=".len..];
+            }
+        }
+        const s = try psp_s1_journey.exportS1JourneyPackage(init.io, init.gpa, &iso, out_dir, scope_raw);
+        try w.print(
+            "s1-journey: release={s} scope={s} areas={d} rooms={d} npcs={d} vb6_inn_price={d}\n",
+            .{ s.release, s.scope, s.areas_exported, s.rooms_exported, s.total_npcs, s.vb6_inn_price },
+        );
         try w.flush();
         return;
     }

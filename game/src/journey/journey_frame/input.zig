@@ -39,7 +39,7 @@ pub const InputState = struct {
             const character = rl.getCharPressed();
             if (character == 0) break;
             if (!naming or character < 32) continue;
-            if (s2_naming) {
+            if (s2_naming or title_phase == .hero_name) {
                 if (character <= 0x10FFFF) {
                     const cp: u21 = @intCast(character);
                     if (std.unicode.utf8ValidCodepoint(cp)) {

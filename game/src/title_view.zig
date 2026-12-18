@@ -146,10 +146,11 @@ fn drawHeroNaming(state: title.State, context: *const ui.Context, hero_spin: ?rl
         );
     }
     context.window(212, 48, 224, 62);
-    var name_disp: [10]u8 = undefined;
-    @memcpy(name_disp[0..state.hero_name_len], state.hero_name_buf[0..state.hero_name_len]);
-    const show_cursor = (state.title_ticks / 18) % 2 == 0 and state.hero_name_len < title.max_hero_name;
-    var disp_len = state.hero_name_len;
+    var name_disp: [title.max_hero_name_bytes + 2]u8 = undefined;
+    const copy_len = @min(state.hero_name_len, title.max_hero_name_bytes);
+    @memcpy(name_disp[0..copy_len], state.hero_name_buf[0..copy_len]);
+    const show_cursor = (state.title_ticks / 18) % 2 == 0 and state.heroNameCharCount() < title.max_hero_name;
+    var disp_len = copy_len;
     if (show_cursor) {
         name_disp[disp_len] = '_';
         disp_len += 1;

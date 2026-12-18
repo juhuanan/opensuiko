@@ -404,7 +404,8 @@ pub fn defaultSaveDirectory(allocator: std.mem.Allocator, environment: *const st
 fn isPcSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir) bool {
     const bytes = directory.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes)) catch return false;
     defer allocator.free(bytes);
-    return std.mem.indexOf(u8, bytes, "\"suikoden-new-game/pc-1\"") != null;
+    return std.mem.indexOf(u8, bytes, "\"suikoden-new-game/pc-1\"") != null or
+        std.mem.indexOf(u8, bytes, "\"suikoden-new-game/psp-1\"") != null;
 }
 
 pub fn loadSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package) !new_game.Parsed {

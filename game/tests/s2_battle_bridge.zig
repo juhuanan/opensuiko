@@ -2974,3 +2974,33 @@ test "s2_battle_bridge: full-disc multi-region S2 packs (jp, eu, fr, de, es, it)
     if (verified == 0) return;
     try std.testing.expectEqual(@as(usize, 6), verified);
 }
+
+test "s2_battle_bridge: PSP S1 and Windows PC S1 packages boot into live Journey field loop and walk cleanly" {
+    const cases = [_]struct { pack: []const u8, min_rooms: usize, start_room: []const u8 }{
+        .{ .pack = "psp-s1-journey", .min_rooms = 40, .start_room = "vaa_room_2" },
+        .{ .pack = "pc-s1-jp-journey", .min_rooms = 30, .start_room = "gregcast_r0" },
+    };
+    var verified: usize = 0;
+    for (cases) |c| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        var map = std.process.Environ.Map.init(allocator);
+        defer map.deinit();
+
+        var boot = (try loadAnyPackBoot(c.pack, &arena, &map)) orelse continue;
+        defer boot.deinit();
+        verified += 1;
+
+        var s = &boot.state;
+        s.bind();
+        try std.testing.expect(s.package.rooms.len >= c.min_rooms);
+        try std.testing.expectEqualStrings(c.start_room, s.package.rooms[s.field_state.room].id);
+        const start_x = s.field_state.x;
+        for (0..12) |_| {
+            _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .direction = .right } } });
+        }
+        try std.testing.expect(s.field_state.x != start_x or s.field_state.facing == .right);
+    }
+    if (verified == 0) return;
+    try std.testing.expectEqual(@as(usize, 2), verified);
+}

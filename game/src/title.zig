@@ -1,3 +1,4 @@
+const std = @import("std");
 pub const native_names = @import("s2_title_name_input");
 const clear_data = @import("clear_data");
 const gallery = @import("gallery");
@@ -58,6 +59,12 @@ pub fn movieSpec(stage: MovieStage) MovieSpec {
     return movie_specs[@backingInt(stage)];
 }
 pub const max_hero_name = 8;
+pub const max_hero_name_bytes = 32;
+fn defaultHeroBuf() [max_hero_name_bytes]u8 {
+    var b: [max_hero_name_bytes]u8 = @splat(0);
+    @memcpy(b[0..3], "Tir");
+    return b;
+}
 pub const name_cols = 13;
 pub const name_rows = 7;
 pub const name_grid = [6][]const u8{
@@ -101,7 +108,7 @@ pub const State = struct {
     selection: usize = 1,
     slot: usize = 0,
     yes: bool = false,
-    hero_name_buf: [max_hero_name]u8 = .{ 'T', 'i', 'r', 0, 0, 0, 0, 0 },
+    hero_name_buf: [max_hero_name_bytes]u8 = defaultHeroBuf(),
     hero_name_len: usize = 3,
     default_hero_name: []const u8 = "Tir",
     // Present only for a loaded, source-qualified retail S2 name board.
@@ -140,10 +147,23 @@ pub const State = struct {
         return self.hero_name_buf[0..self.hero_name_len];
     }
 
+    pub fn heroNameCharCount(self: *const State) usize {
+        return std.unicode.utf8CountCodepoints(self.hero_name_buf[0..self.hero_name_len]) catch self.hero_name_len;
+    }
+
+    fn eraseLastHeroChar(self: *State) void {
+        if (self.hero_name_len == 0) return;
+        var pos = self.hero_name_len - 1;
+        while (pos > 0 and (self.hero_name_buf[pos] & 0xC0) == 0x80) : (pos -= 1) {}
+        self.hero_name_len = pos;
+    }
+
     pub fn setNamingDefault(self: *State, name: []const u8) void {
         self.default_hero_name = name;
-        @memcpy(self.hero_name_buf[0..name.len], name);
-        self.hero_name_len = name.len;
+        const n = @min(name.len, max_hero_name_bytes);
+        @memset(&self.hero_name_buf, 0);
+        if (n > 0) @memcpy(self.hero_name_buf[0..n], name[0..n]);
+        self.hero_name_len = n;
     }
 
     pub fn bootWithMovies() State {
@@ -352,8 +372,10 @@ pub const State = struct {
                 };
                 self.message = "";
                 const draft = self.s2_name.draft.toText() catch return .none;
-                self.hero_name_buf = draft.bytes;
-                self.hero_name_len = draft.len;
+                @memset(&self.hero_name_buf, 0);
+                const draft_n = @min(draft.len, max_hero_name_bytes);
+                @memcpy(self.hero_name_buf[0..draft_n], draft.bytes[0..draft_n]);
+                self.hero_name_len = draft_n;
                 if (change == .confirm_name) {
                     self.s2_prompt = .confirm_name;
                     self.yes = true;
@@ -400,19 +422,29 @@ pub const State = struct {
     }
 
     fn tickHeroName(self: *State, input: Input) Effect {
-        for (input.text) |ch| {
-            if (ch >= 32 and ch <= 126 and self.hero_name_len < max_hero_name) {
-                self.hero_name_buf[self.hero_name_len] = ch;
-                self.hero_name_len += 1;
+        var idx: usize = 0;
+        while (idx < input.text.len) {
+            const seq_len = std.unicode.utf8ByteSequenceLength(input.text[idx]) catch {
+                idx += 1;
+                continue;
+            };
+            if (idx + seq_len > input.text.len) break;
+            const slice = input.text[idx .. idx + seq_len];
+            idx += seq_len;
+            const cp = std.unicode.utf8Decode(slice) catch continue;
+            if (cp < 32 or cp == 127) continue;
+            if (self.heroNameCharCount() < max_hero_name and self.hero_name_len + seq_len <= max_hero_name_bytes) {
+                @memcpy(self.hero_name_buf[self.hero_name_len .. self.hero_name_len + seq_len], slice);
+                self.hero_name_len += seq_len;
             }
         }
         if (input.erase and self.hero_name_len > 0) {
-            self.hero_name_len -= 1;
+            self.eraseLastHeroChar();
             return .none;
         }
         if (input.cancel) {
             if (self.hero_name_len > 0) {
-                self.hero_name_len -= 1;
+                self.eraseLastHeroChar();
             } else {
                 self.phase = .title;
             }
@@ -433,7 +465,7 @@ pub const State = struct {
         if (!input.confirm) return .none;
         if (self.name_cursor_row == 6) {
             if (self.name_cursor_col < 6) {
-                if (self.hero_name_len > 0) self.hero_name_len -= 1;
+                self.eraseLastHeroChar();
                 return .none;
             }
             if (self.hero_name_len == 0) self.setNamingDefault(self.default_hero_name);
@@ -441,10 +473,10 @@ pub const State = struct {
             return .start_opening;
         }
         const ch = name_grid[self.name_cursor_row][self.name_cursor_col];
-        if (ch != ' ' and self.hero_name_len < max_hero_name) {
+        if (ch != ' ' and self.heroNameCharCount() < max_hero_name and self.hero_name_len < max_hero_name_bytes) {
             self.hero_name_buf[self.hero_name_len] = ch;
             self.hero_name_len += 1;
-            if (self.hero_name_len == max_hero_name) {
+            if (self.heroNameCharCount() == max_hero_name) {
                 self.name_cursor_row = 6;
                 self.name_cursor_col = 6;
             }
@@ -458,7 +490,6 @@ pub const State = struct {
 };
 
 test "title gallery stays hidden by default and unlocks 4th menu item on clear data" {
-    const std = @import("std");
     // Default 3-item menu: index 2 is Quit.
     var classic: State = .{ .selection = 2 };
     try std.testing.expectEqual(Effect.quit, classic.tick(.{ .confirm = true }));
@@ -485,7 +516,6 @@ test "title gallery stays hidden by default and unlocks 4th menu item on clear d
 }
 
 test "retail S2 opening uses its own last frame and waits for a draw" {
-    const std = @import("std");
     var s2 = State{ .phase = .movie, .movie_stage = .opening, .s2_opening_media = true };
     try std.testing.expectEqualStrings("s2-opening", s2.currentMovie().id);
     try std.testing.expect(!s2.finishS2OpeningPresentation(2376)); // too early
@@ -507,7 +537,6 @@ test "retail S2 opening uses its own last frame and waits for a draw" {
 }
 
 test "S2 import_save accepts Yes only when S1 Clear Data is available" {
-    const std = @import("std");
     const dummy_profile = native_names.Profile{
         .rows = @splat(@splat(0)),
         .widths = native_names.widths,
@@ -541,4 +570,26 @@ test "S2 import_save accepts Yes only when S1 Clear Data is available" {
     try std.testing.expectEqual(Effect.start_opening, ready_state.tick(.{ .confirm = true }));
     try std.testing.expect(ready_state.s1_import_requested);
     try std.testing.expectEqual(@as(@TypeOf(ready_state.phase), .playing), ready_state.phase);
+}
+
+test "title hero_name supports multi-byte UTF-8 Japanese names up to 8 codepoints with codepoint-safe erase" {
+    var st = State{ .opening_context = true, .phase = .hero_name, .hero_name_len = 0 };
+    _ = st.tick(.{ .text = "ぼっちゃん" });
+    try std.testing.expectEqualStrings("ぼっちゃん", st.heroName());
+    try std.testing.expectEqual(@as(usize, 5), st.heroNameCharCount());
+    try std.testing.expect(std.unicode.utf8ValidateSlice(st.heroName()));
+
+    // Erase deletes one full 3-byte codepoint ("ん"), leaving valid UTF-8.
+    _ = st.tick(.{ .erase = true });
+    try std.testing.expectEqualStrings("ぼっちゃ", st.heroName());
+    try std.testing.expectEqual(@as(usize, 4), st.heroNameCharCount());
+    try std.testing.expect(std.unicode.utf8ValidateSlice(st.heroName()));
+
+    // Enforces 8 codepoint cap even when UTF-8 spans 24 bytes (beyond old 8-byte cap).
+    st.hero_name_len = 0;
+    _ = st.tick(.{ .text = "ティルマクドールあ" });
+    try std.testing.expectEqualStrings("ティルマクドール", st.heroName());
+    try std.testing.expectEqual(@as(usize, 8), st.heroNameCharCount());
+    try std.testing.expectEqual(@as(usize, 24), st.heroName().len);
+    try std.testing.expectEqual(Effect.start_opening, st.tick(.{ .confirm = true }));
 }
