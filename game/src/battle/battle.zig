@@ -26,6 +26,7 @@ pub const actor_program = @import("battle_actor_program.zig");
 pub const layout = @import("battle_layout.zig");
 pub const drops = @import("battle_drops.zig");
 pub const spell_scene = @import("battle_spell_scene.zig");
+pub const script = @import("battle_script.zig");
 pub const presentation = @import("battle_presentation.zig");
 pub const world_art = @import("battle_world_art.zig");
 pub const systems = @import("battle_rules");
@@ -241,6 +242,7 @@ pub const State = struct {
     reward_levels: [6]u8 = @splat(1),
     released_enemies: bool = false,
     bribed_enemies: bool = false,
+    script: script.Runner = .{},
 
     pub fn init(content: Content, rules: field.items.Rules, members: []Member, seed: u64) !State {
         try content.validate();

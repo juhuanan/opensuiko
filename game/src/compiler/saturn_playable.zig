@@ -451,6 +451,45 @@ pub fn buildPlayablePack(
     var mura_a1_size: u32 = 0;
     var mura_a1_lba: u32 = 0;
 
+    const SaturnEntityScript = struct {
+        x: i32 = 0,
+        y: i32 = 0,
+        flags: u16 = 0,
+        predicate_hex: []const u8 = "",
+        init_hex: []const u8 = "",
+        talk_hex: []const u8 = "",
+        step_hex: []const u8 = "",
+    };
+    const SaturnRoomScripts = struct {
+        room_id: []const u8,
+        area_stem: []const u8 = "",
+        room_slot: u16 = 0,
+        dialogue_lines: []const []const u8 = &.{},
+        entities: []const SaturnEntityScript = &.{},
+    };
+    const HexHelper = struct {
+        fn sliceHex(alloc: std.mem.Allocator, blob: []const u8, maybe_off: ?u32) ![]const u8 {
+            const off = maybe_off orelse return "";
+            if (off >= blob.len) return "";
+            const start: usize = @intCast(off);
+            const max_len: usize = @min(blob.len - start, 96);
+            var end: usize = 0;
+            while (end < max_len) : (end += 1) {
+                if (blob[start + end] == 0xFD) {
+                    end += 1;
+                    break;
+                }
+            }
+            if (end == 0) return "";
+            const hex = try alloc.alloc(u8, end * 2);
+            for (blob[start .. start + end], 0..) |byte, idx| {
+                hex[idx * 2 ..][0..2].* = std.fmt.bytesToHex([_]u8{byte}, .lower);
+            }
+            return hex;
+        }
+    };
+    var saturn_story_rooms: std.ArrayList(SaturnRoomScripts) = .empty;
+
     // Track per-area first room index and per-sub-area room ranges for exit wiring.
     const SubRange = struct { area_index: usize, start: usize, end: usize };
     var sub_ranges: std.ArrayList(SubRange) = .empty;
@@ -549,11 +588,26 @@ pub fn buildPlayablePack(
                             }
                         }
 
+                        var story_ents: std.ArrayList(SaturnEntityScript) = .empty;
                         var dlg_cursor: usize = 0;
                         for (fr.entities, 0..) |ent, ei| {
+                            const ex_all: i32 = @as(i32, ent.x) * 8;
+                            const ey_all: i32 = @as(i32, ent.y) * 8;
+                            if (story_ents.items.len < 32 and ex_all >= 0 and ex_all < rw and ey_all >= 0 and ey_all < rh and
+                                (ent.init_script_off != null or ent.talk_script_off != null or ent.step_script_off != null))
+                            {
+                                try story_ents.append(allocator, .{
+                                    .x = ex_all,
+                                    .y = ey_all,
+                                    .flags = ent.flags,
+                                    .init_hex = try HexHelper.sliceHex(allocator, m1, ent.init_script_off),
+                                    .talk_hex = try HexHelper.sliceHex(allocator, m1, ent.talk_script_off),
+                                    .step_hex = try HexHelper.sliceHex(allocator, m1, ent.step_script_off),
+                                });
+                            }
                             if (npc_list.items.len >= 32) break;
-                            const ex: i32 = @as(i32, ent.x) * 8;
-                            const ey: i32 = @as(i32, ent.y) * 8;
+                            const ex: i32 = ex_all;
+                            const ey: i32 = ey_all;
                             if (ex < 0 or ex >= rw or ey < 0 or ey >= rh) continue;
 
                             const svc_kind = if (ent.talk_script_off) |toff| detectEntityService(m1, toff) else null;
@@ -586,6 +640,15 @@ pub fn buildPlayablePack(
                                 .x = ex,
                                 .y = ey,
                                 .pages = try pages.toOwnedSlice(allocator),
+                            });
+                        }
+                        if (story_ents.items.len > 0 or dlg_sanitized.items.len > 0) {
+                            try saturn_story_rooms.append(allocator, .{
+                                .room_id = room_id,
+                                .area_stem = try std.fmt.allocPrint(allocator, "sat_{s}_s{d:0>2}", .{ area_label, b.sub_index }),
+                                .room_slot = hdr.room_index,
+                                .dialogue_lines = try dlg_sanitized.toOwnedSlice(allocator),
+                                .entities = try story_ents.toOwnedSlice(allocator),
                             });
                         }
                         break;
@@ -1470,6 +1533,15 @@ pub fn buildPlayablePack(
     });
     defer allocator.free(movies_bytes);
     try video_dir.writeFile(io, .{ .sub_path = "movies.zon", .data = movies_bytes });
+
+    // 9. Emit Saturn S1 Story Events (`s1_story_events.zon`) from MURA_*1.BIN entity scripts.
+    const saturn_story_zon = try zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden1-story-events/1",
+        .platform = "saturn_s1",
+        .rooms = saturn_story_rooms.items,
+    });
+    defer allocator.free(saturn_story_zon);
+    try out_dir.writeFile(io, .{ .sub_path = "s1_story_events.zon", .data = saturn_story_zon });
 
     return .{
         .rooms = room_zons.len,

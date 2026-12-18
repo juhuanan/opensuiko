@@ -254,10 +254,48 @@ const SourceDoor = struct {
     spawn_y: i32,
 };
 
+const EntityScriptZon = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    flags: u16 = 0,
+    predicate_hex: []const u8 = "",
+    init_hex: []const u8 = "",
+    talk_hex: []const u8 = "",
+    step_hex: []const u8 = "",
+};
+
+const RoomScriptsZon = struct {
+    room_id: []const u8,
+    area_stem: []const u8 = "",
+    room_slot: u16 = 0,
+    dialogue_lines: []const []const u8 = &.{},
+    entities: []const EntityScriptZon = &.{},
+};
+
 const AreaExtract = struct {
     npcs: []Npc,
     doors: []SourceDoor,
+    scripts: []EntityScriptZon,
 };
+
+fn sliceScriptHex(allocator: std.mem.Allocator, sec1: []const u8, off: u32) ![]const u8 {
+    if (off == 0 or off >= sec1.len) return "";
+    const start: usize = @intCast(off);
+    const max_len: usize = @min(sec1.len - start, 96);
+    var end: usize = 0;
+    while (end < max_len) : (end += 1) {
+        if (sec1[start + end] == 0xFD) {
+            end += 1;
+            break;
+        }
+    }
+    if (end == 0) return "";
+    const hex = try allocator.alloc(u8, end * 2);
+    for (sec1[start .. start + end], 0..) |b, i| {
+        hex[i * 2 ..][0..2].* = std.fmt.bytesToHex([_]u8{b}, .lower);
+    }
+    return hex;
+}
 
 /// Scan a `VILLAGE_WORK` script prefix for a clean S1 `0x03 <room_id> <hx> <hy> 0xFD`
 /// door transition instruction (identical opcode to PS1 Suikoden I).
@@ -289,17 +327,18 @@ fn extractAreaRoomData(
 ) !AreaExtract {
     var npcs: std.ArrayList(Npc) = .empty;
     var doors: std.ArrayList(SourceDoor) = .empty;
-    if (sec1.len < 32) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator) };
+    var scripts: std.ArrayList(EntityScriptZon) = .empty;
+    if (sec1.len < 32) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator), .scripts = try scripts.toOwnedSlice(allocator) };
 
     const ev_off = std.mem.readInt(u32, sec1[2 * 4 ..][0..4], .little);
-    if (ev_off == 0 or ev_off + 16 > sec1.len) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator) };
+    if (ev_off == 0 or ev_off + 16 > sec1.len) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator), .scripts = try scripts.toOwnedSlice(allocator) };
 
     const rec_off: usize = @as(usize, ev_off) + room_slot * 16;
-    if (rec_off + 16 > sec1.len) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator) };
+    if (rec_off + 16 > sec1.len) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator), .scripts = try scripts.toOwnedSlice(allocator) };
 
     const entities_off = std.mem.readInt(u32, sec1[rec_off..][0..4], .little);
     const actor_count = sec1[rec_off + 4];
-    if (entities_off == 0 or actor_count == 0) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator) };
+    if (entities_off == 0 or actor_count == 0) return .{ .npcs = try npcs.toOwnedSlice(allocator), .doors = try doors.toOwnedSlice(allocator), .scripts = try scripts.toOwnedSlice(allocator) };
 
     var line_cursor: usize = 0;
     for (0..@min(@as(usize, actor_count), 64)) |ai| {
@@ -307,11 +346,24 @@ fn extractAreaRoomData(
         if (aoff + psp_rooms.actor_stride > sec1.len) break;
         const hx = std.mem.readInt(i16, sec1[aoff..][0..2], .little);
         const hy = std.mem.readInt(i16, sec1[aoff + 2 ..][0..2], .little);
+        const flags = std.mem.readInt(u16, sec1[aoff + 6 ..][0..2], .little);
+        const step_off = std.mem.readInt(u32, sec1[aoff + 12 ..][0..4], .little);
         const init_off = std.mem.readInt(u32, sec1[aoff + 16 ..][0..4], .little);
         const talk_off = std.mem.readInt(u32, sec1[aoff + 20 ..][0..4], .little);
         const px: i32 = @as(i32, hx) * 8;
         const py: i32 = @as(i32, hy) * 8;
         if (px < 16 or py < 16 or px > width_px - 24 or py > height_px - 24) continue;
+
+        if (scripts.items.len < 32 and (init_off != 0 or talk_off != 0 or step_off != 0)) {
+            try scripts.append(allocator, .{
+                .x = px,
+                .y = py,
+                .flags = flags,
+                .init_hex = try sliceScriptHex(allocator, sec1, init_off),
+                .talk_hex = try sliceScriptHex(allocator, sec1, talk_off),
+                .step_hex = try sliceScriptHex(allocator, sec1, step_off),
+            });
+        }
 
         const door_hit = (if (talk_off != 0 and talk_off < sec1.len) scanSourceDoor(sec1[talk_off..]) else null) orelse
             (if (init_off != 0 and init_off < sec1.len) scanSourceDoor(sec1[init_off..]) else null);
@@ -353,6 +405,7 @@ fn extractAreaRoomData(
     return .{
         .npcs = try npcs.toOwnedSlice(allocator),
         .doors = try doors.toOwnedSlice(allocator),
+        .scripts = try scripts.toOwnedSlice(allocator),
     };
 }
 
@@ -455,6 +508,7 @@ pub fn exportS1JourneyPackage(
         stem: []const u8,
         chunk_idx: usize,
         doors: []const SourceDoor,
+        story_room: RoomScriptsZon,
     };
     var built: std.ArrayList(BuiltRoom) = .empty;
     var areas_exported: usize = 0;
@@ -503,10 +557,25 @@ pub fn exportS1JourneyPackage(
             const extracted = try extractAreaRoomData(arena, sec1, area_lines, idx, width_px, height_px, stem, npc_frame);
             total_npcs += extracted.npcs.len;
 
+            var room_dlgs: std.ArrayList([]const u8) = .empty;
+            for (area_lines) |ln| {
+                if (room_dlgs.items.len >= 32) break;
+                const trimmed = std.mem.trim(u8, ln, " \t\r\n");
+                if (trimmed.len > 0 and trimmed.len <= 200 and std.unicode.utf8ValidateSlice(trimmed)) {
+                    try room_dlgs.append(arena, trimmed);
+                }
+            }
             try built.append(arena, .{
                 .stem = stem,
                 .chunk_idx = idx,
                 .doors = extracted.doors,
+                .story_room = .{
+                    .room_id = room_id,
+                    .area_stem = stem,
+                    .room_slot = @intCast(idx),
+                    .dialogue_lines = try room_dlgs.toOwnedSlice(arena),
+                    .entities = extracted.scripts,
+                },
                 .zon = .{
                     .id = room_id,
                     .title = try std.fmt.allocPrint(arena, "{s} #{d}", .{ areaTitle(stem), idx }),
@@ -593,6 +662,15 @@ pub fn exportS1JourneyPackage(
         .{ .direction = .left, .idle_frame = 1, .frames = &hero_frames },
         .{ .direction = .right, .idle_frame = 1, .frames = &hero_frames },
     };
+    const story_rooms = try arena.alloc(RoomScriptsZon, built.items.len);
+    for (built.items, story_rooms) |br, *dst| dst.* = br.story_room;
+    const s1_story_zon = try zon.stringifyAlloc(arena, .{
+        .schema = "suikoden1-story-events/1",
+        .platform = "psp_s1",
+        .rooms = story_rooms,
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "s1_story_events.zon", .data = s1_story_zon });
+
     const room_zon = try zon.stringifyAlloc(arena, .{
         .schema = "suikoden-room/18",
         .atlas = "atlas.png",

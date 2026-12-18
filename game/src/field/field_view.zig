@@ -36,7 +36,12 @@ pub fn drawEffect(effect: field.area_effect.Effect, half_shader: ?rl.Shader) voi
 }
 
 fn sprite(atlas: rl.Texture2D, rect: field.Rect, x: f32, y: f32) void {
-    rl.drawTextureRec(atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = @round(x), .y = @round(y) }, .white);
+    spriteTinted(atlas, rect, x, y, .white, false);
+}
+
+fn spriteTinted(atlas: rl.Texture2D, rect: field.Rect, x: f32, y: f32, tint: rl.Color, flip_x: bool) void {
+    const src_w: f32 = if (flip_x) -@as(f32, @floatFromInt(rect.w)) else @as(f32, @floatFromInt(rect.w));
+    rl.drawTextureRec(atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = src_w, .height = @floatFromInt(rect.h) }, .{ .x = @round(x), .y = @round(y) }, tint);
 }
 
 pub const ActorEffectPart = struct {
@@ -58,6 +63,8 @@ pub const ExtraSprite = struct {
     effect: ?ActorEffect = null,
     show_body: bool = true,
     native_slot: ?u8 = null,
+    tint: rl.Color = .white,
+    flip_x: bool = false,
 
     fn tie(a: ExtraSprite) u16 {
         return if (a.native_slot) |slot| 256 - @as(u16, slot) else 0;
@@ -132,7 +139,7 @@ fn drawActor(actor: ExtraSprite, shadow_shader: ?rl.Shader) void {
         rl.endShaderMode();
     }
     if (actor.effect) |effect| drawActorEffect(effect);
-    if (actor.show_body) sprite(actor.atlas, actor.rect, actor.x, actor.y);
+    if (actor.show_body) spriteTinted(actor.atlas, actor.rect, actor.x, actor.y, actor.tint, actor.flip_x);
 }
 
 pub const WheelLayer = struct {

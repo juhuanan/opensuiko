@@ -50,6 +50,7 @@ pub fn crossingState(state: *const journey.State) ?world.State {
 
 const Scene = union(enum) {
     title,
+    movie,
     field,
     battle,
     duel,
@@ -66,6 +67,7 @@ const Scene = union(enum) {
 
 fn resolveScene(state: *const journey.State, title: pause.title.State) Scene {
     if (title.phase != .playing) return .title;
+    if (state.active_movie != null) return .movie;
     if (state.dice_game != null) return .dice;
     if (state.side_game != null) return .side_game;
     if (state.s2_minigame != null) return .s2_minigame;
@@ -376,15 +378,19 @@ fn prepareFieldCanvas(
             if (extra_count >= extras.len) return error.S2ActorDrawCapacity;
             const frame = actor.sprite;
             const ax = actor.x - crop_x;
+            const pose_y_bias: i32 = if (actor.pose_mode == 2) -@as(i32, actor.pose_val & 3) else 0;
+            const layer_bias: f32 = @as(f32, @floatFromInt(@as(i32, actor.layer_priority) * 64));
             extras[extra_count] = .{
                 .atlas = res.atlas,
                 .rect = if (frame) |f| f.rect else .{ .x = 0, .y = 0, .w = 0, .h = 0 },
                 .x = camera.x + @as(f32, @floatFromInt(ax - if (frame) |f| f.anchor_x else 0)),
-                .y = camera.y + @as(f32, @floatFromInt(actor.y - if (frame) |f| f.anchor_y else 0)),
-                .depth = @as(f32, @floatFromInt(if (frame == null) effect.?.ground_y else vm.actorGroundY(actor))) / 8.0,
+                .y = camera.y + @as(f32, @floatFromInt(actor.y + pose_y_bias - if (frame) |f| f.anchor_y else 0)),
+                .depth = @as(f32, @floatFromInt(if (frame == null) effect.?.ground_y else vm.actorGroundY(actor))) / 8.0 + layer_bias,
                 .effect = effect,
                 .show_body = frame != null,
                 .native_slot = if (native_scene) @intCast(slot) else null,
+                .tint = .{ .r = actor.tint_rgb[0], .g = actor.tint_rgb[1], .b = actor.tint_rgb[2], .a = 255 },
+                .flip_x = actor.pose_mode == 1 or (actor.pose_mode == 2 and (actor.pose_val & 1) != 0) or actor.emote_mirrored,
             };
             extra_count += 1;
         }
@@ -403,7 +409,44 @@ fn prepareFieldCanvas(
     defer rl.endTextureMode();
     const hero_visible = if (state.field_event) |active| (if (active.session.instance) |instance| instance.heroVisible(active.binding.content) else true) else true;
     field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible and native_hero_visible, hero_effect, native_scene, wheel_layer, res.wheel_shadow_shader);
+    if (state.s1_vm) |*vm| {
+        if (vm.fade_alpha > 0) {
+            rl.drawRectangle(0, 0, res.field_canvas.texture.width, res.field_canvas.texture.height, .{ .r = 0, .g = 0, .b = 0, .a = vm.fade_alpha });
+        }
+        if (vm.active_dialogue) |dlg| {
+            context.window(12, 270, 488, 134);
+            if (dlg.speaker.len > 0) context.text(dlg.speaker, 24, 278, 16, .gold);
+            context.text(dlg.text, 24, 302, field.dialogueTextSize(dlg.text), .ray_white);
+            context.text("Z/Enter: continue    X: cancel", 268, 380, 10, .light_gray);
+        }
+    }
     if (state.s2_vm) |*vm| {
+        const crop_x: i32 = if (vm.current_room) |rm| rm.crop_x else 0;
+        for (vm.actors) |actor| {
+            if (!actor.present or !actor.visible or actor.emote_ticks == 0) continue;
+            const ex: i32 = @intFromFloat(@round(camera.x + @as(f32, @floatFromInt(actor.x - crop_x)) - 6));
+            const ey: i32 = @intFromFloat(@round(camera.y + @as(f32, @floatFromInt(actor.y)) - 42));
+            rl.drawRectangle(ex - 2, ey - 2, 16, 16, .{ .r = 250, .g = 250, .b = 255, .a = 235 });
+            rl.drawRectangleLines(ex - 2, ey - 2, 16, 16, .{ .r = 24, .g = 32, .b = 64, .a = 255 });
+            const glyph: []const u8 = switch (actor.emote_id) {
+                1 => "!",
+                2 => "?",
+                3 => "...",
+                7 => if (actor.emote_mirrored) "!!" else "!",
+                else => "*",
+            };
+            context.text(glyph, ex + 2, ey, 12, if (actor.emote_id == 1 or actor.emote_id == 7) .red else .dark_blue);
+        }
+        if (vm.fade_alpha > 0) {
+            const white_fade = (vm.fade_mode == 3 or vm.fade_mode == 4);
+            const c: u8 = if (white_fade) 255 else 0;
+            rl.drawRectangle(0, 0, res.field_canvas.texture.width, res.field_canvas.texture.height, .{
+                .r = c,
+                .g = c,
+                .b = c,
+                .a = vm.fade_alpha,
+            });
+        }
         if (vm.active_dialogue) |dlg| {
             context.window(12, 270, 488, 134);
             const text_x: i32 = if (dlg.portrait != null) 98 else 24;
@@ -778,6 +821,16 @@ fn drawActiveScene(
             };
             if (title.phase != .movie or !res.movie_player.draw()) {
                 title_view.drawWithMedia(title, state.data.title, context, &res.title_media);
+            }
+        },
+        .movie => {
+            if (!res.movie_player.draw()) {
+                rl.drawRectangle(0, 0, 640, 480, .black);
+                if (state.active_movie) |mv| {
+                    context.panel(120, 190, 400, 92);
+                    context.numberText("Cutscene FMV: {s}", .{mv.id}, 148, 212, 18, .gold);
+                    context.text("Press Confirm / Cancel to continue.", 148, 246, 14, .ray_white);
+                }
             }
         },
         .dice => try drawDiceScene(context, boot_state, state, state.dice_game.?, res),

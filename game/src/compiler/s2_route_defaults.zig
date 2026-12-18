@@ -53,6 +53,33 @@ pub fn read(exe: []const u8, a: meaning.Address) !?meaning.Default {
     return try meaning.Default.fromRow(row);
 }
 
+/// Regional S2 default reader driven by `s2_release.Profile.area_table_ram`.
+pub fn readForProfile(exe: []const u8, profile: *const @import("s2_release.zig").Profile, a: meaning.Address) !?meaning.Default {
+    if (profile.id == .north_america_1_0) return read(exe, a);
+    if (a.region >= 11) return null;
+    if (exe.len != profile.boot_size or !std.mem.eql(u8, exe[0..8], "PS-X EXE") or
+        std.mem.readInt(u32, exe[0x18..0x1c], .little) != profile.boot_load_addr)
+        return error.InvalidS2RouteDefaultTable;
+    const base = profile.boot_load_addr;
+    const area_tbl = profile.area_table_ram;
+    const slot_off = 2048 + @as(usize, area_tbl - base) + @as(usize, a.region) * 4;
+    if (slot_off + 4 > exe.len) return error.InvalidS2RouteDefaultTable;
+    const first = std.mem.readInt(u32, exe[slot_off..][0..4], .little);
+    const past: u32 = if (a.region < 9) blk: {
+        const next_off = 2048 + @as(usize, area_tbl - base) + @as(usize, a.region + 1) * 4;
+        break :blk std.mem.readInt(u32, exe[next_off..][0..4], .little);
+    } else if (a.region == 9) blk: {
+        // Region J (9) has 24 rows (0x180 bytes) contiguous after Region I.
+        break :blk first + 24 * row_width;
+    } else area_tbl;
+    if (first < base or past <= first) return error.InvalidS2RouteDefaultTable;
+    const delta = @as(u32, a.area) * row_width;
+    if (delta + row_width > past - first) return null;
+    const row_off = 2048 + @as(usize, (first - base) + delta);
+    if (row_off + row_width > exe.len) return error.InvalidS2RouteDefaultTable;
+    return try meaning.Default.fromRow(exe[row_off..][0..row_width]);
+}
+
 test "native route default refuses forged and crossing pointers" {
     const t = std.testing;
     const a: meaning.Address = .{ .region = 7, .area = 11 };

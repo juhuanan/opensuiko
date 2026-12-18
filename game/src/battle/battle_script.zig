@@ -1,0 +1,301 @@
+//! Unified mid-battle scripting engine for Suikoden I & II encounters.
+//!
+//! Supports round-based triggers, HP-threshold phase shifts, mid-battle
+//! dialogue overlays, boss invulnerability locks (e.g. Neclord before the
+//! Star Dragon Sword), scripted heals/strikes, and forced battle endings
+//! (story retreat / unwinnable boss transitions).
+const std = @import("std");
+
+pub const max_rules = 16;
+
+pub const Dialogue = struct {
+    speaker: []const u8,
+    text: []const u8,
+};
+
+pub const EndOutcome = enum {
+    victory,
+    defeat,
+    escaped,
+};
+
+pub const Trigger = union(enum) {
+    battle_start,
+    round_start: u32,
+    enemy_hp_at_most: struct {
+        slot: ?usize = null,
+        percent: u8,
+    },
+    party_hp_at_most: struct {
+        slot: ?usize = null,
+        percent: u8,
+    },
+    flag_set: u8,
+};
+
+pub const Action = union(enum) {
+    dialogue: Dialogue,
+    end_battle: EndOutcome,
+    set_enemy_invincible: struct {
+        slot: ?usize = null,
+        invincible: bool,
+    },
+    heal_party: u16,
+    heal_enemy: struct {
+        slot: usize,
+        amount: u16,
+    },
+    damage_party: struct {
+        slot: ?usize = null,
+        amount: u16,
+        non_lethal: bool = true,
+    },
+    set_flag: u8,
+};
+
+pub const Rule = struct {
+    trigger: Trigger,
+    action: Action,
+    once: bool = true,
+    requires_flag: ?u8 = null,
+};
+
+pub const Runner = struct {
+    rules: [max_rules]Rule = undefined,
+    rule_count: u8 = 0,
+    fired_mask: u32 = 0,
+    flags: u32 = 0,
+    enemy_invincible: [6]bool = @splat(false),
+    active_dialogue: ?Dialogue = null,
+    started: bool = false,
+
+    pub fn clear(self: *Runner) void {
+        self.rule_count = 0;
+        self.resetRun();
+    }
+
+    pub fn resetRun(self: *Runner) void {
+        self.fired_mask = 0;
+        self.flags = 0;
+        self.enemy_invincible = @splat(false);
+        self.active_dialogue = null;
+        self.started = false;
+    }
+
+    pub fn addRule(self: *Runner, rule: Rule) bool {
+        if (self.rule_count >= max_rules) return false;
+        self.rules[self.rule_count] = rule;
+        self.rule_count += 1;
+        return true;
+    }
+
+    pub fn hasFlag(self: *const Runner, bit: u8) bool {
+        if (bit >= 32) return false;
+        return (self.flags & (@as(u32, 1) << @intCast(bit))) != 0;
+    }
+
+    pub fn setFlag(self: *Runner, bit: u8) void {
+        if (bit < 32) self.flags |= (@as(u32, 1) << @intCast(bit));
+    }
+
+    pub fn enforceInvincibility(self: *const Runner, state: anytype) void {
+        for (0..state.enemyCount()) |slot| {
+            if (self.enemy_invincible[slot] and state.enemy_hp[slot] == 0) {
+                state.enemy_hp[slot] = 1;
+            }
+        }
+    }
+
+    /// Evaluates battle script rules and handles mid-battle dialogue dismissal.
+    /// Returns `true` when the script owns the tick and normal battle controls pause.
+    pub fn tick(self: *Runner, state: anytype, input: anytype) bool {
+        if (self.rule_count == 0) return false;
+        self.enforceInvincibility(state);
+
+        if (self.active_dialogue != null) {
+            if (input.confirm or input.cancel) {
+                self.active_dialogue = null;
+                // Continue evaluating chained rules on the next tick.
+            }
+            return true;
+        }
+
+        if (state.phase == .entering or state.phase == .victory or state.phase == .defeat or state.phase == .escaped) {
+            return false;
+        }
+
+        var idx: usize = 0;
+        while (idx < self.rule_count) : (idx += 1) {
+            const bit: u32 = @as(u32, 1) << @intCast(idx);
+            const rule = self.rules[idx];
+            if (rule.once and (self.fired_mask & bit) != 0) continue;
+            if (rule.requires_flag) |req| {
+                if (!self.hasFlag(req)) continue;
+            }
+            if (!matchesTrigger(self, state, rule.trigger)) continue;
+
+            if (rule.once) self.fired_mask |= bit;
+            if (executeAction(self, state, rule.action)) {
+                return true;
+            }
+        }
+        self.started = true;
+        return false;
+    }
+
+    fn matchesTrigger(self: *const Runner, state: anytype, trigger: Trigger) bool {
+        return switch (trigger) {
+            .battle_start => !self.started and state.round == 1,
+            .round_start => |r| state.round >= r and (state.phase == .battle_menu or state.phase == .command),
+            .enemy_hp_at_most => |cond| blk: {
+                const count = state.enemyCount();
+                if (cond.slot) |slot| {
+                    if (slot >= count) break :blk false;
+                    const max_hp = @max(@as(u16, 1), state.enemy(slot).max_hp);
+                    break :blk @as(u32, state.enemy_hp[slot]) * 100 <= @as(u32, max_hp) * cond.percent;
+                }
+                for (0..count) |slot| {
+                    const max_hp = @max(@as(u16, 1), state.enemy(slot).max_hp);
+                    if (@as(u32, state.enemy_hp[slot]) * 100 <= @as(u32, max_hp) * cond.percent) break :blk true;
+                }
+                break :blk false;
+            },
+            .party_hp_at_most => |cond| blk: {
+                const count = state.partyCount();
+                if (cond.slot) |slot| {
+                    if (slot >= count) break :blk false;
+                    const m = state.progress.party.at(slot);
+                    const max_hp = @max(@as(u16, 1), m.max_hp);
+                    break :blk @as(u32, m.hp) * 100 <= @as(u32, max_hp) * cond.percent;
+                }
+                var cur: u32 = 0;
+                var max_total: u32 = 0;
+                for (0..count) |slot| {
+                    const m = state.progress.party.at(slot);
+                    cur += m.hp;
+                    max_total += @max(@as(u16, 1), m.max_hp);
+                }
+                break :blk max_total > 0 and cur * 100 <= max_total * cond.percent;
+            },
+            .flag_set => |bit| self.hasFlag(bit),
+        };
+    }
+
+    fn executeAction(self: *Runner, state: anytype, action: Action) bool {
+        switch (action) {
+            .dialogue => |dlg| {
+                self.active_dialogue = dlg;
+                return true;
+            },
+            .end_battle => |outcome| {
+                state.phase = switch (outcome) {
+                    .victory => .victory,
+                    .defeat => .defeat,
+                    .escaped => .escaped,
+                };
+                return true;
+            },
+            .set_enemy_invincible => |cfg| {
+                if (cfg.slot) |slot| {
+                    if (slot < self.enemy_invincible.len) self.enemy_invincible[slot] = cfg.invincible;
+                } else {
+                    self.enemy_invincible = @splat(cfg.invincible);
+                }
+                return false;
+            },
+            .heal_party => |amt| {
+                for (0..state.partyCount()) |slot| {
+                    const m = state.progress.party.at(slot);
+                    if (m.hp > 0) {
+                        m.hp = if (amt == 0) m.max_hp else @min(m.max_hp, m.hp +| amt);
+                    }
+                }
+                return false;
+            },
+            .heal_enemy => |cfg| {
+                if (cfg.slot < state.enemyCount()) {
+                    const max_hp = state.enemy(cfg.slot).max_hp;
+                    state.enemy_hp[cfg.slot] = if (cfg.amount == 0) max_hp else @min(max_hp, state.enemy_hp[cfg.slot] +| cfg.amount);
+                }
+                return false;
+            },
+            .damage_party => |cfg| {
+                for (0..state.partyCount()) |slot| {
+                    if (cfg.slot != null and cfg.slot.? != slot) continue;
+                    const m = state.progress.party.at(slot);
+                    if (m.hp == 0) continue;
+                    if (cfg.non_lethal) {
+                        m.hp = if (m.hp > cfg.amount) m.hp - cfg.amount else 1;
+                    } else {
+                        m.hp -|= cfg.amount;
+                    }
+                }
+                return false;
+            },
+            .set_flag => |bit| {
+                self.setFlag(bit);
+                return false;
+            },
+        }
+    }
+};
+
+test "battle script triggers dialogue, invincibility, HP threshold, and forced retreat" {
+    const MockMember = struct { hp: u16, max_hp: u16 };
+    const MockEnemy = struct { max_hp: u16 };
+    const MockParty = struct {
+        members: [2]MockMember,
+        pub fn at(self: *@This(), idx: usize) *MockMember {
+            return &self.members[idx];
+        }
+    };
+    const MockState = struct {
+        phase: enum { entering, battle_menu, command, resolving, victory, defeat, escaped } = .battle_menu,
+        round: u32 = 1,
+        enemy_hp: [6]u16 = .{ 100, 0, 0, 0, 0, 0 },
+        enemies: [1]MockEnemy = .{.{ .max_hp = 100 }},
+        progress: struct { party: MockParty } = .{ .party = .{ .members = .{ .{ .hp = 50, .max_hp = 50 }, .{ .hp = 40, .max_hp = 40 } } } },
+
+        pub fn enemyCount(self: *const @This()) usize {
+            return self.enemies.len;
+        }
+        pub fn enemy(self: *const @This(), idx: usize) MockEnemy {
+            return self.enemies[idx];
+        }
+        pub fn partyCount(self: *const @This()) usize {
+            return self.progress.party.members.len;
+        }
+    };
+    const MockInput = struct { confirm: bool = false, cancel: bool = false };
+
+    var st: MockState = .{};
+    var runner: Runner = .{};
+    try std.testing.expect(runner.addRule(.{
+        .trigger = .battle_start,
+        .action = .{ .set_enemy_invincible = .{ .slot = 0, .invincible = true } },
+    }));
+    try std.testing.expect(runner.addRule(.{
+        .trigger = .battle_start,
+        .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Your blades cannot harm me!" } },
+    }));
+    try std.testing.expect(runner.addRule(.{
+        .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 50 } },
+        .action = .{ .end_battle = .escaped },
+    }));
+
+    // Opening dialogue triggers and pauses combat
+    try std.testing.expect(runner.tick(&st, MockInput{}));
+    try std.testing.expect(runner.active_dialogue != null);
+    try std.testing.expectEqualStrings("Neclord", runner.active_dialogue.?.speaker);
+    try std.testing.expect(runner.enemy_invincible[0]);
+
+    // Invincibility clamps 0 HP back to 1
+    st.enemy_hp[0] = 0;
+    try std.testing.expect(runner.tick(&st, MockInput{ .confirm = true }));
+    try std.testing.expectEqual(@as(u16, 1), st.enemy_hp[0]);
+    try std.testing.expect(runner.active_dialogue == null);
+
+    // Next tick hits <=50% threshold and forces scripted escape
+    try std.testing.expect(runner.tick(&st, MockInput{}));
+    try std.testing.expectEqual(@TypeOf(st.phase).escaped, st.phase);
+}

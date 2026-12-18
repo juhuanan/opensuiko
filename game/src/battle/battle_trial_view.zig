@@ -673,6 +673,12 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
         context.window(6, 64, 628, 24);
         context.text(state.presentation_refusal, 16, 70, 14, .orange);
     }
+    if (state.script.active_dialogue) |dlg| {
+        context.window(24, 42, 592, 76);
+        if (dlg.speaker.len > 0) context.text(dlg.speaker, 38, 49, 15, .gold);
+        context.text(dlg.text, 38, 70, 14, .ray_white);
+        context.text("Confirm: continue", 474, 96, 11, .light_gray);
+    }
     context.text(state.content.encounters[state.encounter].title, 16, 14, 16, .gold);
     context.numberText("{d} {s}", .{ state.progress.money, context.label(.menu, "bits", "bits") }, 540, 14, 12, .gold);
     if (state.phase != .resolving) {

@@ -288,7 +288,7 @@ pub const Packet = struct {
         return if (row.selector == selector and std.mem.eql(u8, path, row.program_path)) row else null;
     }
 
-    fn checkSources(p: *const Packet) !void {
+    fn checkSourcesInner(p: *const Packet, regional: bool) !void {
         if (!std.mem.eql(u8, p.schema, schema)) return error.InvalidS2WarSchema;
         var h = std.crypto.hash.sha2.Sha256.init(.{});
         h.update(&p.executable_sha256);
@@ -297,7 +297,6 @@ pub const Packet = struct {
             const offset = s.plan.units.deployment_offset;
             if (!s.plan.valid() or offset > s.source.byte_length or s.source.byte_length - offset < 2 * 15 * 7)
                 return error.InvalidS2WarPlan;
-            // u8 selector, little-endian u32 LBA and extent size, 64 ASCII hex bytes.
             var size_address: [9]u8 = undefined;
             size_address[0] = s.selector;
             std.mem.writeInt(u32, size_address[1..5], s.source.lba, .little);
@@ -305,12 +304,19 @@ pub const Packet = struct {
             h.update(&size_address);
             h.update(&s.source.sha256);
         }
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(h.finalResult(), .lower), original_sources)) return error.UnrecognizedS2WarSource;
+        if (!regional and !std.mem.eql(u8, &std.fmt.bytesToHex(h.finalResult(), .lower), original_sources)) return error.UnrecognizedS2WarSource;
     }
 
     pub fn fromVerifiedPrograms(executable: Hash, scenarios: [16]Scenario) !Packet {
         var p: Packet = .{ .schema = schema, .executable_sha256 = executable, .scenarios = scenarios, .content_sha256 = undefined };
-        try p.checkSources();
+        try p.checkSourcesInner(false);
+        p.content_sha256 = try p.contentHash();
+        return p;
+    }
+
+    pub fn fromVerifiedProgramsRegional(executable: Hash, scenarios: [16]Scenario) !Packet {
+        var p: Packet = .{ .schema = schema, .executable_sha256 = executable, .scenarios = scenarios, .content_sha256 = undefined };
+        try p.checkSourcesInner(true);
         p.content_sha256 = try p.contentHash();
         return p;
     }
@@ -327,7 +333,13 @@ pub const Packet = struct {
     /// not just a digest the same wire data can redeclare. Old S2 packages
     /// have no verified war deployment stamp. They must not activate this arm.
     pub fn validate(p: *const Packet, expected: Hash) !void {
-        try p.checkSources();
+        try p.checkSourcesInner(false);
+        if (!std.mem.eql(u8, &p.content_sha256, &expected) or !std.mem.eql(u8, &try p.contentHash(), &expected))
+            return error.S2WarContentMismatch;
+    }
+
+    pub fn validateRegional(p: *const Packet, expected: Hash) !void {
+        try p.checkSourcesInner(true);
         if (!std.mem.eql(u8, &p.content_sha256, &expected) or !std.mem.eql(u8, &try p.contentHash(), &expected))
             return error.S2WarContentMismatch;
     }

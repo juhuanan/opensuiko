@@ -310,6 +310,14 @@ const App = struct {
         }
 
         try audio_sync.syncTickAudio(&self.state, package, &self.resources.audio_player, step.dice_audio, step.sounds);
+        if (self.state.active_movie) |mv| {
+            const vol = self.state.menu.preferences.musicVolume();
+            if (!self.resources.movie_player.syncNamed(mv.id, mv.tick, vol) and mv.tick > 1) {
+                self.state.active_movie = null;
+            }
+        } else if (self.resources.movie_player.active_name != null) {
+            _ = self.resources.movie_player.syncNamed(null, 0, 0);
+        }
         try self.applyMenuEffect(step.menu_effect);
         self.input.clearStepEdges(held_direction);
         return true;

@@ -50,8 +50,8 @@ const known = [_]struct { selector: u8, file: []const u8 }{
 const module_table: u32 = 0x800eb7e0;
 const area_table: u32 = 0x800eba70;
 
-fn physical(e: Exe, entries: []const catalog.CatalogEntry, selector: u8, expected_file: []const u8) !catalog.CatalogEntry {
-    const extent = @import("s2_field_programs.zig").extent(e.bytes, selector) catch return error.InvalidS2ServiceTable;
+fn physicalAt(e: Exe, load_addr: u32, loader_table_ram: u32, entries: []const catalog.CatalogEntry, selector: u8, expected_file: []const u8) !catalog.CatalogEntry {
+    const extent = @import("s2_field_programs.zig").extentAt(e.bytes, load_addr, loader_table_ram, selector) catch return error.InvalidS2ServiceTable;
     var match: ?catalog.CatalogEntry = null;
     for (entries) |file| {
         if (file.dir) continue;
@@ -64,6 +64,9 @@ fn physical(e: Exe, entries: []const catalog.CatalogEntry, selector: u8, expecte
     }
     return match orelse error.MissingS2ServiceModule;
 }
+fn physical(e: Exe, entries: []const catalog.CatalogEntry, selector: u8, expected_file: []const u8) !catalog.CatalogEntry {
+    return physicalAt(e, release.boot_load_addr, module_table, entries, selector, expected_file);
+}
 
 pub const Source = struct {
     programs: [known.len]Program,
@@ -71,6 +74,39 @@ pub const Source = struct {
     stocks: std.StaticBitSet(256) = .empty,
     rates: std.StaticBitSet(256) = .empty,
     executable: Exe,
+    loader_table_ram: u32 = module_table,
+    area_table_ram: u32 = area_table,
+
+    pub fn openForProfile(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, profile: *const @import("s2_release.zig").Profile, exe_bytes: []const u8, entries: []const catalog.CatalogEntry) !Source {
+        if (profile.id == .north_america_1_0) return open(io, allocator, image, exe_bytes, entries);
+        const e: Exe = .{ .bytes = exe_bytes };
+        if (exe_bytes.len != profile.boot_size or !std.mem.eql(u8, &catalog.sha256Hex(exe_bytes), profile.boot_sha256))
+            return error.UnrecognizedS2ServiceExecutable;
+        var result: Source = .{
+            .programs = undefined,
+            .executable = e,
+            .loader_table_ram = profile.loader_table_ram,
+            .area_table_ram = profile.area_table_ram,
+        };
+        for (&result.programs, known) |*program, expected| {
+            const file = try physicalAt(e, profile.boot_load_addr, profile.loader_table_ram, entries, expected.selector, expected.file);
+            const raw = try image.extract(io, allocator, file.lba, file.size);
+            defer allocator.free(raw);
+            const b = resource.verify(.{
+                .selector = expected.selector,
+                .file = expected.file,
+                .lba = @intCast(file.lba),
+                .size = @intCast(file.size),
+                .entry_offset = 0,
+                .sha256 = catalog.sha256Hex(raw),
+            }, raw) orelse return error.UnrecognizedS2ServiceModule;
+            try result.registry.add(b);
+            program.* = b.source;
+            if (stock.hasInitializer(b, raw)) result.stocks.set(expected.selector);
+            if (b.family == .inn and hasFeeInitializer(b.entry_offset, raw)) result.rates.set(expected.selector);
+        }
+        return result;
+    }
 
     /// Borrows the already-owned original SLUS bytes for the Source lifetime.
     /// Reads exactly the twelve qualified modules once; no HQ/other banks.
@@ -117,8 +153,8 @@ pub const Source = struct {
         if (region >= 11 or slus.ptr != self.executable.bytes.ptr or slus.len != self.executable.bytes.len)
             return null;
         const actual: catalog.CatalogEntry = .{ .path = "", .lba = lba, .size = size };
-        if (!campaign.loaderMatchesFile(slus, region, area, actual)) return null;
-        const by_region = self.executable.word(area_table + @as(u32, region) * 4) orelse return null;
+        if (!campaign.loaderMatchesFileAt(slus, self.loader_table_ram, region, area, actual)) return null;
+        const by_region = self.executable.word(self.area_table_ram + @as(u32, region) * 4) orelse return null;
         const at = std.math.add(u32, by_region, @as(u32, area) * 16) catch return null;
         const off = self.executable.offset(at, 16) orelse return null;
         return slus[off + 2];

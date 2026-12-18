@@ -172,6 +172,16 @@ pub fn begin(
     }
 
     try battle_flow.beginCombat(state, 0);
+    state.combat.script.clear();
+    if (site.mode == 1) {
+        // Scripted boss / story battle: allow mid-battle script hooks cleanly.
+        state.combat.escape_allowed = false;
+        const boss_name = state.combat.content.enemies[0].name;
+        _ = state.combat.script.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = boss_name, .text = "Prepare yourselves!" } },
+        });
+    }
     promoteBackRowIfFrontCleared(state);
     return true;
 }

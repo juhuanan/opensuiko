@@ -31,17 +31,36 @@ fn span(slus: []const u8) !struct { list: u32, end: u32 } {
     return .{ .list = list, .end = end };
 }
 
-/// Structural descriptor decoding only; this does not qualify an executable,
-/// a module identity, or a callable root.
-pub fn extent(slus: []const u8, selector: u8) !struct { lba: u32, size: u32 } {
-    const table = try span(slus);
+fn spanAt(exe: []const u8, load_addr: u32, loader_table_ram: u32) !struct { list: u32, end: u32 } {
+    const r13 = loader_table_ram + 13 * 4;
+    if (r13 < load_addr or r13 & 3 != 0) return error.InvalidS2FieldProgramTable;
+    const list = try at(exe, 2048 + @as(usize, r13 - load_addr));
+    const end = try at(exe, 2048 + @as(usize, (r13 + 4) - load_addr));
+    if (end <= list or list & 3 != 0 or end & 3 != 0) return error.InvalidS2FieldProgramTable;
+    return .{ .list = list, .end = end };
+}
+
+pub const Extent = struct { lba: u32, size: u32 };
+
+pub fn extentAt(exe: []const u8, load_addr: u32, loader_table_ram: u32, selector: u8) !Extent {
+    const table = try spanAt(exe, load_addr, loader_table_ram);
     const delta = @as(u32, selector) * 4;
     if (delta + 4 > table.end - table.list) return error.InvalidS2FieldProgramSelector;
-    const desc = try ram(slus, table.list + delta);
-    const size = try ram(slus, desc);
-    const lba = try ram(slus, std.math.add(u32, desc, 4) catch return error.InvalidS2FieldProgramTable);
+    const desc_addr = table.list + delta;
+    if (desc_addr < load_addr or desc_addr & 3 != 0) return error.InvalidS2FieldProgramTable;
+    const desc = try at(exe, 2048 + @as(usize, desc_addr - load_addr));
+    if (desc < load_addr or desc & 3 != 0) return error.InvalidS2FieldProgramTable;
+    const size = try at(exe, 2048 + @as(usize, desc - load_addr));
+    const lba_addr = std.math.add(u32, desc, 4) catch return error.InvalidS2FieldProgramTable;
+    const lba = try at(exe, 2048 + @as(usize, lba_addr - load_addr));
     if (size == 0 or lba == 0) return error.InvalidS2FieldProgramTable;
     return .{ .lba = lba, .size = size };
+}
+
+/// Structural descriptor decoding only; this does not qualify an executable,
+/// a module identity, or a callable root.
+pub fn extent(slus: []const u8, selector: u8) !Extent {
+    return extentAt(slus, release.boot_load_addr, 0x800eb7e0, selector);
 }
 
 const Table = struct {

@@ -263,7 +263,34 @@ pub const LiveActor = struct {
     pose_mode: u8 = 0,
     pose_val: u8 = 0,
     layer_priority: u8 = 0,
+    emote_id: u8 = 0,
+    emote_ticks: u8 = 0,
+    emote_mirrored: bool = false,
 };
+
+pub const S2BagEntry = struct {
+    category: u8,
+    index: u8,
+    qty: u8,
+};
+
+/// Canonical mid-game FMV streams in `CDROM/300_MOVI/` triggered by S2 cutscenes.
+pub const mid_game_movies = [_][]const u8{
+    "DEMO1",
+    "DEMO2",
+    "DEMO3",
+    "DEMO5",
+    "DEMO6",
+    "BOSS0",
+    "BOSS1",
+    "BOSS2",
+    "ROCK",
+};
+
+pub fn midGameMovieName(selector: u8) ?[]const u8 {
+    if (selector < mid_game_movies.len) return mid_game_movies[selector];
+    return null;
+}
 
 pub const EventTimer = struct {
     active: bool = false,
@@ -568,6 +595,8 @@ pub const TickInput = struct {
     scene_ticks: u32 = 0,
     party_slots: ?[8]u8 = null,
     potch: u32 = 0,
+    bag: []const S2BagEntry = &.{},
+    storage: []const S2BagEntry = &.{},
     live_services: bool = false,
 };
 
@@ -1016,7 +1045,10 @@ pub const State = struct {
     fade_mode: u8 = 0,
     fade_speed: u8 = 0,
     fade_target: u8 = 0,
+    fade_alpha: u8 = 0,
     field_sound_param: u8 = 0,
+    pending_movie: ?[]const u8 = null,
+    last_overlay_callback: ?[2]u8 = null,
     s1_imported: bool = false,
     s1_gremio_alive: bool = false,
     s1_hero_name_buf: [32]u8 = @splat(0),
@@ -1250,6 +1282,50 @@ pub const State = struct {
         const sfx = self.pending_sfx;
         self.pending_sfx = null;
         return sfx;
+    }
+
+    pub fn takeMovie(self: *State) ?[]const u8 {
+        const m = self.pending_movie;
+        self.pending_movie = null;
+        return m;
+    }
+
+    pub fn requestMidGameMovie(self: *State, selector: u8) bool {
+        if (midGameMovieName(selector)) |name| {
+            self.pending_movie = name;
+            return true;
+        }
+        return false;
+    }
+
+    fn advanceVisualEffects(self: *State) void {
+        const step: u8 = @max(@as(u8, 4), self.fade_speed *| 4);
+        switch (self.fade_mode) {
+            1, 3 => { // Fade in (toward transparent 0)
+                if (self.fade_alpha > step) {
+                    self.fade_alpha -= step;
+                } else {
+                    self.fade_alpha = 0;
+                    self.fade_mode = 0;
+                }
+            },
+            2, 4 => { // Fade out (toward target alpha)
+                const goal: u8 = if (self.fade_target == 0) 255 else self.fade_target;
+                if (self.fade_alpha < goal) {
+                    self.fade_alpha = @min(goal, self.fade_alpha +| step);
+                }
+            },
+            else => {},
+        }
+        for (&self.actors) |*a| {
+            if (a.emote_ticks > 0) {
+                a.emote_ticks -= 1;
+                if (a.emote_ticks == 0) {
+                    a.emote_id = 0;
+                    a.emote_mirrored = false;
+                }
+            }
+        }
     }
 
     pub fn takeLevelScale(self: *State) ?PendingLevelScale {
@@ -1490,6 +1566,7 @@ pub const State = struct {
             self.timer_subtick = 0;
             self.advanceTimerSeconds(1);
         }
+        self.advanceVisualEffects();
 
         // A blocked floor owns this exact PC. Only retry that caller before
         // scanning any new events or advancing other fibers. Preserve the
@@ -1598,6 +1675,12 @@ pub const State = struct {
         const s = self.pending_service;
         self.pending_service = null;
         return s;
+    }
+
+    pub fn evaluatePredicate(self: *State, pred_hex: []const u8, input: TickInput) bool {
+        const room = self.current_room orelse return false;
+        var talker: u8 = 0;
+        return self.evalPredicate(room, pred_hex, input, &talker);
     }
 
     fn evalPredicate(self: *State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
@@ -1722,6 +1805,26 @@ pub const State = struct {
                     const status = self.character_status orelse return false;
                     const result = status.query(args[0], args[1], input.party_slots) orelse return false;
                     if (result != (op == 0x17)) return false;
+                },
+                0x1A => { // Item-in-bag / storage count (`SLUS_009.58 @ 0x8009D5B0`: cmp_mode, cat_hi, item_idx, count, skip_storage)
+                    const cat: u8 = args[1] >> 4;
+                    const item_idx: u8 = args[2];
+                    const threshold: u32 = args[3];
+                    const include_storage = args[4] != 1;
+                    var total: u32 = 0;
+                    for (input.bag) |entry| {
+                        if (entry.category == cat and entry.index == item_idx) total += entry.qty;
+                    }
+                    if (include_storage) {
+                        for (input.storage) |entry| {
+                            if (entry.category == cat and entry.index == item_idx) total += entry.qty;
+                        }
+                    }
+                    if (args[0] == 0) {
+                        if (total < threshold) return false;
+                    } else {
+                        if (total >= threshold) return false;
+                    }
                 },
                 0x1B => { // event_flags[idx] & mask != 0 (`save + 0x9FDF`)
                     if ((self.event_flags[args[0]] & args[1]) == 0) return false;
@@ -2720,6 +2823,9 @@ pub const State = struct {
                 self.fade_mode = readByte(f) orelse return false;
                 self.fade_speed = readByte(f) orelse return false;
                 self.fade_target = readByte(f) orelse return false;
+                if (self.fade_mode == 1 or self.fade_mode == 3) {
+                    if (self.fade_alpha == 0) self.fade_alpha = 255;
+                }
             },
             0x0C => { // Same-area Room Warp (scene_idx, hx, hy)
                 const target_scene = readByte(f) orelse return false;
@@ -3037,10 +3143,21 @@ pub const State = struct {
                     return false;
                 }
             },
-            0x48 => { // Legacy/unclaimed packet: byte consumption only.
+            0x48 => { // Actor emote/effect (`SLUS_009.58 @ 0x800A92E8`: mode, slot[, effect_id]; preset 7 mirrored)
                 const mode = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                if (mode == 1) _ = readByte(f) orelse return false;
+                const slot = readByte(f) orelse return false;
+                const effect_id: u8 = if (mode == 1) (readByte(f) orelse return false) else 0;
+                if (slot < max_actors) {
+                    if (mode == 1) {
+                        self.actors[slot].emote_id = effect_id;
+                        self.actors[slot].emote_ticks = 45;
+                        self.actors[slot].emote_mirrored = (effect_id == 7);
+                    } else if (mode == 0) {
+                        self.actors[slot].emote_id = 0;
+                        self.actors[slot].emote_ticks = 0;
+                        self.actors[slot].emote_mirrored = false;
+                    }
+                }
             },
             0x59 => { // Actor animation/pose (slot, mode[, val if mode == 2]) (`SLUS_009.58 @ 0x800A9B08`)
                 const slot = readByte(f) orelse return false;
@@ -3114,9 +3231,61 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
             },
             0x1E => { // Overlay callback argument bytes (`b1`, `count`, `count` bytes)
-                _ = readByte(f) orelse return false;
+                const cb_id = readByte(f) orelse return false;
                 const count = readByte(f) orelse return false;
-                for (0..count) |_| _ = readByte(f) orelse return false;
+                var first_arg: u8 = 0;
+                for (0..count) |i| {
+                    const b = readByte(f) orelse return false;
+                    if (i == 0) first_arg = b;
+                }
+                self.last_overlay_callback = .{ cb_id, first_arg };
+                // Unified mid-game FMV callback convention: cb_id 0xF0 triggers CDROM/300_MOVI/<movie>.STR.
+                if (input.live_services and cb_id == 0xF0 and count >= 1) {
+                    _ = self.requestMidGameMovie(first_arg);
+                }
+            },
+            0x34 => { // Counted party formation placement (`SLUS_009.58 @ 0x800A8008`: count, count x 5 bytes)
+                if (!input.live_services or self.portable_stages) {
+                    self.invalidatePartyOrigin();
+                    self.direct_quiet = false;
+                    f.active = false;
+                    return false;
+                }
+                const count = readByte(f) orelse return false;
+                for (0..count) |i| {
+                    const slot_raw = readByte(f) orelse return false;
+                    const hx = readByte(f) orelse return false;
+                    const hy = readByte(f) orelse return false;
+                    const dir = readByte(f) orelse return false;
+                    _ = readByte(f) orelse return false;
+                    const slot: usize = if (slot_raw < max_actors) slot_raw else 1 + (i % 7);
+                    self.actors[slot].present = true;
+                    self.actors[slot].visible = true;
+                    self.actors[slot].x = @as(i32, hx) * 8;
+                    self.actors[slot].y = @as(i32, hy) * 8;
+                    self.actors[slot].facing = psxToDir(dir);
+                }
+            },
+            0x41 => { // Live party placement (`SLUS_009.58 @ 0x800A80B0`: count, count x 5 bytes)
+                if (!input.live_services or self.portable_stages) {
+                    self.direct_quiet = false;
+                    f.active = false;
+                    return false;
+                }
+                const count = readByte(f) orelse return false;
+                for (0..count) |i| {
+                    const hx = readByte(f) orelse return false;
+                    const hy = readByte(f) orelse return false;
+                    _ = readByte(f) orelse return false;
+                    _ = readByte(f) orelse return false;
+                    const dir = readByte(f) orelse return false;
+                    const slot: usize = 1 + (i % 7);
+                    self.actors[slot].present = true;
+                    self.actors[slot].visible = true;
+                    self.actors[slot].x = @as(i32, hx) * 8;
+                    self.actors[slot].y = @as(i32, hy) * 8;
+                    self.actors[slot].facing = psxToDir(dir);
+                }
             },
             0x1F => { // 800A0C6C..E30: stage a physical bank, not a camera scroll.
                 const raw = [3]u8{ readByte(f) orelse return false, readByte(f) orelse return false, readByte(f) orelse return false };

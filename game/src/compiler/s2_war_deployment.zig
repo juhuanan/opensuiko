@@ -52,6 +52,69 @@ pub fn inspect(bytes: []const u8) error{UnverifiedWarDeployment}!Plan {
     return if (p.valid()) p else invalid;
 }
 
+/// Regional S2 tactics deployment inspector for non-US PS1 editions (PAL/JP),
+/// tolerating shifted executable helper addresses (`SLES`/`SLPM`) while still
+/// extracting the overlay's own 30-unit table and 44-member character ID map.
+pub fn inspectRegional(bytes: []const u8) error{UnverifiedWarDeployment}!Plan {
+    const p = readRegional(bytes) catch return invalid;
+    return if (p.valid()) p else invalid;
+}
+
+fn readMembersRegional(r: Words, p: u32) !struct { address: u32, ids: [44]u8 } {
+    try r.matches(p + 0x18, &.{ 0xafb10014, 0x10620026, 0xafb00010, 0x2862002c, 0x14400003 });
+    const mapping = try r.addrPair(p + 0x40, 0x3c02, p + 0x44, 0x2442);
+    var ids: [44]u8 = undefined;
+    for (&ids, 0..) |*id, i| {
+        const v = try r.word(mapping + 4 * @as(u32, @intCast(i)));
+        if (v >= 128) return invalid;
+        id.* = @intCast(v);
+    }
+    return .{ .address = mapping, .ids = ids };
+}
+
+fn readRegional(data: []const u8) !Plan {
+    const source = try units.inspect(data);
+    const r = Words{ .bytes = data };
+    const tick = try r.indexed(base, 1);
+    const phases = try r.addrPair(tick + 36, 0x3c02, tick + 40, 0x2442);
+    const path = try units.setupPath(r, phases);
+    const p = path.prepare;
+    const assign = try r.target(p + 32, 3);
+    const mapping = try readMembersRegional(r, try r.target(assign + 0x88, 3));
+    for (source.rows) |side| for (side) |row| for (row.source_ids) |id| {
+        if (id >= 128 and id != none) return invalid;
+    };
+    for (source.after_rows) |maybe| if (maybe) |a| {
+        if (a.side >= 2 or a.slot >= 15 or (a.field != 7 and a.field != 3 and a.field != 4)) return invalid;
+    };
+    var select: ?Selection = null;
+    if (source.init_kind == .overlay_rows_with_save_inputs) {
+        const sel_fn = try r.target(assign + 0xa4, 3);
+        const pref1 = try r.addrPair(sel_fn + 0x44, 0x3c02, sel_fn + 0x48, 0x2442);
+        const pref2 = try r.addrPair(sel_fn + 0x10c, 0x3c03, sel_fn + 0x110, 0x2463);
+        try same(pref2, pref1 + 28);
+        const attr = try r.target(sel_fn + 0x1c0, 3);
+        const records = try r.addrPair(attr + 0x24, 0x3c03, attr + 0x28, 0x2463);
+        var out: Selection = undefined;
+        const first = try checkedRange(r.bytes, pref1 + 16, 28);
+        const second = try checkedRange(r.bytes, pref2 + 16, 28);
+        for (&out.preferred, first, second) |*v, a, b| {
+            if (a >= 16 or b >= 16) return invalid;
+            v.* = .{ a, b };
+        }
+        const attr_bytes = try checkedRange(r.bytes, records, 44 * 40);
+        for (&out.attribute_one, 0..) |*v, id|
+            v.* = std.mem.indexOfScalar(u8, attr_bytes[id * 40 + 1 ..][0..3], 1) != null;
+        select = out;
+    }
+    return .{ .units = .{
+        .init_kind = source.init_kind,
+        .deployment_offset = source.deployment_offset,
+        .rows = source.rows,
+        .after_rows = source.after_rows,
+    }, .character_ids = mapping.ids, .selection = select };
+}
+
 fn same(actual: u32, expected: u32) !void {
     if (actual != expected) return invalid;
 }

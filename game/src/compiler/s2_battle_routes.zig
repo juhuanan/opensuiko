@@ -42,26 +42,35 @@ const Reader = struct {
         const file = try self.resolveEntry(table, selector, entries, prefix);
         return .{ .selector = selector, .program_path = file.path };
     }
-    fn duels(self: Reader, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
+    fn duelsAt(self: Reader, table: u32, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
         var programs: [7]catalog.CatalogEntry = undefined;
-        // Signed selector in mode 2, executable table at 800ECB38. Index 6
-        // skips the live CD read, but still identifies its resident IPRG.
-        for (&programs, 0..) |*program, i| program.* = try self.resolveEntry(0x800ecb38, @intCast(i), entries, "CDROM/260_IKKI/IPRG_");
+        for (&programs, 0..) |*program, i| program.* = try self.resolveEntry(table, @intCast(i), entries, "CDROM/260_IKKI/IPRG_");
+        return programs;
+    }
+    fn duels(self: Reader, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
+        return self.duelsAt(0x800ecb38, entries);
+    }
+    fn warsAt(self: Reader, table: u32, entries: []const catalog.CatalogEntry) ![17]catalog.CatalogEntry {
+        var programs: [17]catalog.CatalogEntry = undefined;
+        for (&programs, 0..) |*program, i| program.* = try self.resolveEntry(table, @intCast(i), entries, "CDROM/290_WAR/WAR_");
         return programs;
     }
     fn wars(self: Reader, entries: []const catalog.CatalogEntry) ![17]catalog.CatalogEntry {
-        var programs: [17]catalog.CatalogEntry = undefined;
-        // 0x2A sets global[0x1264]; 8008F3F4 indexes this 17-entry table.
-        for (&programs, 0..) |*program, i| program.* = try self.resolveEntry(0x800ec76c, @intCast(i), entries, "CDROM/290_WAR/WAR_");
-        return programs;
+        return self.warsAt(0x800ec76c, entries);
     }
 };
 /// Physical programs from all 17 executable dispatch entries, not 17 scenarios.
 pub fn warPrograms(exe: []const u8, entries: []const catalog.CatalogEntry) ![17]catalog.CatalogEntry {
     return (try Reader.init(exe)).wars(entries);
 }
+pub fn warProgramsAt(exe: []const u8, table_ram: u32, entries: []const catalog.CatalogEntry) ![17]catalog.CatalogEntry {
+    return (try Reader.init(exe)).warsAt(table_ram, entries);
+}
 pub fn duelPrograms(exe: []const u8, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
     return (try Reader.init(exe)).duels(entries);
+}
+pub fn duelProgramsAt(exe: []const u8, table_ram: u32, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
+    return (try Reader.init(exe)).duelsAt(table_ram, entries);
 }
 pub fn extract(exe: []const u8, entries: []const catalog.CatalogEntry) !Routes {
     const r = try Reader.init(exe);

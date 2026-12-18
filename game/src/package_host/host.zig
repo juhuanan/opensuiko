@@ -45,7 +45,13 @@ pub fn verifyDisc(allocator: std.mem.Allocator, io: std.Io, root: []const u8) !v
         else => return err,
     };
     defer allocator.free(bytes);
-    if (expected.len == 0) return error.DiscSourceMismatch;
+    if (expected.len == 0) {
+        // Universal engine build (compiled without -Dpackage-content):
+        // verify the package's disc-source receipt is well-formed and allow
+        // playing any ripped campaign package with a single executable.
+        _ = try discIdentity(allocator, bytes);
+        return;
+    }
     if (std.mem.eql(u8, bytes, expected)) return;
     if (!std.meta.eql(try discIdentity(allocator, bytes), try discIdentity(allocator, expected))) return error.DiscSourceMismatch;
 }

@@ -21,6 +21,7 @@ const s2_battle_bridge = @import("s2_battle_bridge.zig");
 /// 9. `field_menu` — open pause menu without an owning field event bypasses room-event admission.
 /// 10. `world_or_event` — normal room event admission and mode-specific `tickCore`.
 pub const ModalOwner = enum {
+    movie,
     s2_naming,
     teleport,
     side_game,
@@ -36,6 +37,7 @@ pub const ModalOwner = enum {
 };
 
 pub fn modalOwner(state: *const journey.State, input: pause.Input) ModalOwner {
+    if (state.active_movie != null) return .movie;
     if (state.s2_naming != null) return .s2_naming;
     if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
     if (state.side_game != null) return .side_game;
@@ -106,6 +108,15 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     }
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
     switch (owner) {
+        .movie => {
+            if (state.active_movie) |*mv| {
+                mv.tick +|= 1;
+                if (input.field.action or input.field.cancel or combat_input.confirm or combat_input.cancel or mv.tick >= mv.max_ticks) {
+                    state.active_movie = null;
+                }
+            }
+            return .{};
+        },
         .s2_naming => {
             if (state.s2_naming) |*prompt| {
                 if (input.erase) prompt.backspace();
@@ -255,9 +266,114 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
     const combat_input = frame.combat;
     try events_host.initializeRoomVisit(state);
     if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
+        if (state.s1_vm) |*vm| {
+            vm.tick(.{
+                .hero_x = state.field_state.x,
+                .hero_y = state.field_state.y,
+                .action = input.field.action,
+                .cancel = input.field.cancel,
+                .scene_ticks = state.field_state.scene_ticks,
+                .money = state.field_state.progress.money,
+                .party_count = @intCast(state.combat.partyCount()),
+            });
+            const money_delta = vm.takeMoneyDelta();
+            if (money_delta > 0) {
+                state.field_state.progress.money +|= @intCast(money_delta);
+                state.combat.progress.money = state.field_state.progress.money;
+            }
+            if (vm.takeWarp()) |warp| {
+                if (state.package.roomIndex(warp.room_id)) |dest_idx| {
+                    state.field_state.enterRoom(dest_idx, .{ .x = warp.x, .y = warp.y });
+                    if (warp.facing) |facing| state.field_state.facing = facing;
+                    try exploration.onRoomChange(state, false);
+                    return .none;
+                }
+            }
+            if (vm.takeSpecial()) |sp| {
+                switch (sp) {
+                    .battle => |enc| {
+                        if (state.combat.content.encounters.len > 0) {
+                            const eidx = enc % state.combat.content.encounters.len;
+                            try @import("journey_battle").beginCombat(state, eidx);
+                            return .none;
+                        }
+                    },
+                    .duel => |sel| {
+                        const duel_id: []const u8 = switch (sel % 3) {
+                            0 => "pahn_teo",
+                            1 => "shu_kwanda",
+                            else => "shu_teo",
+                        };
+                        const h = state.combat.progress.party.at(0);
+                        const st = state.combat.stats(0);
+                        const max_hp: i32 = @max(@as(i32, h.max_hp), 1);
+                        const hp: i32 = std.math.clamp(@as(i32, h.hp), 1, max_hp);
+                        modes.startDuel(state, std.heap.page_allocator, duel_id, .{
+                            .{ .maximum_hp = max_hp, .hp = hp, .attack = st.attack, .defense = st.defense },
+                            .{ .maximum_hp = max_hp + 40, .hp = max_hp + 40, .attack = st.attack, .defense = st.defense },
+                        }, .{ .bios_state = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1))) }) catch {};
+                        return .none;
+                    },
+                    .war => |sel| {
+                        const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
+                        modes.startWarBySelector(state, std.heap.page_allocator, sel, seed) catch {};
+                        return .none;
+                    },
+                    .inn => |cost| {
+                        if (state.field_state.progress.money >= cost) {
+                            state.field_state.progress.money -= cost;
+                            state.combat.progress.money = state.field_state.progress.money;
+                            for (0..state.combat.partyCount()) |mi| {
+                                const m = state.combat.progress.party.at(mi);
+                                m.hp = m.max_hp;
+                                m.status = .healthy;
+                                m.rune_charges = m.max_rune_charges;
+                            }
+                            state.commitProgress(state.combat.progress);
+                        }
+                        return .none;
+                    },
+                    .ending => {
+                        state.startEnding(std.heap.page_allocator) catch {};
+                        return .none;
+                    },
+                }
+            }
+            if (vm.hasActiveModal()) {
+                state.field_state.scene_ticks +%= 1;
+                state.elapsed_ticks +|= 1;
+                return .none;
+            }
+        }
         if (state.s2_vm) |*vm| {
             const stage = if (state.s2_program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
             var levels = FieldLevelHost{ .state = state, .draws = frame.s2_level_draws };
+            var bag_buf: [64]s2_event_runtime.S2BagEntry = undefined;
+            var bag_len: usize = 0;
+            for (state.combat.progress.party.items()) |member| {
+                for (member.inventory.slots) |slot_opt| {
+                    const slot = slot_opt orelse continue;
+                    if (bag_len < bag_buf.len) {
+                        const qty_u8: u8 = @intCast(@min(@as(u16, 255), @max(@as(u16, 1), @as(u16, slot.uses))));
+                        bag_buf[bag_len] = .{ .category = 0, .index = @backingInt(slot.id), .qty = qty_u8 };
+                        bag_len += 1;
+                    }
+                }
+            }
+            var storage_buf: [64]s2_event_runtime.S2BagEntry = undefined;
+            var storage_len: usize = 0;
+            if (state.shared_item_catalogue) |catalogue| {
+                const item_ledger = @import("item_ledger");
+                for (state.shared_items) |entry_opt| {
+                    const id = entry_opt orelse continue;
+                    if (item_ledger.catalogue.findById(catalogue, id)) |item| {
+                        if (storage_len < storage_buf.len) {
+                            storage_buf[storage_len] = .{ .category = 0, .index = @truncate(item.source_item_id), .qty = 1 };
+                            storage_len += 1;
+                        }
+                    }
+                }
+            }
             vm.tick(.{
                 .levels = .{ .owner = &levels, .apply = FieldLevelHost.apply },
                 .stage = stage,
@@ -271,6 +387,8 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .scene_ticks = state.field_state.scene_ticks,
                 .party_slots = s2_event_runtime.activePartySlots(&state.combat),
                 .potch = state.field_state.progress.money,
+                .bag = bag_buf[0..bag_len],
+                .storage = storage_buf[0..storage_len],
                 .live_services = state.s2_live_battles,
             });
             if (stage != null) {
@@ -313,6 +431,10 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             }
             if (vm.takeLevelScale()) |scale| {
                 applyS2LevelScale(state, scale);
+            }
+            if (vm.takeMovie()) |movie_id| {
+                state.active_movie = .{ .id = movie_id };
+                return .none;
             }
             if (vm.takeService()) |svc| {
                 return handleS2Service(state, svc);

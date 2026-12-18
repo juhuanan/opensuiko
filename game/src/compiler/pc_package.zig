@@ -2102,6 +2102,61 @@ pub fn compilePackage(io: std.Io, allocator: std.mem.Allocator, iso: *pc_iso.PcI
     });
     try out_dir.writeFile(io, .{ .sub_path = "audio/field.zon", .data = field_audio_zon });
 
+    // 8.5 Emit PC S1 Story Events (`s1_story_events.zon`) binding real PC rooms and decoded dialogues
+    // onto the unified `s1_story_runtime` campaign progression engine.
+    {
+        const PcStoryEnt = struct {
+            x: i32 = 0,
+            y: i32 = 0,
+            flags: u16 = 0,
+            predicate_hex: []const u8 = "",
+            init_hex: []const u8 = "",
+            talk_hex: []const u8 = "",
+            step_hex: []const u8 = "",
+        };
+        const PcStoryRoom = struct {
+            room_id: []const u8,
+            area_stem: []const u8 = "",
+            room_slot: u16 = 0,
+            dialogue_lines: []const []const u8 = &.{},
+            entities: []const PcStoryEnt = &.{},
+        };
+        var pc_story_rooms: std.ArrayList(PcStoryRoom) = .empty;
+        for (room_list.items, 0..) |rm, ridx| {
+            var lines: std.ArrayList([]const u8) = .empty;
+            var ents: std.ArrayList(PcStoryEnt) = .empty;
+            for (rm.npcs) |npc| {
+                for (npc.pages) |pg| {
+                    if (lines.items.len < 32 and pg.len > 0) try lines.append(allocator, pg);
+                }
+                if (ents.items.len < 16 and lines.items.len > 0) {
+                    const line_idx: u8 = @intCast((lines.items.len - 1) & 0xFF);
+                    const talk_hex = try std.fmt.allocPrint(allocator, "09{x:0>2}0100{x:0>2}00000000fd", .{ @as(u8, @intCast(ridx & 0xFF)), line_idx });
+                    try ents.append(allocator, .{
+                        .x = npc.x,
+                        .y = npc.y,
+                        .talk_hex = talk_hex,
+                    });
+                }
+            }
+            if (lines.items.len > 0 or ents.items.len > 0) {
+                try pc_story_rooms.append(allocator, .{
+                    .room_id = rm.id,
+                    .area_stem = "pc_s1",
+                    .room_slot = @intCast(ridx),
+                    .dialogue_lines = try lines.toOwnedSlice(allocator),
+                    .entities = try ents.toOwnedSlice(allocator),
+                });
+            }
+        }
+        const pc_story_zon = try zon.stringifyAlloc(allocator, .{
+            .schema = "suikoden1-story-events/1",
+            .platform = "pc_s1",
+            .rooms = pc_story_rooms.items,
+        });
+        try out_dir.writeFile(io, .{ .sub_path = "s1_story_events.zon", .data = pc_story_zon });
+    }
+
     // 8. Optionally emit opening movie (`video/opening.sjv` + `video/opening.wav`) when `DATA/VIDEO/OPENING.AVI` is on the ISO.
     var has_movie = false;
     if (include_movie and iso.find("DATA/VIDEO/OPENING.AVI") != null) {

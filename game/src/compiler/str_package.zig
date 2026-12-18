@@ -272,6 +272,102 @@ pub fn compileS2Opening(io: std.Io, allocator: Allocator, root: std.Io.Dir, imag
     });
 }
 
+pub const s2_mid_game_movie_names = [_][]const u8{
+    "DEMO1",
+    "DEMO2",
+    "DEMO3",
+    "DEMO5",
+    "DEMO6",
+    "BOSS0",
+    "BOSS1",
+    "BOSS2",
+    "ROCK",
+};
+
+/// Export every present `CDROM/300_MOVI/<NAME>.STR` mid-game FMV on a PS1
+/// Suikoden II disc into `video/<NAME>.sjv` + `video/<NAME>.wav` plus a
+/// manifest `video/s2-midgame-movies.zon`.
+pub fn compileS2MidGameMovies(
+    io: std.Io,
+    allocator: Allocator,
+    root: std.Io.Dir,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+) !usize {
+    if (!image.geometry.isRaw()) return 0;
+    root.createDirPath(io, "video") catch {};
+    var exported: usize = 0;
+    var manifest_entries: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (manifest_entries.items) |it| allocator.free(it);
+        manifest_entries.deinit(allocator);
+    }
+    for (s2_mid_game_movie_names) |stem| {
+        const disc_path = try std.fmt.allocPrint(allocator, "CDROM/300_MOVI/{s}.STR", .{stem});
+        defer allocator.free(disc_path);
+        const entry = catalog.findEntry(entries, disc_path) catch continue;
+        const sectors: u32 = @intCast((entry.size + 2047) / 2048);
+        if (sectors == 0 or sectors > 30000) continue;
+        const raw = image.extractRawSectors(io, allocator, entry.lba, sectors) catch continue;
+        defer allocator.free(raw);
+
+        root.deleteTree(io, ".codec-mid") catch {};
+        root.createDir(io, ".codec-mid", .default_dir) catch continue;
+        defer root.deleteTree(io, ".codec-mid") catch {};
+        var scratch = root.openDir(io, ".codec-mid", .{ .iterate = true }) catch continue;
+        defer scratch.close(io);
+        scratch.writeFile(io, .{ .sub_path = "movie.str", .data = raw }) catch continue;
+        const v_out = ffmpeg(allocator, io, scratch, &video_args) catch continue;
+        allocator.free(v_out);
+        const a_out = ffmpeg(allocator, io, scratch, &audio_args) catch null;
+        if (a_out) |buf| allocator.free(buf);
+
+        // Count extracted PNG frames in scratch directory
+        var frame_count: u32 = 0;
+        var it = scratch.iterate();
+        while (it.next(io) catch null) |f| {
+            if (f.kind == .file and std.mem.startsWith(u8, f.name, "frame_") and std.mem.endsWith(u8, f.name, ".png")) {
+                frame_count += 1;
+            }
+        }
+        if (frame_count == 0) continue;
+
+        // Read width/height from first PNG IHDR (offset 16..24)
+        const first_png = scratch.readFileAlloc(io, "frame_00001.png", allocator, .limited(2 * 1024 * 1024)) catch continue;
+        defer allocator.free(first_png);
+        if (first_png.len < 24) continue;
+        const w = std.mem.readInt(u16, first_png[18..20], .big);
+        const h = std.mem.readInt(u16, first_png[22..24], .big);
+        if (w == 0 or h == 0) continue;
+
+        const video_path = try std.fmt.allocPrint(allocator, "video/{s}.sjv", .{stem});
+        defer allocator.free(video_path);
+        const audio_path = try std.fmt.allocPrint(allocator, "video/{s}.wav", .{stem});
+        defer allocator.free(audio_path);
+        _ = writePack(io, allocator, scratch, root, video_path, frame_count, .{ .width = w, .height = h, .fps = str.fps }) catch continue;
+        if (scratch.readFileAlloc(io, "movie.wav", allocator, .limited(32 * 1024 * 1024))) |wav| {
+            defer allocator.free(wav);
+            root.writeFile(io, .{ .sub_path = audio_path, .data = wav }) catch {};
+        } else |_| {}
+
+        try manifest_entries.append(allocator, try std.fmt.allocPrint(
+            allocator,
+            "        .{{ .id = \"{s}\", .disc_path = \"{s}\", .frames = {d}, .width = {d}, .height = {d}, .video_path = \"{s}\", .audio_path = \"{s}\" }},\n",
+            .{ stem, disc_path, frame_count, w, h, video_path, audio_path },
+        ));
+        exported += 1;
+    }
+    if (exported > 0) {
+        var buf: std.ArrayList(u8) = .empty;
+        defer buf.deinit(allocator);
+        try buf.appendSlice(allocator, ".{\n    .schema = \"suikoden2-midgame-movies/1\",\n    .movies = .{\n");
+        for (manifest_entries.items) |row| try buf.appendSlice(allocator, row);
+        try buf.appendSlice(allocator, "    },\n}\n");
+        try root.writeFile(io, .{ .sub_path = "video/s2-midgame-movies.zon", .data = buf.items });
+    }
+    return exported;
+}
+
 test "SJV frame validation rejects a truncated PNG and WAV parser rejects a truncated file" {
     try std.testing.expectError(error.InvalidStrPngFrame, checkedPng("\x89PNG\r\n\x1a\n", .{}));
     try std.testing.expectError(error.InvalidStrWav, sampleFrames("RIFF\x0f\x00\x00\x00WAVE"));

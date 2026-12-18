@@ -188,6 +188,10 @@ pub const Boot = struct {
         }
         try state.validateScenePartyChanges();
         try state.initializeRoomVisit();
+        if (self.bundle.s1_story_events) |packet| {
+            state.s1_vm = journey.s1_story_runtime.State.init(packet);
+            state.s1_vm.?.enterRoom(journey.roomId(state.package, state.field_state.room));
+        }
         if (self.bundle.s2_events) |packet| {
             state.s2_duel_programs = self.bundle.s2_duel_programs;
             state.s2_war_plans = self.bundle.s2_war_plans;

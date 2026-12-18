@@ -162,17 +162,50 @@ pub const Packet = struct {
         if (!std.meta.eql(p.coverage, sites.measure(p.areas))) return error.InvalidS2RequestCoverage;
         if (std.ascii.eqlIgnoreCase(p.scope, "all") and (p.coverage.overlays != 244 or p.coverage.source_requests != 157 or p.coverage.event_packet_requests != 154 or p.coverage.source_only_requests != 3)) return error.InvalidS2RequestCoverage;
     }
+    pub fn verifyRegional(p: *const Packet) !void {
+        if (!eq(p.schema, schema) or p.scope.len == 0 or p.scope.len > 2048 or p.areas.len == 0 or p.areas.len > 244) return error.InvalidS2Roster;
+        _ = try claim(p.executable_sha256);
+        _ = try claim(p.event_packet_sha256);
+        _ = try claim(p.scene_sources_sha256);
+        if (p.identities.names.len != 180) return error.InvalidS2RosterDimensions;
+        if (p.play.len != 111) return error.InvalidS2PartyRegistration;
+        var seen: [2]std.StaticBitSet(256) = @splat(.empty);
+        for (p.play, 0..) |b, i| {
+            const r = @backingInt(b.role);
+            if (b.cid == 0 or b.cid >= p.identities.names.len or p.identities.names[b.cid].len == 0 or seen[r].isSet(b.cid) or (i < 83) != (b.role == .active) or
+                !std.mem.startsWith(u8, b.path, "CDROM/120_PLAY/") or b.lba == 0 or b.bytes < 36) return error.InvalidS2PartyRegistration;
+            seen[r].set(b.cid);
+        }
+        for (p.areas) |ar| for (ar.sites) |s| {
+            const req = try sites.decode(s.instruction_hex);
+            for (req.members()) |e| {
+                const n = p.nameRow(e.cid) orelse return error.InvalidS2RequestCharacter;
+                if (n.len == 0) return error.InvalidS2RequestCharacter;
+            }
+        };
+        if (!std.meta.eql(p.coverage, sites.measure(p.areas))) return error.InvalidS2RequestCoverage;
+    }
     pub fn encode(p: *const Packet, a: std.mem.Allocator) ![]u8 {
         try p.verify();
         return zon.stringifyAllocOptions(a, p.*, .{ .emit_default_optional_fields = false, .whitespace = true });
     }
+    pub fn encodeRegional(p: *const Packet, a: std.mem.Allocator) ![]u8 {
+        try p.verifyRegional();
+        return zon.stringifyAllocOptions(a, p.*, .{ .emit_default_optional_fields = false, .whitespace = true });
+    }
 };
 pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, bytes, expected, exe, events_digest, scene_bytes, events, false);
+}
+pub fn loadRegional(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, bytes, expected, exe, events_digest, scene_bytes, events, true);
+}
+fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype, regional: bool) !zon.Parsed(Packet) {
     if (bytes.len > max_bytes or scene_bytes.len > ledger_max) return error.S2RosterInputTooLarge;
     if (!eq(&sha(bytes), expected)) return error.S2RosterPackageMismatch;
     const p = try zon.parseWire(Packet, a, bytes, .{});
     errdefer p.deinit();
-    try p.value.verify();
+    if (regional) try p.value.verifyRegional() else try p.value.verify();
     if (!eq(p.value.executable_sha256, exe)) return error.S2RosterDiscMismatch;
     if (!eq(p.value.event_packet_sha256, events_digest) or !eq(p.value.scene_sources_sha256, &sha(scene_bytes))) return error.S2RosterFieldMismatch;
     try sites.bind(p.value.areas, events, scene_bytes, scratch, p.value.scope);

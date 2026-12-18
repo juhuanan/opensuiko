@@ -11,6 +11,9 @@ pub const Mark = opcode.RouteMark;
 pub const Collector = struct {
     areas: std.ArrayList(wire.Area) = .empty,
     pub fn observe(c: *Collector, a: std.mem.Allocator, scratch: std.mem.Allocator, exe: []const u8, o: anytype, scenes: anytype, marks: []const Mark) !void {
+        return c.observeForProfile(a, scratch, &@import("s2_release.zig").north_america_1_0_profile, exe, o, scenes, marks);
+    }
+    pub fn observeForProfile(c: *Collector, a: std.mem.Allocator, scratch: std.mem.Allocator, profile: *const @import("s2_release.zig").Profile, exe: []const u8, o: anytype, scenes: anytype, marks: []const Mark) !void {
         const list = try a.alloc(wire.Scene, scenes.len);
         var idx: usize = 0;
         for (o.scenes, scenes, list) |sc, source, *out| {
@@ -49,11 +52,14 @@ pub const Collector = struct {
         }
         if (idx != marks.len) return error.S2RouteOwnerMismatch;
         const addr = wire.Address{ .region = o.region, .area = o.area };
-        try c.areas.append(a, .{ .id = o.id, .region = o.region, .area = o.area, .lba = @intCast(o.lba), .bytes = @intCast(o.bytes), .sha256 = o.sha256, .registered = o.registered, .native_default = if (o.registered) try defaults.read(exe, addr) else null, .scenes = list });
+        try c.areas.append(a, .{ .id = o.id, .region = o.region, .area = o.area, .lba = @intCast(o.lba), .bytes = @intCast(o.bytes), .sha256 = o.sha256, .registered = o.registered, .native_default = if (o.registered) try defaults.readForProfile(exe, profile, addr) else null, .scenes = list });
     }
     pub fn write(c: Collector, io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, exe: []const u8, ev_hash: []const u8, scene_hash: []const u8, rooms: anytype, scene_ledger: anytype) ![64]u8 {
+        return c.writeWithMode(io, gpa, dir, scope, exe, ev_hash, scene_hash, rooms, scene_ledger, false);
+    }
+    pub fn writeWithMode(c: Collector, io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, exe: []const u8, ev_hash: []const u8, scene_hash: []const u8, rooms: anytype, scene_ledger: anytype, regional: bool) ![64]u8 {
         var p = wire.Packet{ .schema = wire.schema, .scope = scope, .executable_sha256 = exe, .event_packet_sha256 = ev_hash, .scene_sources_sha256 = scene_hash, .semantics = .source_evidence_not_reachability, .areas = c.areas.items, .coverage = .{} };
-        try wire.verifySources(&p);
+        if (regional) try wire.verifySourcesRegional(&p) else try wire.verifySources(&p);
         p.coverage = try wire.classifyAll(&p, rooms, true);
         p.stage_paths = try wire.paths.collect(gpa, &p, scene_ledger);
         defer gpa.free(p.stage_paths.?.pairs);

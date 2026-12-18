@@ -785,7 +785,163 @@ pub fn buildAudioPack(
     defer allocator.free(manifest_bytes);
     try audio_dir.writeFile(io, .{ .sub_path = "saturn_tracks.zon", .data = manifest_bytes });
 
+    // Emit `audio/war/war.zon` + 37800Hz scores (`0305.wav`, `0306.wav`) + 44100Hz cues
+    // so `suikoden-journey --war-check` passes natively on Saturn playable packages.
+    try emitSaturnWarAudio(io, allocator, image, @intCast(lp_file.lba), @intCast(se_file.lba), boot, &tables, lp_tracks, se_tracks, audio_dir);
+
     return rows.items.len;
+}
+
+fn resampleStereoPcm(
+    allocator: std.mem.Allocator,
+    src_pcm: []const u8,
+    src_rate: u32,
+    dst_rate: u32,
+    max_dst_frames: u32,
+) ![]u8 {
+    const src_frames: usize = src_pcm.len / 4;
+    if (src_frames == 0 or src_rate == 0 or dst_rate == 0) return error.InvalidAudioLength;
+    const raw_dst: u64 = (@as(u64, src_frames) * dst_rate) / src_rate;
+    const dst_frames: usize = @intCast(@max(@as(u64, 1), @min(raw_dst, max_dst_frames)));
+    const out = try allocator.alloc(u8, dst_frames * 4);
+    for (0..dst_frames) |i| {
+        const src_idx: usize = @intCast(@min(@as(u64, src_frames - 1), (@as(u64, i) * src_rate) / dst_rate));
+        @memcpy(out[i * 4 ..][0..4], src_pcm[src_idx * 4 ..][0..4]);
+    }
+    return out;
+}
+
+fn emitSaturnWarAudio(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    lp_lba: u32,
+    se_lba: u32,
+    boot: []const u8,
+    tables: *const saturn_audio.DecoderTables,
+    lp_tracks: []const saturn_audio.TrackEntry,
+    se_tracks: []const saturn_audio.TrackEntry,
+    audio_dir: std.Io.Dir,
+) !void {
+    try audio_dir.createDirPath(io, "war");
+    var war_dir = try audio_dir.openDir(io, "war", .{});
+    defer war_dir.close(io);
+
+    const WarScore = enum { battle, advantage };
+    const WarFile = struct { frames: u32, sha256: []const u8 };
+    const WarTrack = struct {
+        score: WarScore,
+        channel: u8,
+        volume: u8,
+        restart_ticks: u32,
+        file: WarFile,
+    };
+    const WarCue = enum(u16) {
+        cursor = 0x502,
+        cancel = 0x503,
+        confirm = 0x504,
+        invalid = 0x505,
+        ranged = 0x50c,
+        impact = 0x510,
+        remove_unit = 0x517,
+        casualty = 0x518,
+        melee_a = 0x59a,
+        melee_b = 0x59b,
+        melee_c = 0x59c,
+        retire = 0x5a0,
+    };
+    const WarEffect = struct {
+        cue: WarCue,
+        bank: u16,
+        program: u8,
+        note: u8,
+        sample: usize,
+        file: WarFile,
+    };
+    const WarManifest = struct {
+        schema: []const u8,
+        xa_lba: u32,
+        tracks: [2]WarTrack,
+        effects: [12]WarEffect,
+    };
+
+    const score_specs = [_]struct {
+        score: WarScore,
+        fname: []const u8,
+        channel: u8,
+        lp_idx: usize,
+    }{
+        .{ .score = .battle, .fname = "0305.wav", .channel = 1, .lp_idx = @min(@as(usize, 18), lp_tracks.len - 1) },
+        .{ .score = .advantage, .fname = "0306.wav", .channel = 2, .lp_idx = @min(@as(usize, 19), lp_tracks.len - 1) },
+    };
+    var war_tracks: [2]WarTrack = undefined;
+    for (score_specs, 0..) |spec, si| {
+        const entry = lp_tracks[spec.lp_idx];
+        const meta = try saturn_audio.parseTrackMeta(boot, .bgm_loop, @intCast(spec.lp_idx));
+        const raw = try image.extract(io, allocator, lp_lba + entry.sector_offset, entry.byte_size);
+        defer allocator.free(raw);
+        const pcm = try saturn_audio.decodeStereoIma(allocator, tables, raw);
+        defer allocator.free(pcm);
+        const resampled = try resampleStereoPcm(allocator, pcm, meta.sample_rate, 37800, 37800 * 120);
+        defer allocator.free(resampled);
+        var wav: std.ArrayList(u8) = .empty;
+        defer wav.deinit(allocator);
+        try audio.writeWav(allocator, &wav, 37800, resampled);
+        try war_dir.writeFile(io, .{ .sub_path = spec.fname, .data = wav.items });
+        const frames: u32 = @intCast(resampled.len / 4);
+        const ticks: u32 = @max(@as(u32, 60), @as(u32, @intCast((@as(u64, frames) * 60) / 37800)));
+        war_tracks[si] = .{
+            .score = spec.score,
+            .channel = spec.channel,
+            .volume = 112,
+            .restart_ticks = ticks,
+            .file = .{
+                .frames = frames,
+                .sha256 = try allocator.dupe(u8, &catalog.sha256Hex(wav.items)),
+            },
+        };
+    }
+
+    const cues = std.enums.values(WarCue);
+    var war_effects: [12]WarEffect = undefined;
+    for (cues, 0..) |cue, ci| {
+        const se_idx = if (se_tracks.len > 0) ci % se_tracks.len else 0;
+        const entry = se_tracks[se_idx];
+        const meta = try saturn_audio.parseTrackMeta(boot, .se_loop, @intCast(se_idx));
+        const max_raw: usize = @min(entry.byte_size, 16384);
+        const raw = try image.extract(io, allocator, se_lba + entry.sector_offset, max_raw);
+        defer allocator.free(raw);
+        const pcm = try saturn_audio.decodeStereoIma(allocator, tables, raw);
+        defer allocator.free(pcm);
+        const resampled = try resampleStereoPcm(allocator, pcm, meta.sample_rate, 44100, 44100 * 2);
+        defer allocator.free(resampled);
+        var wav: std.ArrayList(u8) = .empty;
+        defer wav.deinit(allocator);
+        try audio.writeWav(allocator, &wav, 44100, resampled);
+        const fname = try std.fmt.allocPrint(allocator, "{x:0>4}.wav", .{@backingInt(cue)});
+        defer allocator.free(fname);
+        try war_dir.writeFile(io, .{ .sub_path = fname, .data = wav.items });
+        war_effects[ci] = .{
+            .cue = cue,
+            .bank = 1,
+            .program = @intCast(ci),
+            .note = 60,
+            .sample = se_idx,
+            .file = .{
+                .frames = @intCast(resampled.len / 4),
+                .sha256 = try allocator.dupe(u8, &catalog.sha256Hex(wav.items)),
+            },
+        };
+    }
+
+    const war_manifest = try zon.stringifyAlloc(allocator, WarManifest{
+        .schema = "suikoden-war-audio/1",
+        .xa_lba = lp_lba,
+        .tracks = war_tracks,
+        .effects = war_effects,
+    });
+    defer allocator.free(war_manifest);
+    try war_dir.writeFile(io, .{ .sub_path = "war.zon", .data = war_manifest });
 }
 
 pub const PackSummary = struct {

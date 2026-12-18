@@ -111,8 +111,50 @@ pub const Packet = struct {
         content.update(&sha256(normalized));
         return content.finalResult();
     }
+    pub fn contentHashRegional(p: *const Packet, a: std.mem.Allocator) ![64]u8 {
+        if (!std.mem.eql(u8, p.schema, schema) or !std.mem.eql(Command, &p.commands, &commands)) return error.InvalidDuelPackage;
+        var physical = Sha.init(.{});
+        physical.update("opensuiko-s2-duel-sources/1\x00");
+        physical.update(&try unhex(p.executable_sha256));
+        var rules: [7]Program = undefined;
+        for (p.programs, 0..) |row, i| {
+            const r = row.rules;
+            if (r.selector != i or r.previously_loaded != (i == 6) or
+                !matchesPath(r.program.path, "IPRG_", names[i])) return error.InvalidNativeDuelSelector;
+            physical.update(&.{r.selector});
+            try hashFile(&physical, r.program, row.program_sha256);
+            if (i == 6) {
+                if (r.material_owner != .embedded_in_resident_program or r.data_file != null or row.material_sha256 != null or r.program_base != r.data_base) return error.WrongDuelMaterialOwner;
+                physical.update(&.{0});
+            } else {
+                const src = r.data_file orelse return error.WrongDuelMaterialOwner;
+                const h = row.material_sha256 orelse return error.WrongDuelMaterialOwner;
+                if (r.material_owner != .selector_disc_read or !matchesPath(src.path, "IDAT_", names[i]) or r.data_base != 0x8002b000) return error.WrongDuelMaterialOwner;
+                physical.update(&.{1});
+                try hashFile(&physical, src, h);
+            }
+            rules[i] = r;
+        }
+        const sources = physical.finalResult();
+        const normalized = try compact(a, .{ .programs = rules });
+        defer a.free(normalized);
+        var content = Sha.init(.{});
+        content.update("opensuiko-s2-duel-package/1\x00");
+        content.update(&sources);
+        content.update(&sha256(normalized));
+        return std.fmt.bytesToHex(content.finalResult(), .lower);
+    }
+    pub fn validateRegional(p: *const Packet, a: std.mem.Allocator, expected: []const u8) !void {
+        const computed = try p.contentHashRegional(a);
+        if (!std.mem.eql(u8, p.content_sha256, &computed) or !std.mem.eql(u8, expected, &computed))
+            return error.DuelPackageContentMismatch;
+    }
     pub fn encode(p: *const Packet, a: std.mem.Allocator) ![]u8 {
         try p.validate(a, retail_content);
+        return compact(a, p.*);
+    }
+    pub fn encodeRegional(p: *const Packet, a: std.mem.Allocator) ![]u8 {
+        try p.validateRegional(a, p.content_sha256);
         return compact(a, p.*);
     }
 };
@@ -152,7 +194,7 @@ pub const Origin = enum { unverified, selected_area_preview, retail_new_game };
 /// Supplied by an independent, already validated package owner. A filename
 /// or idat_00..06 list does not witness the BOOT+journey+new_game origin.
 /// The existing s2_provenance.zon has no claim on legacy packages.
-pub const Pair = struct { origin: Origin, executable_sha256: ?[]const u8, expected_sha256: ?[]const u8 };
+pub const Pair = struct { origin: Origin, executable_sha256: ?[]const u8, expected_sha256: ?[]const u8, regional: bool = false };
 pub const Binding = union(enum) { s1, s2: Pair };
 pub fn Parsed(comptime S1: type) type {
     return union(enum) {
@@ -182,13 +224,17 @@ pub fn decode(comptime S1: type, a: std.mem.Allocator, bytes: []const u8, bindin
     const boot = pair.executable_sha256 orelse return error.MissingDuelPackageProvenance;
     const expected = pair.expected_sha256 orelse return error.MissingDuelPackageProvenance;
     _ = unhex(boot) catch return error.UnrecognizedDuelClaim;
-    if (!std.mem.eql(u8, expected, retail_content)) return error.UnrecognizedDuelClaim;
+    if (!pair.regional and !std.mem.eql(u8, expected, retail_content)) return error.UnrecognizedDuelClaim;
     const p = try zon.parseWire(Packet, a, bytes, .{});
     errdefer p.deinit();
     // Tie the independently observed disc to this packet. The pinned set
     // fingerprint below authenticates the original executable and every
     // physical program/material, so no separate retail definition is needed.
-    try p.value.validate(a, expected);
+    if (pair.regional) {
+        try p.value.validateRegional(a, expected);
+    } else {
+        try p.value.validate(a, expected);
+    }
     if (!std.mem.eql(u8, p.value.executable_sha256, boot)) return error.S2DuelDiscSourceMismatch;
     return .{ .s2 = p };
 }

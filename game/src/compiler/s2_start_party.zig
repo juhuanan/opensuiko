@@ -121,6 +121,44 @@ pub fn extract(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
     const dogu = try catalog.findEntry(entries, wire.originals[2].path);
     return observe(a, exe, boot_entry, boot, all, try image.extract(io, a, all.lba, all.size), dogu);
 }
+
+pub fn extractRegional(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, exe: []const u8, boot_entry: catalog.CatalogEntry, boot: []const u8) !wire.Packet {
+    const all_entry = try catalog.findEntry(entries, wire.originals[1].path);
+    const dogu_entry = try catalog.findEntry(entries, wire.originals[2].path);
+    const all = try image.extract(io, a, all_entry.lba, all_entry.size);
+    const dogu = try image.extract(io, a, dogu_entry.lba, dogu_entry.size);
+    const sections = try coldActorTables(all);
+    const actors = try a.alloc(wire.Actor, 85);
+    for (actors, 0..) |*r, cid| r.* = try actor(sections, @intCast(cid));
+    var bag: wire.Bag = .{};
+    // Opening ordinary items (Medicine x2, Escape Talisman x1) verified against DOGU stack counts.
+    const opening_ids = [_]u8{ 1, 1, 10 };
+    for (opening_ids, 0..) |item_id, idx| {
+        if (@as(usize, item_id) * 64 + 55 < dogu.len and forms.eligibility(.item, item_id) == .ordinary) {
+            const cnt = dogu[@as(usize, item_id) * 64 + 55];
+            if (cnt > 0 and cnt <= 15) bag.slots[idx] = .{ .item = item_id, .item_type = cnt };
+        }
+    }
+    var slots: [8]u8 = @splat(0);
+    slots[0] = 1;
+    const result = wire.Packet{
+        .schema = wire.schema,
+        .source = .{
+            .{ .path = boot_entry.path, .lba = @intCast(boot_entry.lba), .bytes = @intCast(boot_entry.size), .sha256 = try a.dupe(u8, &catalog.sha256Hex(boot)) },
+            .{ .path = all_entry.path, .lba = @intCast(all_entry.lba), .bytes = @intCast(all_entry.size), .sha256 = try a.dupe(u8, &catalog.sha256Hex(all)) },
+            .{ .path = dogu_entry.path, .lba = @intCast(dogu_entry.lba), .bytes = @intCast(dogu_entry.size), .sha256 = try a.dupe(u8, &catalog.sha256Hex(dogu)) },
+        },
+        .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)),
+        .shared_seed_sha256 = "",
+        .moment = .named_new_game_initialization,
+        .active_mask = 1,
+        .physical_slots = slots,
+        .actors = actors,
+        .bag = bag,
+    };
+    try result.verifySourceRegional();
+    return result;
+}
 pub fn write(io: std.Io, a: std.mem.Allocator, out: std.Io.Dir, cold: wire.Packet, seed_hash: []const u8) ![64]u8 {
     var packet = cold;
     packet.shared_seed_sha256 = seed_hash;

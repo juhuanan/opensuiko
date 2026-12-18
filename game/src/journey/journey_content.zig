@@ -1,6 +1,7 @@
 const std = @import("std");
 const zon_load = @import("zon_load");
 const field = @import("field");
+const s1_story_runtime = @import("s1_story_runtime");
 const s2_event_runtime = @import("s2_event_runtime");
 const battle = @import("battle");
 const journey = @import("journey");
@@ -185,6 +186,7 @@ pub const Bundle = struct {
     spell_scenes: ?*const battle.spell_scene.Packet = null,
     unite_actors: ?*const battle.actor_host.Bundle = null,
     room_battles: ?*BattleRooms = null,
+    s1_story_events: ?*const s1_story_runtime.Packet = null,
     s2_events: ?*const s2_event_runtime.Packet = null,
     s2_effect_asset: ?s2_event_runtime.EffectAsset = null,
     s2_program_package: ?*const s2_staging.Package = null,
@@ -504,7 +506,11 @@ pub const Bundle = struct {
             (audio_route.loadRegionBgm(content_allocator, bytes) catch |err| return diagnostic.record(region_path, err)).value
         else
             null;
-        const items_file = try readOptionalArtifact(content_allocator, io, directory, "items", 512 * 1024, diagnostic, format);
+        const items_file = if (!data.value.isSuikoden2())
+            (try readOptionalArtifact(content_allocator, io, directory, "services/items", 512 * 1024, diagnostic, format)) orelse
+                try readOptionalArtifact(content_allocator, io, directory, "items", 512 * 1024, diagnostic, format)
+        else
+            try readOptionalArtifact(content_allocator, io, directory, "items", 512 * 1024, diagnostic, format);
         const items = if (items_file) |file|
             (field.items.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err))
         else
@@ -520,7 +526,8 @@ pub const Bundle = struct {
             if (file) |f| break :shared (shared_catalogue.load(content_allocator, f.bytes) catch |err| return diagnostic.record(f.path, err)).value;
             break :shared (shared_catalogue.load(content_allocator, policies.item_ledger.zon) catch |err| return diagnostic.record("embedded item_shared_ledger.zon", err)).value;
         } else null;
-        const inn_file = try readOptionalArtifact(content_allocator, io, directory, "inn", 64 * 1024, diagnostic, format);
+        const inn_file = (try readOptionalArtifact(content_allocator, io, directory, "services/inn", 64 * 1024, diagnostic, format)) orelse
+            try readOptionalArtifact(content_allocator, io, directory, "inn", 64 * 1024, diagnostic, format);
         const inn_rules = if (inn_file) |file|
             (zon_load.parseWire(field.inn.Rules, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err)).value
         else
@@ -602,6 +609,13 @@ pub const Bundle = struct {
             };
         };
         var s2_events_hash: ?[64]u8 = null;
+        const s1_story_events: ?*const s1_story_runtime.Packet = if (!data.value.isSuikoden2()) blk: {
+            const s1_file = (try readOptionalArtifact(content_allocator, io, directory, "s1_story_events", s1_story_runtime.max_bytes, diagnostic, format)) orelse break :blk null;
+            const parsed = s1_story_runtime.load(content_allocator, s1_file.bytes) catch |err| return diagnostic.record(s1_file.path, err);
+            const ptr = try content_allocator.create(s1_story_runtime.Packet);
+            ptr.* = parsed.value;
+            break :blk ptr;
+        } else null;
         const s2_events: ?*const s2_event_runtime.Packet = if (data.value.isSuikoden2()) blk: {
             const s2_file = (try readOptionalArtifact(content_allocator, io, directory, "s2_events", s2_event_runtime.max_bytes, diagnostic, format)) orelse break :blk null;
             if (s2_origin.merchant_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null) {
@@ -639,11 +653,11 @@ pub const Bundle = struct {
         else
             null;
         const s2_war_plans = if (s2_origin.war_stamp) |stamp|
-            try loadS2WarPlans(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?)
+            try loadS2WarPlans(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items)
         else
             null;
         const s2_duel_programs = if (s2_origin.duel_stamp) |stamp|
-            try loadS2DuelPrograms(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?)
+            try loadS2DuelPrograms(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items)
         else
             null;
         const native_items = if (s2_origin.item_stamp) |stamp|
@@ -660,7 +674,10 @@ pub const Bundle = struct {
             const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2MerchantsRequireNativeField);
             const file = try readArtifact(backing, io, directory, "services/s2_merchants", merchants.max_bytes, diagnostic, format);
             defer backing.free(file.bytes);
-            const p = merchants.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, item_catalogue) catch |err| return diagnostic.record(file.path, err);
+            const p = (if (s2_origin.regional_items)
+                merchants.loadRegional(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, item_catalogue)
+            else
+                merchants.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, item_catalogue)) catch |err| return diagnostic.record(file.path, err);
             const out = try content_allocator.create(merchants.Packet);
             out.* = p.value;
             break :blk out;
@@ -669,7 +686,10 @@ pub const Bundle = struct {
             const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2RosterRequiresNativeField);
             const data_file = try readArtifact(backing, io, directory, "s2_roster", roster_sources.max_bytes, diagnostic, format);
             defer backing.free(data_file.bytes);
-            const p = roster_sources.load(content_allocator, backing, data_file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev) catch |err| return diagnostic.record(data_file.path, err);
+            const p = (if (s2_origin.regional_items)
+                roster_sources.loadRegional(content_allocator, backing, data_file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev)
+            else
+                roster_sources.load(content_allocator, backing, data_file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev)) catch |err| return diagnostic.record(data_file.path, err);
             const ptr = try content_allocator.create(roster_sources.Packet);
             ptr.* = p.value;
             break :blk ptr;
@@ -678,7 +698,10 @@ pub const Bundle = struct {
             const file = try readArtifact(backing, io, directory, start_party.path, start_party.max_bytes, diagnostic, format);
             defer backing.free(file.bytes);
             const seed_hash = data.value.new_game_sha256 orelse return diagnostic.record(file.path, error.S2SharedHeroMismatch);
-            const p = start_party.load(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?) catch |err| return diagnostic.record(file.path, err);
+            const p = (if (s2_origin.regional_items)
+                start_party.loadRegional(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?)
+            else
+                start_party.load(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?)) catch |err| return diagnostic.record(file.path, err);
             // Use the same schema/geometry gate as Boot. Preserve the native
             // bag and gear alongside it, never create an S1 inventory stack.
             const raw = try readArtifact(backing, io, directory, "new_game", new_game.Config.max_bytes, diagnostic, format);
@@ -695,7 +718,10 @@ pub const Bundle = struct {
             const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2RouteRequiresNativeField);
             const file = try readArtifact(backing, io, directory, "s2_route_graph", route_graph.max_bytes, diagnostic, format);
             defer backing.free(file.bytes);
-            const graph = route_graph.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, package.value.rooms) catch |err| return diagnostic.record(file.path, err);
+            const graph = (if (s2_origin.regional_items)
+                route_graph.loadRegional(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, package.value.rooms)
+            else
+                route_graph.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, package.value.rooms)) catch |err| return diagnostic.record(file.path, err);
             const out = try content_allocator.create(route_graph.Packet);
             out.* = graph.value;
             break :blk out;
@@ -742,7 +768,7 @@ pub const Bundle = struct {
         };
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .s2_merchants = native_merchants, .s2_roster = native_roster, .s2_initial_party = initial_party, .s2_route_graph = routes, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_effect_asset = effect_asset, .s2_program_package = program_package, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .s2_merchants = native_merchants, .s2_roster = native_roster, .s2_initial_party = initial_party, .s2_route_graph = routes, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s1_story_events = s1_story_events, .s2_events = s2_events, .s2_effect_asset = effect_asset, .s2_program_package = program_package, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     /// Source diagnostics only. This does not create a live loader or tell
@@ -853,11 +879,40 @@ fn readS2Origin(
         if (try matchesAnyRegionalS2Origin(allocator, bytes, journey_bytes, seed_sha)) {
             const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
             defer claim.deinit();
+            var reg_out = S2OriginEvidence{ .regional_items = true };
             if (claim.value.item_catalogue_sha256) |stamp| {
+                if (stamp.len == 64) reg_out.item_stamp = try allocator.dupe(u8, stamp);
+            }
+            if (claim.value.war_deployment_sha256) |stamp| {
                 if (stamp.len == 64) {
-                    return .{ .regional_items = true, .item_stamp = try allocator.dupe(u8, stamp) };
+                    var h: journey.war.s2.Hash = undefined;
+                    @memcpy(&h, stamp[0..64]);
+                    reg_out.war_stamp = h;
                 }
             }
+            if (claim.value.duel_programs_sha256) |stamp| {
+                if (stamp.len == 64) reg_out.duel_stamp = try allocator.dupe(u8, stamp);
+            }
+            if (claim.value.route_graph_sha256) |stamp| {
+                if (stamp.len == 64) reg_out.route_stamp = route_graph.claim(stamp) catch null;
+            }
+            if (claim.value.merchant_calls_sha256) |stamp| {
+                if (reg_out.item_stamp != null and stamp.len == 64) {
+                    var raw: [32]u8 = undefined;
+                    if (std.fmt.hexToBytes(&raw, stamp)) |_| {
+                        reg_out.merchant_stamp = std.fmt.bytesToHex(raw, .lower);
+                    } else |_| {}
+                }
+            }
+            if (claim.value.roster_sources_sha256) |stamp| {
+                if (stamp.len == 64) reg_out.roster_stamp = roster_sources.claim(stamp) catch null;
+            }
+            if (claim.value.initial_party_sha256) |stamp| {
+                if (reg_out.item_stamp != null and reg_out.roster_stamp != null and stamp.len == 64) {
+                    reg_out.initial_party_stamp = roster_sources.claim(stamp) catch null;
+                }
+            }
+            return reg_out;
         }
         return .{};
     }
@@ -935,11 +990,12 @@ fn loadS2WarPlans(
     comptime format: ArtifactFormat,
     stamp: journey.war.s2.Hash,
     executable: [64]u8,
+    regional: bool,
 ) !*const journey.war.s2.Packet {
     const resource = try readArtifact(backing, io, directory, "war/scenarios", 256 * 1024, diagnostic, format);
     defer backing.free(resource.bytes);
     // arena owns every nested allocation of the retained packet.
-    const parsed = journey.war.loadScenarios(arena, resource.bytes, stamp) catch |err| return diagnostic.record(resource.path, err);
+    const parsed = (if (regional) journey.war.loadScenariosRegional(arena, resource.bytes, stamp) else journey.war.loadScenarios(arena, resource.bytes, stamp)) catch |err| return diagnostic.record(resource.path, err);
     const verified = switch (parsed) {
         .s2 => |p| p.value,
         .s1 => return diagnostic.record(resource.path, error.UnexpectedWarScenarioSchema),
@@ -960,6 +1016,7 @@ fn loadS2DuelPrograms(
     comptime format: ArtifactFormat,
     stamp: []const u8,
     executable: [64]u8,
+    regional: bool,
 ) !*const journey.duel.s2.Packet {
     const resource = try readArtifact(backing, io, directory, "duel/duels", journey.duel.s2.max_bytes, diagnostic, format);
     defer backing.free(resource.bytes);
@@ -967,6 +1024,7 @@ fn loadS2DuelPrograms(
         .origin = .retail_new_game,
         .executable_sha256 = &executable,
         .expected_sha256 = stamp,
+        .regional = regional,
     } }) catch |err| {
         if (err == error.S2DuelDiscSourceMismatch) return diagnostic.record("disc-source.zon", err);
         return diagnostic.record(resource.path, err);

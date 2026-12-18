@@ -145,6 +145,7 @@ pub fn beginCombat(state: anytype, encounter: usize) !void {
     }
     state.syncProgressFromField();
     state.checkpoint = Checkpoint.capture(&state.combat, state.elapsed_ticks);
+    state.combat.script.clear();
     startCombat(state, encounter);
 }
 
@@ -174,6 +175,7 @@ fn startCombat(state: anytype, encounter: usize) void {
 }
 
 pub fn returnFromBattle(state: anytype, won: bool) void {
+    state.combat.script.clear();
     if (state.encounter_trigger) |index| {
         if (won) {
             state.combat.progress.story.complete(state.data.encounters[index].flag);

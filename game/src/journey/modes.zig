@@ -191,6 +191,19 @@ pub fn startS2War(state: *journey.State, session: war.s2.Session) !void {
     state.field_state.action_pending = false;
 }
 
+pub fn startWarBySelector(state: *journey.State, allocator: std.mem.Allocator, selector: u8, rng_state: u32) !void {
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
+    const parsed = try war.load(allocator, war_scenarios_data.zon);
+    errdefer parsed.deinit();
+    if (parsed.value.scenarios.len == 0) return error.UnknownWarScenario;
+    const scenario = parsed.value.scenarios[selector % parsed.value.scenarios.len];
+    const session = try war_session.Session.init(allocator, .{ .scenario = scenario, .rng = .{ .state = rng_state } });
+    state.active_war = .{ .session = session, .parsed = parsed };
+    state.mode = .war;
+    state.field_state.walking = false;
+    state.field_state.action_pending = false;
+}
+
 pub fn startWarById(state: *journey.State, allocator: std.mem.Allocator, scenario_id: []const u8, rng_state: u32) !void {
     if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
     const parsed = try war.load(allocator, war_scenarios_data.zon);

@@ -18,7 +18,9 @@ const psp_s1_journey = @import("psp_s1_journey.zig");
 const psp_s2_journey = @import("psp_s2_journey.zig");
 const s2_campaign_export = @import("s2_campaign_export.zig");
 const s2_release = @import("s2_release.zig");
+const saturn_playable = @import("saturn_playable.zig");
 const saturn_release = @import("saturn_release.zig");
+const saturn_vfs = @import("saturn_vfs.zig");
 const zon = @import("zon_fmt.zig");
 
 const protected_dirs = [_][]const u8{
@@ -180,7 +182,7 @@ pub fn detectSource(
                         .game = .s1,
                         .release_label = try allocator.dupe(u8, @tagName(prof.id)),
                         .disc_id = try allocator.dupe(u8, prof.boot_path),
-                        .supports_direct_install = false,
+                        .supports_direct_install = true,
                     };
                 }
             } else |_| {}
@@ -192,7 +194,7 @@ pub fn detectSource(
                     .game = .s1,
                     .release_label = try allocator.dupe(u8, @tagName(sat_id.id)),
                     .disc_id = try allocator.dupe(u8, sat_id.ip.trimmedProduct()),
-                    .supports_direct_install = false,
+                    .supports_direct_install = true,
                 };
             } else |_| {}
         } else |_| {}
@@ -234,11 +236,7 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, cmd, "detect") or std.mem.eql(u8, cmd, "inspect")) {
         const det = try detectSource(init.io, arena, init.environ_map, src_path);
-        const rec_cmd = switch (det.kind) {
-            .ps1_s1 => try std.fmt.allocPrint(arena, "make canonical-native-candidate DISC=\"{s}\" CANONICAL_NATIVE_OUT=<out-dir>", .{src_path}),
-            .saturn_s1 => try std.fmt.allocPrint(arena, "make build ZIG_BUILD_ARGS='compile-saturn -- extract-all \"{s}\" <out-dir>'", .{src_path}),
-            else => try std.fmt.allocPrint(arena, "suikoden-install install \"{s}\" <out-dir>", .{src_path}),
-        };
+        const rec_cmd = try std.fmt.allocPrint(arena, "suikoden-install install \"{s}\" <out-dir>", .{src_path});
         const out = try zon.stringifyAlloc(arena, .{
             .schema = "suikoden-source-detect/1",
             .kind = @tagName(det.kind),
@@ -299,27 +297,254 @@ pub fn main(init: std.process.Init) !void {
                 return writeStdout(init.io, try zon.stringifyAlloc(arena, summary));
             },
             .ps1_s1 => {
-                _ = try openCandidateDir(init.io, arena, out_path);
-                const msg = try std.fmt.allocPrint(
-                    arena,
-                    "PS1 Suikoden I ({s} / {s}) uses the canonical standalone builder:\n  make canonical-native-candidate DISC=\"{s}\" CANONICAL_NATIVE_OUT=\"{s}\"\n",
-                    .{ det.release_label, det.disc_id, src_path, out_path },
-                );
-                return writeStdout(init.io, msg);
+                var out_dir = try openCandidateDir(init.io, arena, out_path);
+                out_dir.close(init.io);
+                const summary = try installPs1S1(init, arena, src_path, out_path, det);
+                return writeStdout(init.io, try zon.stringifyAlloc(arena, summary));
             },
             .saturn_s1 => {
-                _ = try openCandidateDir(init.io, arena, out_path);
-                const msg = try std.fmt.allocPrint(
+                const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
+                var image = try disc.resolve(ctx, src_path);
+                defer image.close(init.io);
+                const entries = try catalog.readCatalog(init.io, arena, &image);
+                const info = try saturn_release.identify(init.io, arena, &image, entries);
+                const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+                const vfs = try saturn_vfs.parseTable(arena, boot);
+                var out_dir = try openCandidateDir(init.io, arena, out_path);
+                defer out_dir.close(init.io);
+                const cue_text: ?[]const u8 = if (findSiblingCue(init.io, arena, src_path)) |cp|
+                    std.Io.Dir.cwd().readFileAlloc(init.io, cp, arena, .limited(1024 * 1024)) catch null
+                else
+                    null;
+                const summary = try saturn_playable.buildPlayablePack(
+                    init.io,
                     arena,
-                    "Sega Saturn Suikoden I ({s} / {s}) uses the Saturn compiler:\n  make build ZIG_BUILD_ARGS='compile-saturn -- build-playable \"{s}\" \"{s}\"'\n",
-                    .{ det.release_label, det.disc_id, src_path, out_path },
+                    &image,
+                    entries,
+                    boot,
+                    vfs,
+                    info.ip.trimmedProduct(),
+                    &info.boot_sha256,
+                    cue_text,
+                    !opts.opening_movie,
+                    out_dir,
                 );
-                return writeStdout(init.io, msg);
+                return writeStdout(init.io, try zon.stringifyAlloc(arena, summary));
             },
         }
     }
 
     return usage();
+}
+
+fn findSiblingCue(io: std.Io, arena: std.mem.Allocator, bin_path: []const u8) ?[]const u8 {
+    if (bin_path.len < 4) return null;
+    const ext = bin_path[bin_path.len - 4 ..];
+    if (!std.ascii.eqlIgnoreCase(ext, ".bin")) return null;
+    const stem = bin_path[0 .. bin_path.len - 4];
+    for ([_][]const u8{ ".cue", ".CUE" }) |suffix| {
+        const cand = std.fmt.allocPrint(arena, "{s}{s}", .{ stem, suffix }) catch continue;
+        if (std.Io.Dir.cwd().statFile(io, cand, .{})) |_| return cand else |_| {}
+    }
+    return null;
+}
+
+fn resolveSiblingExe(io: std.Io, arena: std.mem.Allocator, name: []const u8) ![]const u8 {
+    const exe_dir = try std.process.executableDirPathAlloc(io, arena);
+    const beside = try std.fs.path.join(arena, &.{ exe_dir, name });
+    if (std.Io.Dir.cwd().statFile(io, beside, .{})) |_| return beside else |_| {}
+    const fallbacks = [_][]const u8{
+        try std.fmt.allocPrint(arena, "game/zig-out/bin/{s}", .{name}),
+        try std.fmt.allocPrint(arena, "zig-out/bin/{s}", .{name}),
+    };
+    for (fallbacks) |cand| {
+        if (std.Io.Dir.cwd().statFile(io, cand, .{})) |_| return cand else |_| {}
+    }
+    return error.MissingCompilerHelperBinary;
+}
+
+fn resolveGameAssetsDir(io: std.Io, arena: std.mem.Allocator) ![]const u8 {
+    const exe_dir = try std.process.executableDirPathAlloc(io, arena);
+    const candidates = [_][]const u8{
+        "game/assets",
+        "assets",
+        try std.fs.path.join(arena, &.{ exe_dir, "../../assets" }),
+        try std.fs.path.join(arena, &.{ exe_dir, "../../../game/assets" }),
+    };
+    for (candidates) |cand| {
+        const probe = try std.fs.path.join(arena, &.{ cand, "campaign/new_game.zon" });
+        if (std.Io.Dir.cwd().statFile(io, probe, .{})) |_| {
+            return std.Io.Dir.cwd().realPathFileAlloc(io, cand, arena) catch cand;
+        } else |_| {}
+    }
+    return error.MissingGameAssetsDir;
+}
+
+fn runTool(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    env_map: *const std.process.Environ.Map,
+    argv: []const []const u8,
+) !void {
+    const res = try std.process.run(arena, io, .{
+        .argv = argv,
+        .environ_map = env_map,
+        .stdout_limit = .limited(512 * 1024),
+        .stderr_limit = .limited(512 * 1024),
+    });
+    if (res.term != .exited or res.term.exited != 0) {
+        std.log.err("ps1-s1 install step failed ({s}): {s}", .{ argv[0], res.stderr });
+        return error.Ps1S1InstallStepFailed;
+    }
+}
+
+fn copyFile(io: std.Io, arena: std.mem.Allocator, src: []const u8, dst: []const u8) !void {
+    const data = try std.Io.Dir.cwd().readFileAlloc(io, src, arena, .limited(64 * 1024 * 1024));
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = dst, .data = data });
+}
+
+fn copyDirMatching(io: std.Io, arena: std.mem.Allocator, src_dir_path: []const u8, dst_dir_path: []const u8, ext_filter: ?[]const u8) !void {
+    var src_dir = try std.Io.Dir.cwd().openDir(io, src_dir_path, .{ .iterate = true });
+    defer src_dir.close(io);
+    try std.Io.Dir.cwd().createDirPath(io, dst_dir_path);
+    var it = src_dir.iterate();
+    while (try it.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        if (ext_filter) |ext| if (!std.mem.endsWith(u8, entry.name, ext)) continue;
+        const s = try std.fs.path.join(arena, &.{ src_dir_path, entry.name });
+        const d = try std.fs.path.join(arena, &.{ dst_dir_path, entry.name });
+        try copyFile(io, arena, s, d);
+    }
+}
+
+const Ps1S1Summary = struct {
+    schema: []const u8 = "suikoden-ps1-s1-install/1",
+    release: []const u8,
+    disc_id: []const u8,
+    out_dir: []const u8,
+};
+
+fn installPs1S1(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    src_path: []const u8,
+    out_path: []const u8,
+    det: DetectedSource,
+) !Ps1S1Summary {
+    const io = init.io;
+    const cwd = std.Io.Dir.cwd();
+    const abs_src = try cwd.realPathFileAlloc(io, src_path, arena);
+    const abs_out = try cwd.realPathFileAlloc(io, out_path, arena);
+    const assets_dir = try resolveGameAssetsDir(io, arena);
+    const compiler_bin = try resolveSiblingExe(io, arena, "suikoden-compiler");
+    const party_bin = try resolveSiblingExe(io, arena, "suikoden-party-package");
+
+    var env_map = try init.environ_map.clone(arena);
+    try env_map.put("SUIKODEN_DISC", abs_src);
+
+    // 1. Disc source receipt
+    const receipt_path = try std.fs.path.join(arena, &.{ abs_out, "disc-source.zon" });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "inspect-disc", "--select", receipt_path });
+
+    // 2. Party & new_game.zon
+    try copyFile(
+        io,
+        arena,
+        try std.fs.path.join(arena, &.{ assets_dir, "campaign/new_game.zon" }),
+        try std.fs.path.join(arena, &.{ abs_out, "new_game.zon" }),
+    );
+    const party_dir = try std.fs.path.join(arena, &.{ abs_out, "party" });
+    try cwd.createDirPath(io, party_dir);
+    try runTool(io, arena, &env_map, &.{
+        party_bin,
+        try std.fs.path.join(arena, &.{ assets_dir, "magic_actions/ownership_bindings.zon" }),
+        party_dir,
+    });
+
+    // 3. Services, Rooms, Battle, Encounters
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "gameplay", "--services", try std.fs.path.join(arena, &.{ abs_out, "services" }) });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "--room-art", abs_out });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "--battle-full", try std.fs.path.join(arena, &.{ abs_out, "battle" }) });
+    try runTool(io, arena, &env_map, &.{
+        compiler_bin,
+        "--journey-encounters",
+        try std.fs.path.join(arena, &.{ abs_out, "room.zon" }),
+        try std.fs.path.join(arena, &.{ assets_dir, "campaign/journey_base.zon" }),
+        try std.fs.path.join(arena, &.{ abs_out, "battle/trial.zon" }),
+        try std.fs.path.join(arena, &.{ abs_out, "battle/provenance.zon" }),
+        try std.fs.path.join(arena, &.{ abs_out, "journey.zon" }),
+    });
+
+    // 4. Audio, War Audio, Dice Audio, Battle SFX, Merge SFX
+    const audio_dir = try std.fs.path.join(arena, &.{ abs_out, "audio" });
+    const dice_audio_tmp = try std.fs.path.join(arena, &.{ abs_out, ".dice-audio" });
+    const battle_sfx_tmp = try std.fs.path.join(arena, &.{ abs_out, ".battle-sfx" });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "--canonical-audio", audio_dir });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "war-audio", try std.fs.path.join(arena, &.{ audio_dir, "war" }) });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "--dice-audio", dice_audio_tmp });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "--battle-sfx", battle_sfx_tmp, "--cues", "0501,050c,0518,051a,051b,0570,0571,0572,1000" });
+    const audio_sfx_dir = try std.fs.path.join(arena, &.{ audio_dir, "sfx" });
+    try cwd.createDirPath(io, audio_sfx_dir);
+    try runTool(io, arena, &env_map, &.{
+        compiler_bin,
+        "--merge-sfx",
+        try std.fs.path.join(arena, &.{ dice_audio_tmp, "sfx/battle_sfx.zon" }),
+        try std.fs.path.join(arena, &.{ battle_sfx_tmp, "battle_sfx.zon" }),
+        try std.fs.path.join(arena, &.{ audio_sfx_dir, "battle_sfx.zon" }),
+    });
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ dice_audio_tmp, "dice.zon" }), try std.fs.path.join(arena, &.{ audio_dir, "dice.zon" }));
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ dice_audio_tmp, "dice_provenance.zon" }), try std.fs.path.join(arena, &.{ audio_dir, "dice_provenance.zon" }));
+    try copyDirMatching(io, arena, dice_audio_tmp, audio_dir, ".wav");
+    try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ dice_audio_tmp, "sfx" }), audio_sfx_dir, ".wav");
+    try copyDirMatching(io, arena, battle_sfx_tmp, audio_sfx_dir, ".wav");
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ dice_audio_tmp, "sfx/battle_sfx.zon" }), try std.fs.path.join(arena, &.{ audio_sfx_dir, "dice-source.zon" }));
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ battle_sfx_tmp, "battle_sfx.zon" }), try std.fs.path.join(arena, &.{ audio_sfx_dir, "battle-source.zon" }));
+    cwd.deleteTree(io, dice_audio_tmp) catch {};
+    cwd.deleteTree(io, battle_sfx_tmp) catch {};
+
+    // 5. Dice art, Field events, Duels, War, Title, Movies
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "--dice-art", try std.fs.path.join(arena, &.{ abs_out, "dice" }) });
+    try runTool(io, arena, &env_map, &.{
+        compiler_bin,
+        "--field",
+        try std.fs.path.join(arena, &.{ abs_out, "battle/field_events.zon" }),
+        try std.fs.path.join(arena, &.{ abs_out, "canonical_field_art.zon" }),
+        try std.fs.path.join(arena, &.{ assets_dir, "campaign/field_policy.zon" }),
+    });
+
+    const duel_tmp = try std.fs.path.join(arena, &.{ abs_out, ".duel-native" });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "duel-presentation", duel_tmp });
+    const duel_dir = try std.fs.path.join(arena, &.{ abs_out, "duel" });
+    try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ duel_tmp, "duel" }), duel_dir, null);
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ duel_tmp, "duels.zon" }), try std.fs.path.join(arena, &.{ duel_dir, "duels.zon" }));
+    cwd.deleteTree(io, duel_tmp) catch {};
+
+    const war_tmp = try std.fs.path.join(arena, &.{ abs_out, ".war-native" });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "war-package", war_tmp });
+    const war_dir = try std.fs.path.join(arena, &.{ abs_out, "war" });
+    try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ war_tmp, "war" }), war_dir, ".zon");
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ war_tmp, "war/resources.bin" }), try std.fs.path.join(arena, &.{ war_dir, "resources.bin" }));
+    cwd.deleteTree(io, war_tmp) catch {};
+
+    const title_tmp = try std.fs.path.join(arena, &.{ abs_out, ".title-native" });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "ui-media", "title", title_tmp });
+    const title_dir = try std.fs.path.join(arena, &.{ abs_out, "title" });
+    try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ title_tmp, "title" }), title_dir, null);
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ title_tmp, "title-source.zon" }), try std.fs.path.join(arena, &.{ title_dir, "title-source.zon" }));
+    cwd.deleteTree(io, title_tmp) catch {};
+
+    const movies_tmp = try std.fs.path.join(arena, &.{ abs_out, ".movies-native" });
+    try runTool(io, arena, &env_map, &.{ compiler_bin, "ui-media", "movies", movies_tmp });
+    const video_dir = try std.fs.path.join(arena, &.{ abs_out, "video" });
+    try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ movies_tmp, "video" }), video_dir, null);
+    try copyFile(io, arena, try std.fs.path.join(arena, &.{ movies_tmp, "movies-source.zon" }), try std.fs.path.join(arena, &.{ video_dir, "movies-source.zon" }));
+    cwd.deleteTree(io, movies_tmp) catch {};
+
+    return .{
+        .release = det.release_label,
+        .disc_id = det.disc_id,
+        .out_dir = abs_out,
+    };
 }
 
 fn usage() error{InvalidArguments} {

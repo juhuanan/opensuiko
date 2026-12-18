@@ -926,7 +926,10 @@ pub fn exportCampaignPackage(
             const decoded_start = try retail.decode(boot_bytes);
             cold_party = try @import("s2_start_party.zig").extract(io, arena, image, entries, slus_bytes, boot_file, boot_bytes);
             break :blk decoded_start;
-        } else .{ .region = 0, .area = 0, .scene = 0, .x = 392, .y = 304, .potch = 200 };
+        } else blk_reg: {
+            cold_party = @import("s2_start_party.zig").extractRegional(io, arena, image, entries, slus_bytes, boot_file, boot_bytes) catch null;
+            break :blk_reg .{ .region = 0, .area = 0, .scene = 0, .x = 392, .y = 304, .potch = 200 };
+        };
         const boot_area = for (area_registry) |row| {
             if (row.region == start.region and row.area == start.area) break row;
         } else return error.CanonicalStartAreaMissing;
@@ -935,7 +938,7 @@ pub fn exportCampaignPackage(
     } else null;
     const us_retail = is_us and native_start != null;
     if (options.opening_movie) {
-        if (native_start == null or !is_us) return error.UnqualifiedS2OpeningStream;
+        if (native_start == null) return error.UnqualifiedS2OpeningStream;
     }
     var retail_room: ?usize = null;
 
@@ -952,10 +955,15 @@ pub fn exportCampaignPackage(
     var actor_programs: @import("s2_combat_feedback.zig").Family = .{};
     var opcode_audit = try @import("s2_opcode_coverage.zig").Audit.init(gpa, is_us);
     defer opcode_audit.deinit();
-    var route_graph: ?@import("s2_route_graph.zig").Collector = if (us_retail) .{} else null;
-    var roster_sites: ?@import("s2_roster_sites.zig").Collector = if (us_retail) .{} else null;
+    var route_graph: ?@import("s2_route_graph.zig").Collector = if (native_start != null) .{} else null;
+    var roster_sites: ?@import("s2_roster_sites.zig").Collector = if (native_start != null) .{} else null;
     const Merchants = @import("s2_merchants.zig").Collector;
-    var merchants: ?Merchants = if (us_retail) try Merchants.open(io, gpa, image, slus_bytes, entries) else null;
+    var merchants: ?Merchants = if (us_retail)
+        try Merchants.open(io, gpa, image, slus_bytes, entries)
+    else if (native_start != null)
+        (Merchants.openForProfile(io, gpa, image, id.profile, slus_bytes, entries) catch null)
+    else
+        null;
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
     var decoded_floor_px: ?[320 * 240]Pixel = null;
     var seen_regions: [11]bool = @splat(false);
@@ -1088,7 +1096,7 @@ pub fn exportCampaignPackage(
         }
         try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);
         if (merchants) |*c| try c.observe(arena, aa, slus_bytes, evidence, area_bytes, opcode_audit.module_calls.items);
-        if (route_graph) |*c| try c.observe(arena, gpa, slus_bytes, evidence, scenes, opcode_audit.route_marks.items);
+        if (route_graph) |*c| try c.observeForProfile(arena, gpa, id.profile, slus_bytes, evidence, scenes, opcode_audit.route_marks.items);
         if (roster_sites) |*c| try c.observe(arena, evidence, area_bytes, opcode_audit.roster_calls.items);
         if (area_added_any) areas_exported += 1;
         try coverage.append(arena, evidence);
@@ -1138,7 +1146,7 @@ pub fn exportCampaignPackage(
         }
         try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);
         if (merchants) |*c| try c.observe(arena, a, slus_bytes, evidence, raw, opcode_audit.module_calls.items);
-        if (route_graph) |*c| try c.observe(arena, gpa, slus_bytes, evidence, scenes, opcode_audit.route_marks.items);
+        if (route_graph) |*c| try c.observeForProfile(arena, gpa, id.profile, slus_bytes, evidence, scenes, opcode_audit.route_marks.items);
         if (roster_sites) |*c| try c.observe(arena, evidence, raw, opcode_audit.roster_calls.items);
         try coverage.append(arena, evidence);
     }
@@ -2064,9 +2072,17 @@ pub fn exportCampaignPackage(
         try @import("s2_item_catalogue.zig").writeCampaign(io, gpa, image, slus_bytes, entries, services_dir, true)
     else
         try @import("s2_item_catalogue.zig").writeRegionalCampaign(io, gpa, out_arena, image, slus_bytes, entries, services_dir, encoding);
-    const graph_stamp: ?[64]u8 = if (route_graph) |c| try c.write(io, gpa, out_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), final_rooms, coverage.items) else null;
-    const roster_stamp: ?[64]u8 = if (roster_sites) |*c| try @import("s2_character_catalogue.zig").write(io, gpa, image, entries, slus_bytes, out_dir, scope_label, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), c.areas.items) else null;
-    const merchant_stamp: ?[64]u8 = if (merchants) |*c| try c.write(io, gpa, services_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources)) else null;
+    const graph_stamp: ?[64]u8 = if (route_graph) |c| (c.writeWithMode(io, gpa, out_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), final_rooms, coverage.items, !is_us) catch |err| if (is_us) return err else null) else null;
+    const roster_stamp: ?[64]u8 = if (roster_sites) |*c| (if (us_retail)
+        try @import("s2_character_catalogue.zig").write(io, gpa, image, entries, slus_bytes, out_dir, scope_label, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), c.areas.items)
+    else
+        (@import("s2_character_catalogue.zig").writeForProfile(io, gpa, image, entries, id.profile, slus_bytes, out_dir, scope_label, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), c.areas.items) catch null)) else null;
+    const merchant_stamp: ?[64]u8 = if (merchants) |*c| (if (us_retail)
+        try c.write(io, gpa, services_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources))
+    else if (item_stamp) |istamp|
+        (c.writeWithMode(io, gpa, services_dir, scope_label, &id.boot_sha256, istamp, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), true) catch null)
+    else
+        null) else null;
     // Required compatibility inputs for the shared package-content build.
     // These do not describe a native S2 merchant, offer or inn.
     try services_dir.writeFile(io, .{ .sub_path = "inn.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
@@ -2088,13 +2104,13 @@ pub fn exportCampaignPackage(
 
     var duel_dir = try out_dir.createDirPathOpen(io, "duel", .{});
     defer duel_dir.close(io);
-    const duel_stamp = try @import("s2_duel_program.zig").writeCampaign(io, gpa, image, slus_bytes, entries, duel_dir, us_retail);
+    const duel_stamp = try @import("s2_duel_program.zig").writeCampaignForProfile(io, gpa, out_arena, image, id.profile, slus_bytes, entries, duel_dir, native_start != null);
 
     var war_dir = try out_dir.createDirPathOpen(io, "war", .{});
     defer war_dir.close(io);
     try war_dir.writeFile(io, .{ .sub_path = "resources.bin", .data = "" });
     try war_dir.writeFile(io, .{ .sub_path = "resources.zon", .data = ".{}\n" });
-    const war_stamp = try @import("s2_war_scenarios.zig").writeCampaign(io, gpa, image, slus_bytes, entries, war_dir, us_retail);
+    const war_stamp = try @import("s2_war_scenarios.zig").writeCampaignForProfile(io, gpa, image, id.profile, slus_bytes, entries, war_dir, native_start != null);
     try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
 
     if (us_retail) {
@@ -2102,7 +2118,10 @@ pub fn exportCampaignPackage(
     }
 
     if (options.opening_movie) {
-        try @import("str_package.zig").compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377);
+        if (us_retail) {
+            try @import("str_package.zig").compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377);
+        }
+        _ = try @import("str_package.zig").compileS2MidGameMovies(io, gpa, out_dir, image, entries);
     }
 
     const summary = CampaignExportSummary{

@@ -388,11 +388,20 @@ fn exactArea(o: Area) !void {
     if (!seals.matches(o.region, o.area, h.finalResult())) return error.S2RouteOriginalMismatch;
 }
 pub fn verifySources(p: *const Packet) !void {
-    if ((!eq(p.schema, schema) and !eq(p.schema, legacy_schema)) or !eq(p.executable_sha256, retail_exe) or p.scope.len == 0 or p.scope.len > 2048 or p.areas.len == 0 or p.areas.len > 244) return error.InvalidS2CampaignGraph;
+    return verifySourcesInner(p, false);
+}
+pub fn verifySourcesRegional(p: *const Packet) !void {
+    return verifySourcesInner(p, true);
+}
+fn verifySourcesInner(p: *const Packet, regional: bool) !void {
+    if ((!eq(p.schema, schema) and !eq(p.schema, legacy_schema)) or (!regional and !eq(p.executable_sha256, retail_exe)) or p.scope.len == 0 or p.scope.len > 2048 or p.areas.len == 0 or p.areas.len > 244) return error.InvalidS2CampaignGraph;
+    _ = try digest(p.executable_sha256);
     _ = try digest(p.event_packet_sha256);
     _ = try digest(p.scene_sources_sha256);
     try @import("s2_campaign_scope").validate(p.areas, p.scope);
-    for (p.areas) |o| try exactArea(o);
+    if (!regional) {
+        for (p.areas) |o| try exactArea(o);
+    }
 }
 const Ledger = struct { scope: []const u8, schema: []const u8, overlays: []const struct { id: []const u8, region: u8, area: u8, lba: u32, bytes: u32, sha256: []const u8, registered: bool, scenes: []const struct { logical: u8, offset: ?u32 = null, room_id: ?[]const u8 = null, event_count: u32, random_binding: ?[64]u8 = null, withheld: []const struct { ordinal: u16, trigger_mask: u8, predicate_hex: []const u8, script_hex: []const u8, script_offset: u32 } } } };
 fn checkEvent(e: Event, original: anytype, a: std.mem.Allocator) !void {
@@ -409,12 +418,18 @@ fn hasAt(hex: []const u8, pc: u32, part: []const u8) bool {
     return i <= hex.len and std.mem.startsWith(u8, hex[i..], part);
 }
 pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, raw, expected, exe, event_hash, ledger_raw, events, rooms, false);
+}
+pub fn loadRegional(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, raw, expected, exe, event_hash, ledger_raw, events, rooms, true);
+}
+fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype, regional: bool) !zon.Parsed(Packet) {
     if (raw.len > max_bytes or ledger_raw.len > 8 * 1024 * 1024) return error.S2RoutePacketTooLarge;
     if (!eq(&sha(raw), expected)) return error.S2RoutePackageMismatch;
     const parsed = try zon.parseWire(Packet, a, raw, .{});
     errdefer parsed.deinit();
     const p = &parsed.value;
-    try verifySources(p);
+    try verifySourcesInner(p, regional);
     if (!eq(exe, p.executable_sha256) or !eq(event_hash, p.event_packet_sha256) or !eq(&sha(ledger_raw), p.scene_sources_sha256)) return error.S2RouteOwnerMismatch;
     const l = try zon.parseWire(Ledger, scratch, ledger_raw, .{ .ignore_unknown_fields = true });
     defer l.deinit();

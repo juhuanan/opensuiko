@@ -12,6 +12,7 @@ pub const MoviePlayer = struct {
     root: []const u8,
     audio_ready: bool,
     active_stage: ?title_mod.MovieStage = null,
+    active_name: ?[]const u8 = null,
     s2_active: bool = false,
     file: ?std.Io.File = null,
     entries: []archive.Frame = &.{},
@@ -24,6 +25,7 @@ pub const MoviePlayer = struct {
     music: ?rl.Music = null,
     has_video_frame: bool = false,
     missing_stage: ?title_mod.MovieStage = null,
+    missing_name: ?[]const u8 = null,
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, root: []const u8, audio_ready: bool) MoviePlayer {
         return .{
@@ -59,9 +61,52 @@ pub const MoviePlayer = struct {
             self.jpeg_buf = &.{};
         }
         self.active_stage = null;
+        self.active_name = null;
         self.s2_active = false;
         self.loaded_frame = null;
         self.has_video_frame = false;
+    }
+
+    /// Stream an in-game cutscene FMV by archive stem (`video/<name>.sjv` + `.wav`).
+    /// Returns `true` while the stream is active, or `false` when complete / unavailable.
+    pub fn syncNamed(self: *MoviePlayer, maybe_name: ?[]const u8, movie_tick: u32, volume: f32) bool {
+        const name = maybe_name orelse {
+            if (self.active_name != null) self.stop();
+            return false;
+        };
+        if (self.active_name == null or !std.mem.eql(u8, self.active_name.?, name)) {
+            if (self.missing_name) |m| if (std.mem.eql(u8, m, name)) return false;
+            self.loadById(name, null, false, volume) catch |err| {
+                std.log.warn("Cutscene FMV unavailable for {s}: {s}", .{ name, @errorName(err) });
+                self.stop();
+                self.missing_name = name;
+                return false;
+            };
+            self.active_name = name;
+        }
+        if (self.music) |m| {
+            rl.setMusicVolume(m, volume);
+            rl.updateMusicStream(m);
+        }
+        if (self.entries.len == 0 or self.file == null) return false;
+        const fps = @max(@as(u32, 1), @as(u32, self.fps));
+        var frame_index: usize = @intCast((@as(u64, movie_tick) * fps) / 60);
+        if (self.music) |m| {
+            if (rl.isMusicStreamPlaying(m)) {
+                const played = rl.getMusicTimePlayed(m);
+                if (played >= 0) frame_index = @intFromFloat(played * @as(f32, @floatFromInt(self.fps)));
+            }
+        }
+        if (frame_index >= self.entries.len) {
+            self.stop();
+            return false;
+        }
+        if (self.loaded_frame != frame_index) {
+            self.decodeFrame(frame_index) catch |err| {
+                std.log.warn("Cutscene FMV frame {d} failed: {s}", .{ frame_index, @errorName(err) });
+            };
+        }
+        return true;
     }
 
     pub fn sync(self: *MoviePlayer, phase_is_movie: bool, spec: title_mod.MovieSpec, movie_tick: u32, volume: f32) void {
@@ -118,10 +163,15 @@ pub const MoviePlayer = struct {
     }
 
     fn loadStage(self: *MoviePlayer, spec: title_mod.MovieSpec, volume: f32) !void {
+        const s2 = std.mem.eql(u8, spec.id, title_mod.s2_opening.id);
+        try self.loadById(spec.id, spec.stage, s2, volume);
+    }
+
+    fn loadById(self: *MoviePlayer, id: []const u8, stage: ?title_mod.MovieStage, s2: bool, volume: f32) !void {
         self.stop();
         self.missing_stage = null;
-        const s2 = std.mem.eql(u8, spec.id, title_mod.s2_opening.id);
-        const rel_vid = try std.fmt.allocPrint(self.allocator, "video/{s}.sjv", .{spec.id});
+        self.missing_name = null;
+        const rel_vid = try std.fmt.allocPrint(self.allocator, "video/{s}.sjv", .{id});
         defer self.allocator.free(rel_vid);
         const full_vid = try std.fs.path.join(self.allocator, &.{ self.root, rel_vid });
         defer self.allocator.free(full_vid);
@@ -163,7 +213,7 @@ pub const MoviePlayer = struct {
         }
 
         if (self.audio_ready) {
-            const rel_wav = try std.fmt.allocPrint(self.allocator, "video/{s}.wav", .{spec.id});
+            const rel_wav = try std.fmt.allocPrint(self.allocator, "video/{s}.wav", .{id});
             defer self.allocator.free(rel_wav);
             const full_wav = try raylib_app.joinSentinelPath(self.allocator, self.root, rel_wav);
             defer self.allocator.free(full_wav);
@@ -185,7 +235,7 @@ pub const MoviePlayer = struct {
         self.fps = fps;
         self.width = @intCast(width);
         self.height = @intCast(height);
-        self.active_stage = spec.stage;
+        self.active_stage = stage;
         self.s2_active = s2;
         self.loaded_frame = null;
         self.has_video_frame = false;

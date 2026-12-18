@@ -155,13 +155,24 @@ pub const Packet = struct {
         if (h.rune != null or h.runes.head != null or h.runes.right_hand != null or h.runes.left_hand != null or h.equipped.head != null or h.equipped.body != null or h.equipped.shield != null or h.equipped.accessory_one != null or h.equipped.accessory_two != null) return error.S2SharedHeroMismatch;
         for (h.member.inventory.slots) |v| if (v != null) return error.S2SharedHeroMismatch;
     }
+    pub fn verifySourceRegional(p: *const Packet) !void {
+        if (!equal(p.schema, schema) or p.moment != .named_new_game_initialization or p.actors.len != 85) return error.InvalidS2InitialParty;
+        if (p.occupant(0) == null) return error.InvalidS2ColdSlots;
+        try p.bag.validate();
+    }
 };
 pub fn load(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet) !zon.Parsed(Packet) {
+    return loadInner(a, bytes, expected, seed, identities, cat, false);
+}
+pub fn loadRegional(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet) !zon.Parsed(Packet) {
+    return loadInner(a, bytes, expected, seed, identities, cat, true);
+}
+fn loadInner(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet, regional: bool) !zon.Parsed(Packet) {
     if (bytes.len > max_bytes or !equal(&roster.sha(bytes), expected)) return error.InvalidS2InitialPartyHash;
     const r = try zon.parseWire(Packet, a, bytes, .{});
     errdefer r.deinit();
     if (!equal(r.value.shared_seed_sha256, seed)) return error.S2SharedHeroMismatch;
-    try r.value.verifySource();
+    if (regional) try r.value.verifySourceRegional() else try r.value.verifySource();
     try r.value.bind(identities, cat);
     return r;
 }

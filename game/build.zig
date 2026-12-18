@@ -323,6 +323,7 @@ pub fn build(b: *std.Build) !void {
         .{ "new_game", "src/new_game.zig", &.{ "field", "validation", "zon_load" } },
         .{ "s2_field_isa", "src/content/s2_field_isa/s2_opcode_walk.zig", &.{} },
         .{ "s2_program_args", "src/content/s2_program_args.zig", &.{"s2_field_isa"} },
+        .{ "s1_story_runtime", "src/s1_story_runtime.zig", &.{ "field", "zon_load" } },
         .{ "s2_event_runtime", "src/s2_event_runtime.zig", &.{ "s2_actor_names", "s2_roster", "field", "validation", "zon_load", "s2_program_args" } },
         .{ "s2_minigames", "src/s2_minigames.zig", &.{"field"} },
         .{ "s2_stage_exchange", "src/content/s2_stage_exchange.zig", &.{ "field", "s2_campaign_graph", "s2_event_runtime", "s2_program_args" } },
@@ -410,9 +411,9 @@ pub fn build(b: *std.Build) !void {
         .{ "dice_result", "src/dice/dice_result.zig", &.{ "hq", "field_dialogue", "dice_presentation", "dice_entry" } },
         .{ "field_dialogue_view", "src/field/field_dialogue_view.zig", &.{ "validation", "zon_load", "field", "field_dialogue", "ui_font", "field_presentation" } },
         .{ "party_selector_view", "src/party_selector_view.zig", &.{ "field", "party_session", "battle", "field_presentation" } },
-        .{ "journey", "src/journey/journey.zig", &.{ "s2_field_frame_random", "s2_level_growth", "s2_stage_exchange", "s2_party_in_worker", "s2_start_party", "s2_roster", "s2_merchants", "s2_item_catalogue", "s2_minigames", "character", "campaign_state", "hq_state", "hq", "new_game", "s2_event_runtime", "field", "field_events", "field_dialogue", "field_presentation", "field_dialogue_view", "party_selector_view", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "dice_entry", "dice_result", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
+        .{ "journey", "src/journey/journey.zig", &.{ "s1_story_runtime", "s2_field_frame_random", "s2_level_growth", "s2_stage_exchange", "s2_party_in_worker", "s2_start_party", "s2_roster", "s2_merchants", "s2_item_catalogue", "s2_minigames", "character", "campaign_state", "hq_state", "hq", "new_game", "s2_event_runtime", "field", "field_events", "field_dialogue", "field_presentation", "field_dialogue_view", "party_selector_view", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "dice_entry", "dice_result", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
         .{ "duel_presentation", "src/duel_presentation.zig", &.{ "field", "journey" } },
-        .{ "journey_content", "src/journey/journey_content.zig", &.{ "new_game", "s2_start_party", "s2_stage_exchange", "s2_campaign_graph", "s2_roster", "s2_merchants", "s2_item_catalogue", "journey_manifest", "field_dialogue", "pause_menu", "field", "field_events", "s2_event_runtime", "battle", "journey", "journey_battle", "duel_presentation", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
+        .{ "journey_content", "src/journey/journey_content.zig", &.{ "s1_story_runtime", "new_game", "s2_start_party", "s2_stage_exchange", "s2_campaign_graph", "s2_roster", "s2_merchants", "s2_item_catalogue", "journey_manifest", "field_dialogue", "pause_menu", "field", "field_events", "s2_event_runtime", "battle", "journey", "journey_battle", "duel_presentation", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
         .{ "engine", "src/engine.zig", &.{"journey"} },
         .{ "journey_boot", "src/journey/journey_boot.zig", &.{ "clear_data", "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey/journey_persistence.zig", &.{ "engine", "pause_menu" } },
@@ -458,7 +459,7 @@ pub fn build(b: *std.Build) !void {
     if (r.test_file == null and r.test_filter == null) test_step.dependOn(&journey_exe.step);
 
     _ = r.addHostTool("prepare-layout", "Ensure local work directories and compatibility aliases", "prepare-layout", "src/prepare_layout.zig", &.{});
-    _ = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "character_ids", "field", "party_content", "character_content", "item_tables_content", "preparation_content" });
+    const party_package_exe = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "character_ids", "field", "party_content", "character_content", "item_tables_content", "preparation_content" });
     _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
     _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
 
@@ -839,6 +840,9 @@ pub fn build(b: *std.Build) !void {
     _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_level_growth", "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
 
     const install_deps = &[_][]const u8{
+        "character_ids",
+        "growth_content",
+        "character_content",
         "s2_level_growth",
         "s2_program_args",
         "s2_field_isa",
@@ -853,7 +857,17 @@ pub fn build(b: *std.Build) !void {
         "s2_campaign_graph",
     };
     const install_exe = r.addHostTool("compile-install", "Auto-detect Suikoden I & II sources across platforms and export campaigns", "suikoden-install", "src/compiler/install_main.zig", install_deps);
-    b.step("build-install", "Install the suikoden-install CLI tool into zig-out/bin without running it").dependOn(&b.addInstallArtifact(install_exe, .{}).step);
+    const install_cli = b.addInstallArtifact(install_exe, .{});
+    const install_native_compiler = b.addInstallArtifact(compiler, .{});
+    const install_party_pkg = b.addInstallArtifact(party_package_exe, .{});
+    const build_install_step = b.step("build-install", "Install suikoden-install and its helper compilers into zig-out/bin");
+    build_install_step.dependOn(&install_cli.step);
+    build_install_step.dependOn(&install_native_compiler.step);
+    build_install_step.dependOn(&install_party_pkg.step);
+    const build_suite_step = b.step("build-suite", "Build and install universal suikoden-journey, suikoden-manager, suikoden-install, and helper compilers");
+    build_suite_step.dependOn(&install_journey.step);
+    build_suite_step.dependOn(&install_manager.step);
+    build_suite_step.dependOn(build_install_step);
     const install_tests = b.step("test-install", "Run unified installer CLI unit tests");
     _ = r.addTest(install_tests, "src/compiler/install_main.zig", install_deps, false);
     compiler_tests.dependOn(install_tests);
@@ -932,6 +946,8 @@ pub fn build(b: *std.Build) !void {
     compiler_tests.dependOn(s2_tests);
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
+    _ = r.addTest(s2_slice_tests, "src/s1_story_runtime.zig", &.{ "field", "zon_load" }, false);
+    _ = r.addTest(s2_slice_tests, "src/battle/battle_script.zig", &.{}, false);
     _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "s2_actor_names", "s2_roster", "field", "validation", "zon_load", "s2_program_args" }, false);
     _ = r.addTest(s2_slice_tests, "tests/s2_ordinary_enemy_contact.zig", &.{ "battle", "s2_ordinary_formations", "s2_status_vram" }, false);
     // Real software OpenGL target, not a window/original executable. Opt in

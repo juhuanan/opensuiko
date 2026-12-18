@@ -15,6 +15,7 @@ pub const travel = @import("journey_travel");
 const party_session = @import("party_session");
 const field = @import("field");
 const field_events = @import("field_events");
+pub const s1_story_runtime = @import("s1_story_runtime");
 pub const s2_event_runtime = @import("s2_event_runtime");
 pub const s2_merchants = @import("s2_merchants");
 pub const s2_item_catalogue = @import("s2_item_catalogue");
@@ -255,6 +256,12 @@ pub const S2NamingPrompt = struct {
 
 pub const S2TeleportDestination = struct { label: []const u8, room_id: []const u8 };
 
+pub const ActiveMovie = struct {
+    id: []const u8,
+    tick: u32 = 0,
+    max_ticks: u32 = 60 * 30,
+};
+
 pub const S2TeleportMenu = struct {
     pub const catalog = [_]S2TeleportDestination{
         .{ .label = "HQ Castle", .room_id = "vk01_room_0" },
@@ -322,6 +329,7 @@ pub const State = struct {
     checked_arrival_visit: ?u32 = null,
     room_battles: ?*field_events.BattleRooms = null,
     field_event: ?ActiveFieldEvent = null,
+    s1_vm: ?s1_story_runtime.State = null,
     s2_vm: ?s2_event_runtime.State = null,
     s2_program_stage: ?program_stage.Driver = null,
     s2_growth: ?field_growth.Session = null,
@@ -337,6 +345,7 @@ pub const State = struct {
     s2_teleport: ?S2TeleportMenu = null,
     s2_naming: ?S2NamingPrompt = null,
     s2_minigame: ?s2_minigames.Session = null,
+    active_movie: ?ActiveMovie = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
     dice_game: ?dice.Active = null,

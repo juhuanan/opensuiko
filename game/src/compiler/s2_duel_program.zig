@@ -59,9 +59,12 @@ fn executable(bytes: []const u8) Error!Source {
         !try exe.is(try exe.offset(0x800d4c50, 12), &.{ 0x00021402, 0x03e00008, 0x30427fff })) return error.UnboundDuelProgram;
     return exe;
 }
-fn programBase(exe: Source, selector: u8) Error!u32 {
+fn programBaseAt(exe: Source, flags_ram: u32, selector: u8) Error!u32 {
     if (selector >= 7) return error.UnboundDuelProgram;
-    return if (try exe.word(try exe.offset(0x800ecb54 + 4 * @as(u32, selector), 4)) != 0) 0x8015dc50 else 0x8010dc50;
+    return if (try exe.word(try exe.offset(flags_ram + 4 * @as(u32, selector), 4)) != 0) 0x8015dc50 else 0x8010dc50;
+}
+fn programBase(exe: Source, selector: u8) Error!u32 {
+    return programBaseAt(exe, 0x800ecb54, selector);
 }
 fn dataEntry(entries: []const catalog.CatalogEntry, size: u32, lba: u32) Error!catalog.CatalogEntry {
     var hit: ?catalog.CatalogEntry = null;
@@ -233,7 +236,7 @@ fn caption(s: Source, p: usize, end: usize) Error!Caption {
     }
     return error.InvalidDuelChoices;
 }
-fn fighter(arena: std.mem.Allocator, s: Source, h: usize, player: bool) !Fighter {
+fn fighterWithCheck(arena: std.mem.Allocator, s: Source, h: usize, player: bool, check_english_labels: bool) !Fighter {
     _ = try s.span(h, 0x40);
     const table = try s.ptr(h + 0x30, 10 * 4);
     const vector_count: usize = if (player) 1 else 10;
@@ -250,8 +253,6 @@ fn fighter(arena: std.mem.Allocator, s: Source, h: usize, player: bool) !Fighter
             const p = try s.ptr(group + 4 * j, 1);
             if (p < h + 0x40) return error.InvalidDuelChoices;
             line.* = try caption(s, p, vectors);
-            // Unique rows occupy a consecutive, word-aligned string pool.
-            // The player repeats the same three labels across all contexts.
             if (!player or i == 0) {
                 if (next_line) |expect| {
                     if (p != expect) return error.InvalidDuelChoices;
@@ -259,7 +260,7 @@ fn fighter(arena: std.mem.Allocator, s: Source, h: usize, player: bool) !Fighter
                 next_line = std.mem.alignForward(usize, p + line.bytes + 1, 4);
                 if (next_line.? > vectors or !std.mem.allEqual(u8, s.bytes[p + line.bytes + 1 .. next_line.?], 0)) return error.InvalidDuelChoices;
             }
-            if (player and i == 0) {
+            if (check_english_labels and player and i == 0) {
                 const decoded = try text.decodeAlloc(arena, s.bytes[p..][0..line.bytes], .{ .dialogue_controls = true });
                 defer arena.free(decoded);
                 if (!std.mem.eql(u8, decoded, labels[j])) return error.InvalidDuelChoices;
@@ -269,14 +270,20 @@ fn fighter(arena: std.mem.Allocator, s: Source, h: usize, player: bool) !Fighter
     if (next_line != vectors) return error.InvalidDuelChoices;
     return res;
 }
+fn fighter(arena: std.mem.Allocator, s: Source, h: usize, player: bool) !Fighter {
+    return fighterWithCheck(arena, s, h, player, true);
+}
 const Material = wire.Material;
-fn inspect(arena: std.mem.Allocator, s: Source, r: usize) !Material {
+fn inspectWithCheck(arena: std.mem.Allocator, s: Source, r: usize, check_english_labels: bool) !Material {
     _ = try s.span(r, 0x38);
     const a = try s.ptr(r + 20, 4);
     const p = try s.ptr(r + 8, 0x40);
     const o = try s.ptr(r + 12, 0x40);
     if (p == o or r & 3 != 0) return error.InvalidDuelMaterial;
-    return .{ .root_offset = r, .raw_return_flag = try s.word(r), .stage_offset = try s.ptr(r + 4, 4), .player = try fighter(arena, s, p, true), .opponent = try fighter(arena, s, o, false), .opponent_selector_offset = a, .opponent_policy = try policy(s, a) };
+    return .{ .root_offset = r, .raw_return_flag = try s.word(r), .stage_offset = try s.ptr(r + 4, 4), .player = try fighterWithCheck(arena, s, p, true, check_english_labels), .opponent = try fighterWithCheck(arena, s, o, false, check_english_labels), .opponent_selector_offset = a, .opponent_policy = try policy(s, a) };
+}
+fn inspect(arena: std.mem.Allocator, s: Source, r: usize) !Material {
+    return inspectWithCheck(arena, s, r, true);
 }
 
 const release = @import("s2_release.zig").north_america_1_0_profile;
@@ -352,6 +359,123 @@ pub fn writeCampaign(io: std.Io, gpa: std.mem.Allocator, image: anytype, exe: []
     defer gpa.free(data);
     try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = data });
     return wire.retail_content;
+}
+
+pub fn writeCampaignForProfile(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    out_arena: std.mem.Allocator,
+    image: anytype,
+    profile: *const @import("s2_release.zig").Profile,
+    exe_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
+    dir: std.Io.Dir,
+    retail: bool,
+) !?[]const u8 {
+    if (profile.id == .north_america_1_0) {
+        return writeCampaign(io, gpa, image, exe_bytes, entries, dir, retail);
+    }
+    if (!retail) {
+        try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+        return null;
+    }
+    var tmp = std.heap.ArenaAllocator.init(gpa);
+    defer tmp.deinit();
+    const arena = tmp.allocator();
+    if (exe_bytes.len != profile.boot_size or !std.mem.eql(u8, &catalog.sha256Hex(exe_bytes), profile.boot_sha256)) {
+        try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+        return null;
+    }
+    const exe_src = Source{ .bytes = exe_bytes[2048..], .base = std.mem.readInt(u32, exe_bytes[24..28], .little) };
+    const duel_table_ram = profile.war_table_ram + 0x3cc;
+    const duel_flags_ram = profile.war_table_ram + 0x3e8;
+    const files = routes.duelProgramsAt(exe_bytes, duel_table_ram, entries) catch {
+        try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+        return null;
+    };
+    var out = wire.Packet{ .schema = wire.schema, .executable_sha256 = profile.boot_sha256, .commands = wire.commands, .programs = undefined, .content_sha256 = "" };
+    for (files, 0..) |file, i| {
+        if (file.size > max_asset) {
+            try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+            return null;
+        }
+        const selector: u8 = @intCast(i);
+        const route = routes.Route{ .selector = selector, .program_path = file.path, .previously_loaded = selector == 6 };
+        const program = try image.extract(io, gpa, file.lba, file.size);
+        defer gpa.free(program);
+        const code = Source{ .base = programBaseAt(exe_src, duel_flags_ram, selector) catch {
+            try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+            return null;
+        }, .bytes = program };
+        const owner = load(code, route, entries) catch {
+            try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+            return null;
+        };
+        const material, const data_file, const data_base, const data_hash = switch (owner) {
+            .disk => |d| get: {
+                if (d.size > max_asset) {
+                    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+                    return null;
+                }
+                const raw = try image.extract(io, gpa, d.lba, d.size);
+                defer gpa.free(raw);
+                const data = Source{ .base = idat_base, .bytes = raw };
+                const root = data.ptr(0, 0x38) catch {
+                    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+                    return null;
+                };
+                const mat = inspectWithCheck(arena, data, root, false) catch {
+                    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+                    return null;
+                };
+                break :get .{
+                    mat,
+                    @as(?wire.File, .{ .path = d.path, .lba = d.lba, .bytes = d.size }),
+                    @as(u32, idat_base),
+                    @as(?[]const u8, try arena.dupe(u8, &catalog.sha256Hex(raw))),
+                };
+            },
+            .embedded => |root| blk_emb: {
+                const mat = inspectWithCheck(arena, code, root, false) catch {
+                    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+                    return null;
+                };
+                break :blk_emb .{ mat, @as(?wire.File, null), code.base, @as(?[]const u8, null) };
+            },
+        };
+        out.programs[i] = .{
+            .rules = .{
+                .selector = selector,
+                .program = .{ .path = file.path, .lba = file.lba, .bytes = file.size },
+                .program_base = code.base,
+                .previously_loaded = route.previously_loaded,
+                .next_context = matchup(code) catch {
+                    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+                    return null;
+                },
+                .round_end = ending(code) catch {
+                    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+                    return null;
+                },
+                .material_owner = if (owner == .disk) .selector_disc_read else .embedded_in_resident_program,
+                .data_file = data_file,
+                .data_base = data_base,
+                .material = material,
+            },
+            .program_sha256 = try arena.dupe(u8, &catalog.sha256Hex(program)),
+            .material_sha256 = data_hash,
+        };
+    }
+    const content_hex = out.contentHashRegional(gpa) catch {
+        try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+        return null;
+    };
+    const stamp = try out_arena.dupe(u8, &content_hex);
+    out.content_sha256 = stamp;
+    const data = try out.encodeRegional(gpa);
+    defer gpa.free(data);
+    try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = data });
+    return stamp;
 }
 test "a size or LBA alone never binds a data program, nor does the similarly named IPRG" {
     const es = [_]catalog.CatalogEntry{

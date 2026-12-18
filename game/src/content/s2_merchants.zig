@@ -186,7 +186,13 @@ pub const Packet = struct {
         return null;
     }
     pub fn verify(self: *const Packet) !void {
-        if (!eq(self.schema, schema) or !eq(self.item_catalogue_sha256, items.retail_stamp) or self.scope.len == 0 or self.scope.len > 2048 or self.areas.len == 0 or self.areas.len > 256) return error.InvalidS2Merchants;
+        return self.verifyInner(items.retail_stamp, false);
+    }
+    pub fn verifyRegional(self: *const Packet, item_stamp: []const u8) !void {
+        return self.verifyInner(item_stamp, true);
+    }
+    fn verifyInner(self: *const Packet, expected_item_stamp: []const u8, regional: bool) !void {
+        if (!eq(self.schema, schema) or !eq(self.item_catalogue_sha256, expected_item_stamp) or self.scope.len == 0 or self.scope.len > 2048 or self.areas.len == 0 or self.areas.len > 256) return error.InvalidS2Merchants;
         var h = Sha.init(.{});
         for (self.programs) |p| {
             if (p.file.len > 128 or p.size == 0 or p.entry_offset >= p.size) return error.InvalidS2ServiceProgram;
@@ -198,7 +204,7 @@ pub const Packet = struct {
             num(&h, u32, p.entry_offset);
             try digest(&h, p.sha256);
         }
-        if (!eq(&std.fmt.bytesToHex(h.finalResult(), .lower), program_stamp)) return error.InvalidS2ServiceProgram;
+        if (!regional and !eq(&std.fmt.bytesToHex(h.finalResult(), .lower), program_stamp)) return error.InvalidS2ServiceProgram;
         for (self.areas, 0..) |a, i| {
             if (a.id.len == 0 or a.id.len > 16 or a.bytes == 0 or a.resources.len > 256 or a.sites.len > 1024) return error.InvalidS2ServiceArea;
             for (self.areas[0..i]) |prior| if (eq(prior.id, a.id)) return error.InvalidS2ServiceArea;
@@ -209,17 +215,23 @@ pub const Packet = struct {
                 }
                 for (a.resources[0..j]) |n| if (r.program == n.program and r.index == n.index and r.table_offset == n.table_offset) return error.InvalidS2ServiceResource;
             }
-            const stamp = try areaDigest(a);
-            if (sourceStamp(a.id)) |expected| {
-                if (!eq(&stamp, expected)) return error.S2MerchantSourceMismatch;
-            } else if (a.sites.len != 0) return error.S2MerchantSourceMismatch;
+            if (!regional) {
+                const stamp = try areaDigest(a);
+                if (sourceStamp(a.id)) |expected| {
+                    if (!eq(&stamp, expected)) return error.S2MerchantSourceMismatch;
+                } else if (a.sites.len != 0) return error.S2MerchantSourceMismatch;
+            }
         }
         if (!std.meta.eql(measure(self.areas), self.coverage)) return error.InvalidS2MerchantCoverage;
-        if (eq(self.scope, "all") and (self.areas.len != 244 or self.coverage.source_calls != 382 or self.coverage.bound_calls != 297)) return error.InvalidS2MerchantCoverage;
+        if (!regional and eq(self.scope, "all") and (self.areas.len != 244 or self.coverage.source_calls != 382 or self.coverage.bound_calls != 297)) return error.InvalidS2MerchantCoverage;
     }
 
     pub fn encode(self: *const Packet, a: std.mem.Allocator) ![]u8 {
         try self.verify();
+        return zon.stringifyAllocOptions(a, self.*, .{ .emit_default_optional_fields = false, .whitespace = true });
+    }
+    pub fn encodeRegional(self: *const Packet, a: std.mem.Allocator, item_stamp: []const u8) ![]u8 {
+        try self.verifyRegional(item_stamp);
         return zon.stringifyAllocOptions(a, self.*, .{ .emit_default_optional_fields = false, .whitespace = true });
     }
 };
@@ -245,12 +257,18 @@ fn matches(script: []const u8, s: Site) bool {
     return from <= script.len and std.mem.startsWith(u8, script[from..], s.instruction_hex);
 }
 pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, bytes, expected, exe, event_hash, evidence, events, catalogue, false);
+}
+pub fn loadRegional(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, bytes, expected, exe, event_hash, evidence, events, catalogue, true);
+}
+fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet, regional: bool) !zon.Parsed(Packet) {
     if (bytes.len > max_bytes or evidence.len > scene_max) return error.S2MerchantInputTooLarge;
     if (!eq(&sha(bytes), expected)) return error.S2MerchantPackageMismatch;
     const p = try zon.parseWire(Packet, a, bytes, .{});
     errdefer p.deinit();
     const v = &p.value;
-    try v.verify();
+    if (regional) try v.verifyRegional(catalogue.content_sha256) else try v.verify();
     if (!eq(v.executable_sha256, exe) or !eq(exe, catalogue.executable_sha256) or !eq(v.item_catalogue_sha256, catalogue.content_sha256)) return error.S2MerchantDiscSourceMismatch;
     if (!eq(v.event_packet_sha256, event_hash) or !eq(v.scene_sources_sha256, &sha(evidence))) return error.S2MerchantFieldMismatch;
     const ledger = try zon.parseWire(Evidence, scratch, evidence, .{ .ignore_unknown_fields = true });

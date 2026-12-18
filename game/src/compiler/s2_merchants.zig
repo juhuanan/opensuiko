@@ -14,6 +14,9 @@ pub const Collector = struct {
     pub fn open(io: std.Io, gpa: std.mem.Allocator, image: anytype, exe: []const u8, files: []const catalog.CatalogEntry) !Collector {
         return .{ .source = try native.Source.open(io, gpa, image, exe, files) };
     }
+    pub fn openForProfile(io: std.Io, gpa: std.mem.Allocator, image: anytype, profile: *const @import("s2_release.zig").Profile, exe: []const u8, files: []const catalog.CatalogEntry) !Collector {
+        return .{ .source = try native.Source.openForProfile(io, gpa, image, profile, exe, files) };
+    }
     pub fn observe(c: *Collector, a: std.mem.Allocator, scratch: std.mem.Allocator, exe: []const u8, o: manifest.Overlay, raw: []const u8, calls: []const opcodes.ModuleCall) !void {
         const flag = c.source.areaFlag(exe, o.region, o.area, o.lba, o.bytes);
         if ((flag != null) != (o.registered and o.region < 11)) return error.BadS2ServiceAreaRegistration;
@@ -59,10 +62,13 @@ pub const Collector = struct {
         try c.areas.append(a, .{ .id = o.id, .region = o.region, .area = o.area, .lba = @intCast(o.lba), .bytes = @intCast(o.bytes), .sha256 = o.sha256, .loader_flag = flag, .resources = try records.toOwnedSlice(a), .sites = sites });
     }
     pub fn write(c: *const Collector, io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, exe: []const u8, event_sha: []const u8, scene_sha: []const u8) ![64]u8 {
+        return c.writeWithMode(io, a, dir, scope, exe, catalogue.retail_stamp, event_sha, scene_sha, false);
+    }
+    pub fn writeWithMode(c: *const Collector, io: std.Io, a: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, exe: []const u8, item_stamp: []const u8, event_sha: []const u8, scene_sha: []const u8, regional: bool) ![64]u8 {
         var modules: [12]wire.Program = undefined;
         for (&c.source.programs, &modules) |*m, *out| out.* = .{ .selector = m.selector, .file = m.file, .lba = m.lba, .size = m.size, .entry_offset = m.entry_offset, .sha256 = &m.sha256 };
-        const p = wire.Packet{ .schema = wire.schema, .scope = scope, .executable_sha256 = exe, .item_catalogue_sha256 = catalogue.retail_stamp, .event_packet_sha256 = event_sha, .scene_sources_sha256 = scene_sha, .programs = modules, .areas = c.areas.items, .coverage = wire.measure(c.areas.items) };
-        const bytes = try p.encode(a);
+        const p = wire.Packet{ .schema = wire.schema, .scope = scope, .executable_sha256 = exe, .item_catalogue_sha256 = item_stamp, .event_packet_sha256 = event_sha, .scene_sources_sha256 = scene_sha, .programs = modules, .areas = c.areas.items, .coverage = wire.measure(c.areas.items) };
+        const bytes = if (regional) try p.encodeRegional(a, item_stamp) else try p.encode(a);
         defer a.free(bytes);
         try dir.writeFile(io, .{ .sub_path = "s2_merchants.zon", .data = bytes });
         return catalog.sha256Hex(bytes);

@@ -18,19 +18,20 @@ pub const Builder = struct {
     records: [16]?model.Scenario = @splat(null),
 
     pub fn init(executable: []const u8, catalog_entries: []const catalog.CatalogEntry) !Builder {
-        const profile = release.north_america_1_0_profile;
+        return initForProfile(&release.north_america_1_0_profile, executable, catalog_entries);
+    }
+
+    pub fn initForProfile(profile: *const release.Profile, executable: []const u8, catalog_entries: []const catalog.CatalogEntry) !Builder {
         if (executable.len != profile.boot_size) return error.UnrecognizedS2WarExecutable;
         const hash = catalog.sha256Hex(executable);
         if (!std.mem.eql(u8, &hash, profile.boot_sha256)) return error.UnrecognizedS2WarExecutable;
-        const files = try routes.warPrograms(executable, catalog_entries);
+        const files = try routes.warProgramsAt(executable, profile.war_table_ram, catalog_entries);
         if (!sameExtent(files[0], files[16])) return error.WrongS2WarAlias;
         var b = Builder{ .executable_sha256 = hash, .programs = files[1..17].* };
         for (&b.programs, 1..) |*file, i| {
-            // Match the native reader's physical descriptor before checking
-            // the expected name; never derive an extent from this spelling.
             const path = model.programPath(@intCast(i)).?;
             if (!std.mem.eql(u8, path, file.path)) return error.WrongS2WarProgram;
-            file.path = path; // own no borrowed ISO-directory storage
+            file.path = path;
         }
         return b;
     }
@@ -38,6 +39,10 @@ pub const Builder = struct {
     /// Source extents can be supplied in any traversal order; selector 0 is
     /// only a duplicate native read-table entry, never an authored record.
     pub fn add(b: *Builder, selector: u8, file: catalog.CatalogEntry, data: []const u8) !void {
+        return b.addWithMode(selector, file, data, false);
+    }
+
+    pub fn addWithMode(b: *Builder, selector: u8, file: catalog.CatalogEntry, data: []const u8, regional: bool) !void {
         const path = model.programPath(selector) orelse return error.InvalidS2WarSelector;
         const i = selector - 1;
         if (b.records[i] != null) return error.DuplicateS2WarProgram;
@@ -46,7 +51,7 @@ pub const Builder = struct {
             .selector = selector,
             .program_path = path,
             .source = .{ .lba = @intCast(file.lba), .byte_length = @intCast(file.size), .sha256 = catalog.sha256Hex(data) },
-            .plan = try deploy.inspect(data),
+            .plan = if (regional) try deploy.inspectRegional(data) else try deploy.inspect(data),
         };
     }
 
@@ -54,6 +59,12 @@ pub const Builder = struct {
         var records: [16]model.Scenario = undefined;
         for (&records, b.records) |*dst, src| dst.* = src orelse return error.MissingS2WarProgram;
         return model.Packet.fromVerifiedPrograms(b.executable_sha256, records);
+    }
+
+    pub fn finishRegional(b: *const Builder) !model.Packet {
+        var records: [16]model.Scenario = undefined;
+        for (&records, b.records) |*dst, src| dst.* = src orelse return error.MissingS2WarProgram;
+        return model.Packet.fromVerifiedProgramsRegional(b.executable_sha256, records);
     }
 };
 
@@ -69,18 +80,42 @@ pub fn writeCampaign(
     war_dir: std.Io.Dir,
     retail_start: bool,
 ) !?model.Hash {
+    return writeCampaignForProfile(io, gpa, image, &release.north_america_1_0_profile, executable, entries, war_dir, retail_start);
+}
+
+pub fn writeCampaignForProfile(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    image: *@import("disc.zig").Image,
+    profile: *const release.Profile,
+    executable: []const u8,
+    entries: []const catalog.CatalogEntry,
+    war_dir: std.Io.Dir,
+    retail_start: bool,
+) !?model.Hash {
     if (!retail_start) {
         try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = ".{}\n" });
         return null;
     }
-    var b = try Builder.init(executable, entries);
+    var b = try Builder.initForProfile(profile, executable, entries);
     for (b.programs, 1..) |file, selector| {
         const raw = try image.extract(io, gpa, file.lba, file.size);
         defer gpa.free(raw);
-        try b.add(@intCast(selector), file, raw);
+        if (profile.id == .north_america_1_0) {
+            try b.add(@intCast(selector), file, raw);
+        } else {
+            b.addWithMode(@intCast(selector), file, raw, true) catch {
+                try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = ".{}\n" });
+                return null;
+            };
+        }
     }
-    const packet = try b.finish();
-    try packet.validate(model.north_america_v1_deployment);
+    const packet = if (profile.id == .north_america_1_0) try b.finish() else try b.finishRegional();
+    if (profile.id == .north_america_1_0) {
+        try packet.validate(model.north_america_v1_deployment);
+    } else {
+        try packet.validateRegional(packet.content_sha256);
+    }
     const wire = try packet.encode(gpa);
     defer gpa.free(wire);
     try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = wire });

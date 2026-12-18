@@ -3164,3 +3164,77 @@ test "s2_battle_bridge: continuous S2 New Game to credits replay with real comba
     }
     try std.testing.expect(s.mode != .ending or s.active_ending != null);
 }
+
+test "s2_battle_bridge: S2 visual opcodes (0x0B/44/48/59/68), 0x1A bag predicate, 0x1E mid-game FMV, 0x34/41 formation, and battle scripting" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadAnyPackBoot("s2-all", &arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+    const vm = &s.s2_vm.?;
+    vm.portable_stages = false;
+
+    // 1. Visual opcodes: 0x0B fade out, 0x44 tint, 0x59 pose, 0x68 layer, 0x48 emote preset 7 (mirrored), 0x34 party formation
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.actors[1].present = true;
+    vm.actors[1].visible = true;
+    // 0b 02 04 c8 | 44 01 80 40 20 | 59 01 02 03 | 68 01 02 | 48 01 01 07 | 34 01 02 10 14 02 00 | ff fe
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "0b0204c84401804020590102036801024801010734010210140200fffe" };
+    for (0..8) |_| _ = try s.advanceSimulation(.{});
+    try std.testing.expect(vm.fade_alpha > 0);
+    try std.testing.expectEqual([3]u8{ 0x80, 0x40, 0x20 }, vm.actors[1].tint_rgb);
+    try std.testing.expectEqual(@as(u8, 2), vm.actors[1].pose_mode);
+    try std.testing.expectEqual(@as(u8, 3), vm.actors[1].pose_val);
+    try std.testing.expectEqual(@as(u8, 2), vm.actors[1].layer_priority);
+    try std.testing.expectEqual(@as(u8, 7), vm.actors[1].emote_id);
+    try std.testing.expect(vm.actors[1].emote_mirrored);
+    try std.testing.expectEqual(@as(i32, 0x10 * 8), vm.actors[2].x);
+    try std.testing.expectEqual(@as(i32, 0x14 * 8), vm.actors[2].y);
+
+    // 2. Mid-game FMV trigger via 0x1E callback (cb_id=0xF0, count=1, selector=0 -> DEMO1) + dismiss via confirm
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1ef00100fffe" };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expect(s.active_movie != null);
+    try std.testing.expectEqualStrings("DEMO1", s.active_movie.?.id);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.active_movie == null);
+
+    // 3. PRED 0x1A item-in-bag check against real party inventory
+    s.combat.progress.party.at(0).inventory.slots[0] = .{ .id = .medicine, .uses = 3 };
+    const med_id: u8 = @backingInt(s.combat.progress.party.at(0).inventory.slots[0].?.id);
+    const pred_has = try std.fmt.allocPrint(arena.allocator(), "1a0000{x:0>2}0200ff", .{med_id});
+    const pred_miss = try std.fmt.allocPrint(arena.allocator(), "1a0000{x:0>2}0900ff", .{med_id});
+    const bag_entry = [_]journey.s2_event_runtime.S2BagEntry{.{ .category = 0, .index = med_id, .qty = 3 }};
+    try std.testing.expect(vm.evaluatePredicate(pred_has, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .bag = &bag_entry }));
+    try std.testing.expect(!vm.evaluatePredicate(pred_miss, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .bag = &bag_entry }));
+
+    // 4. Live battle engine scripting (boss invulnerability + mid-battle dialogue + scripted escape)
+    s.combat.encounter = 0;
+    s.combat.startEncounter();
+    s.combat.phase = .battle_menu;
+    try std.testing.expect(s.combat.script.addRule(.{
+        .trigger = .battle_start,
+        .action = .{ .set_enemy_invincible = .{ .slot = 0, .invincible = true } },
+    }));
+    try std.testing.expect(s.combat.script.addRule(.{
+        .trigger = .battle_start,
+        .action = .{ .dialogue = .{ .speaker = "Luca Blight", .text = "Die, pig!" } },
+    }));
+    s.combat.tick(.{});
+    try std.testing.expect(s.combat.script.active_dialogue != null);
+    try std.testing.expectEqualStrings("Luca Blight", s.combat.script.active_dialogue.?.speaker);
+    s.combat.enemy_hp[0] = 0;
+    s.combat.tick(.{ .confirm = true });
+    try std.testing.expectEqual(@as(u16, 1), s.combat.enemy_hp[0]);
+    try std.testing.expect(s.combat.script.active_dialogue == null);
+    s.combat.script.clear();
+    s.mode = .field;
+}

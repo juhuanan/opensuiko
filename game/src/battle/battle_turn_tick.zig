@@ -101,6 +101,7 @@ pub fn startEncounter(self: *State) void {
     self.bribed_enemies = false;
     self.acted = @splat(false);
     self.actions = @splat(null);
+    self.script.resetRun();
     self.enterRoundMenu();
     self.advanceStatusIcons();
 }
@@ -312,6 +313,7 @@ pub fn moveTarget(self: *State, backwards: bool) void {
 }
 
 pub fn tick(self: *State, input: Input) void {
+    if (self.script.rule_count > 0 and self.script.tick(self, input)) return;
     if (self.backend() == .s1_integrated and self.replay_draws == null and !input.restart) {
         var draws = systems.Draws{ .prng = self.random };
         self.tickReplay(input, &draws) catch |err| {
@@ -319,9 +321,11 @@ pub fn tick(self: *State, input: Input) void {
             return;
         };
         self.random = draws.prng.?;
+        self.script.enforceInvincibility(self);
         return;
     }
     self.tickCore(input);
+    self.script.enforceInvincibility(self);
 }
 
 fn beginCommandRound(self: *State) void {
