@@ -169,7 +169,35 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             try journey.party_selection.advanceFrame(state, frame.party);
             return .{};
         },
-        .field_menu => return .{ .menu_effect = try tickCore(state, input, combat_input) },
+        .field_menu => {
+            const effect = try tickCore(state, input, combat_input);
+            switch (effect) {
+                .s2_rename_castle => {
+                    state.menu.phase = .closed;
+                    state.openS2Naming(.castle);
+                    return .{};
+                },
+                .s2_rename_army => {
+                    state.menu.phase = .closed;
+                    state.openS2Naming(.army);
+                    return .{};
+                },
+                .s2_open_tablet => {
+                    var flags: [108]u8 = @splat(0);
+                    if (state.s2_vm) |*vm| {
+                        flags = vm.tabletFlags();
+                    } else if (state.field_state.progress.story.scenario) |story| {
+                        flags = story.recruit_flags;
+                    }
+                    flags[0] |= 1;
+                    state.menu.tablet_view = pause.tablet.loadView(flags);
+                    state.menu.field_facility = null;
+                    state.menu.phase = .tablet;
+                    return .{};
+                },
+                else => return .{ .menu_effect = effect },
+            }
+        },
         .world_or_event => {
             const visit = if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null and state.s2_vm != null) state.s2_vm.?.room_visit else null;
             const effect = try tickWorldOrEvent(state, frame);

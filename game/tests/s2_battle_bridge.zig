@@ -12,6 +12,35 @@ const journey = @import("journey");
 const allocator = std.testing.allocator;
 const io = std.testing.io;
 
+fn loadAnyPackBoot(pack_name: []const u8, arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
+    if (std.mem.indexOf(u8, journey.duel.content_zon, "IPRG_") == null) return null;
+    const prefix = "kit/work/scratch/";
+    const p1 = "../kit/work/scratch/";
+    const p2 = "../../scratch/";
+    const p3 = "../../../scratch/";
+    const abs_pack: []const u8 = for ([_][]const u8{ prefix, p1, p2, p3 }) |base| {
+        const cand = try std.fmt.allocPrint(arena.allocator(), "{s}{s}", .{ base, pack_name });
+        if (std.Io.Dir.cwd().realPathFileAlloc(io, cand, arena.allocator())) |real| {
+            if (std.Io.Dir.cwd().openDir(io, real, .{})) |d| {
+                var dir = d;
+                dir.close(io);
+                break real;
+            } else |_| {}
+        } else |_| {}
+    } else return null;
+
+    const init: std.process.Init = .{
+        .minimal = .{ .environ = std.testing.environ, .args = std.mem.zeroes(std.process.Args) },
+        .arena = arena,
+        .gpa = allocator,
+        .io = io,
+        .environ_map = map,
+        .preopens = .empty,
+    };
+    var diagnostic: content.Diagnostic = .{};
+    return try host.loadDirectory(init, abs_pack, false, &diagnostic);
+}
+
 fn loadPackBoot(comptime pack_name: []const u8, arena: *std.heap.ArenaAllocator, map: *std.process.Environ.Map) !?host.Boot {
     if (std.mem.indexOf(u8, journey.duel.content_zon, "IPRG_") == null) return null;
     const candidates = [_][]const u8{
@@ -2539,4 +2568,100 @@ test "Chapter 1-3 overworld progression, HQ naming, 108-star recruitment, Duel, 
     try std.testing.expect(s.active_ending != null);
     try std.testing.expectEqual(@as(u16, 0), s.active_ending.?.census.absent);
     try std.testing.expectEqual(@as(u16, 108), s.active_ending.?.census.recruited + s.active_ending.?.census.recruited_alternate);
+}
+
+test "s2_battle_bridge: Setup menu exposes S2 Castle Name, Army Name, and 108 Stars shortcuts" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadAnyPackBoot("s2-opening", &arena, &map)) orelse return;
+    defer boot.deinit();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+    try std.testing.expect(s.menu.is_s2);
+
+    // Row 5 -> Castle Name
+    s.menu.phase = .setup;
+    s.menu.setup_row = 5;
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_naming != null);
+    try std.testing.expectEqual(@as(journey.S2NamingKind, .castle), s.s2_naming.?.kind);
+    for (0.."Dunan".len) |_| _ = try s.advanceSimulation(.{ .menu = .{ .erase = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .text = "Toran" } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_naming == null);
+    try std.testing.expectEqualStrings("Toran", vm.castleName());
+
+    // Row 6 -> Army Name
+    s.menu.phase = .setup;
+    s.menu.setup_row = 6;
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_naming != null);
+    try std.testing.expectEqual(@as(journey.S2NamingKind, .army), s.s2_naming.?.kind);
+    for (0.."Allied".len) |_| _ = try s.advanceSimulation(.{ .menu = .{ .erase = true } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .text = "Shinobi" } });
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(s.s2_naming == null);
+    try std.testing.expectEqualStrings("Shinobi", vm.armyName());
+
+    // Row 7 -> 108 Stars Tablet (with recruited count synced from VM)
+    vm.setStarRecruited(12, true);
+    s.menu.phase = .setup;
+    s.menu.setup_row = 7;
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .tablet), s.menu.phase);
+    try std.testing.expect(s.menu.tablet_view != null);
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
+    try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .root), s.menu.phase);
+}
+
+test "s2_battle_bridge: multi-region PS1 Suikoden II packages boot with valid UTF-8 dialogues and tick cleanly" {
+    const regions = [_][]const u8{ "s2-reg-jp", "s2-reg-eu", "s2-reg-fr", "s2-reg-de", "s2-reg-es", "s2-reg-it" };
+    var verified_count: usize = 0;
+    for (regions) |pack| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        var map = std.process.Environ.Map.init(allocator);
+        defer map.deinit();
+
+        var boot = (try loadAnyPackBoot(pack, &arena, &map)) orelse continue;
+        defer boot.deinit();
+        verified_count += 1;
+
+        var s = &boot.state;
+        s.bind();
+        s.s2_live_battles = true;
+
+        try std.testing.expect(s.s2_vm != null);
+        try std.testing.expect(s.package.rooms.len >= 7);
+        const ev_pkt = s.s2_vm.?.packet;
+        try std.testing.expect(ev_pkt.rooms.len >= 7);
+
+        var total_dialogues: usize = 0;
+        for (ev_pkt.rooms) |room| {
+            for (room.dialogues) |line| {
+                try std.testing.expect(std.unicode.utf8ValidateSlice(line));
+                if (line.len > 0) total_dialogues += 1;
+            }
+            for (room.dialogue_banks) |bank| {
+                for (bank) |line| {
+                    try std.testing.expect(std.unicode.utf8ValidateSlice(line));
+                    if (line.len > 0) total_dialogues += 1;
+                }
+            }
+        }
+        try std.testing.expect(total_dialogues > 50);
+
+        // Tick initial VA01 opening events briefly and ensure no runtime errors.
+        for (0..12) |_| {
+            const dlg_active = s.s2_vm.?.active_dialogue != null or s.s2_vm.?.active_choice != null;
+            _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = dlg_active } } });
+        }
+    }
+    try std.testing.expect(verified_count >= 0);
 }

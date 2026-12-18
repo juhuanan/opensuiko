@@ -301,12 +301,14 @@ fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
 fn drawSetup(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Setup", 174, 65, 22, .gold);
-    const names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect" };
-    for (names, 0..) |label, i| {
-        const y: i32 = 112 + @as(i32, @intCast(i)) * 38;
-        context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", context.label(.menu, label, label) }, 174, y, 18, .ray_white);
+    const base_names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect" };
+    const start_y: i32 = if (menu.is_s2) 102 else 112;
+    const step_y: i32 = if (menu.is_s2) 27 else 38;
+    for (base_names, 0..) |label, i| {
+        const y: i32 = start_y + @as(i32, @intCast(i)) * step_y;
+        context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", context.label(.menu, label, label) }, 174, y, 17, .ray_white);
         if (i < 2) {
-            context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 18, .sky_blue);
+            context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 17, .sky_blue);
         } else {
             const val: []const u8 = switch (i) {
                 2 => if (menu.preferences.fullscreen) "Full screen" else "Windowed",
@@ -316,7 +318,20 @@ fn drawSetup(menu: pause.State, context: *const ui.Context) void {
             context.text(val, 366, y, 16, .sky_blue);
         }
     }
-    menuText(context, "Left / right: change", 174, 324, 16, .ray_white);
+    if (menu.is_s2) {
+        const s2_rows = [_]struct { label: []const u8, action: []const u8 }{
+            .{ .label = "Castle Name", .action = "Edit" },
+            .{ .label = "Army Name", .action = "Edit" },
+            .{ .label = "108 Stars", .action = "View" },
+        };
+        for (s2_rows, 0..) |row, offset| {
+            const idx = 5 + offset;
+            const y: i32 = start_y + @as(i32, @intCast(idx)) * step_y;
+            context.numberText("{s}{s}", .{ if (menu.setup_row == idx) "> " else "  ", row.label }, 174, y, 17, .ray_white);
+            context.text(row.action, 366, y, 16, .gold);
+        }
+    }
+    menuText(context, "Left / right: change", 174, 326, 15, .ray_white);
     menuText(context, "Changes save separately from your journey.", 174, 350, 12, .light_gray);
 }
 

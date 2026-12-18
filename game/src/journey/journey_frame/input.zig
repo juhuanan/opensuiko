@@ -1,4 +1,5 @@
 //! Window/controller polling, text entry, and per-tick input accumulation.
+const std = @import("std");
 const rl = @import("raylib");
 const raylib_app = @import("raylib_app");
 const controller_platform = @import("platform_views").controller_platform;
@@ -31,20 +32,35 @@ pub const InputState = struct {
         const pad = self.controller.poll(frame_seconds);
         self.recovery.device(self.controller.device != null, self.controller.device);
         self.dice_input.merge(dice_view.poll(&self.dice_sampler, title_phase == .playing and state.dice_game != null, self.controller.device));
-        const naming = state.menu.phase == .name_save or title_phase == .hero_name;
+        const s2_naming = title_phase == .playing and state.s2_naming != null;
+        const gameplay_naming = state.menu.phase == .name_save or s2_naming;
+        const naming = gameplay_naming or title_phase == .hero_name;
         while (true) {
             const character = rl.getCharPressed();
             if (character == 0) break;
-            if (naming and character >= 32 and character <= 126 and self.typed_len < self.typed.len) {
+            if (!naming or character < 32) continue;
+            if (s2_naming) {
+                if (character <= 0x10FFFF) {
+                    const cp: u21 = @intCast(character);
+                    if (std.unicode.utf8ValidCodepoint(cp)) {
+                        var utf8_buf: [4]u8 = undefined;
+                        const encoded = std.unicode.utf8Encode(cp, &utf8_buf) catch 0;
+                        if (encoded > 0 and self.typed_len + encoded <= self.typed.len) {
+                            @memcpy(self.typed[self.typed_len .. self.typed_len + encoded], utf8_buf[0..encoded]);
+                            self.typed_len += encoded;
+                        }
+                    }
+                }
+            } else if (character <= 126 and self.typed_len < self.typed.len) {
                 self.typed[self.typed_len] = @intCast(character);
                 self.typed_len += 1;
             }
         }
         const erase_key = rl.isKeyPressed(.backspace) or rl.isKeyPressedRepeat(.backspace);
-        self.menu_input.text = if (state.menu.phase == .name_save) self.typed[0..self.typed_len] else &.{};
-        self.menu_input.erase = self.menu_input.erase or (state.menu.phase == .name_save and erase_key);
+        self.menu_input.text = if (gameplay_naming) self.typed[0..self.typed_len] else &.{};
+        self.menu_input.erase = self.menu_input.erase or (gameplay_naming and erase_key);
         if (rl.isKeyPressed(.f2)) self.collision = !self.collision;
-        const nav: @TypeOf(pad.navigation) = if (title_phase == .hero_name)
+        const nav: @TypeOf(pad.navigation) = if (naming)
             if (pad.navigation == .up or rl.isKeyPressed(.up)) .up else if (pad.navigation == .down or rl.isKeyPressed(.down)) .down else if (pad.navigation == .left or rl.isKeyPressed(.left)) .left else if (pad.navigation == .right or rl.isKeyPressed(.right)) .right else null
         else if (pad.navigation == .up or raylib_app.anyKeyPressed(.up, .w)) .up else if (pad.navigation == .down or raylib_app.anyKeyPressed(.down, .s)) .down else if (pad.navigation == .left or raylib_app.anyKeyPressed(.left, .a)) .left else if (pad.navigation == .right or raylib_app.anyKeyPressed(.right, .d)) .right else null;
         const raw = recovery_layer.Sample{
@@ -52,7 +68,7 @@ pub const InputState = struct {
             .navigation = nav,
             .confirm = pad.confirm or (if (naming) rl.isKeyPressed(.enter) else raylib_app.anyKeyPressed(.z, .enter) or (state.mode == .field and rl.isKeyPressed(.space))),
             .cancel = pad.cancel or (if (naming) rl.isKeyPressed(.escape) else raylib_app.anyKeyPressed(.x, .escape)),
-            .menu = pad.menu or raylib_app.anyKeyPressed(.tab, .escape),
+            .menu = pad.menu or (if (naming) false else raylib_app.anyKeyPressed(.tab, .escape)),
             .physical_up = pad.physical_up,
         };
         const safe = self.recovery.frame(raw);

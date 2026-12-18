@@ -43,7 +43,7 @@ pub const TickResult = struct {
     field_update: field.Update = .{},
 };
 
-pub const Effect = enum { none, save, load, inspect_saves, settings_changed, party_give, party_discard, party_equip, weapon_piece, blinking_mirror, new_game };
+pub const Effect = enum { none, save, load, inspect_saves, settings_changed, party_give, party_discard, party_equip, weapon_piece, blinking_mirror, new_game, s2_rename_castle, s2_rename_army, s2_open_tablet };
 pub const S2ShopOffer = struct { category: u8 = 0, index: u8 = 0, name: []const u8 = "", price: u32 = 0 };
 pub const Input = struct { field: field.Input = .{}, menu: bool = false, left: bool = false, right: bool = false, text: []const u8 = "", erase: bool = false, party_transactions: bool = false, weapon_pieces: bool = false, has_shared_items: bool = false, travel_tools: bool = false };
 

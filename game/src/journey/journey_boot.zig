@@ -272,7 +272,19 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
         return err;
     };
     defer content_location.deinit();
-    const path = try allocator.dupe(u8, content_location.path);
+    return loadDirectory(init, content_location.path, check_journey_files, diagnostic);
+}
+
+/// Load a package directly from `dir_path` without comparing its
+/// `disc-source.zon` against the executable's compile-time `-Dpackage-content`.
+/// Used by multi-package tools such as `suikoden-manager` and cross-region tests.
+pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey_files: bool, diagnostic: *journey_content.Diagnostic) !Boot {
+    const allocator = init.gpa;
+    const executable_directory = try std.process.executableDirPathAlloc(init.io, allocator);
+    defer allocator.free(executable_directory);
+    var content_diagnostic = package_host.Diagnostic.init(allocator);
+    defer content_diagnostic.deinit();
+    const path = try allocator.dupe(u8, dir_path);
     errdefer allocator.free(path);
     _ = package_host.verifyPackage(allocator, init.io, path, check_journey_files, &content_diagnostic) catch |err| {
         std.log.err("Content package ({s}): {s} -- {s}", .{ content_diagnostic.subject orelse "", content_diagnostic.message orelse @errorName(err), content_diagnostic.hint orelse "" });
