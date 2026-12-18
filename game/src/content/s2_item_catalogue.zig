@@ -35,9 +35,8 @@ pub const Packet = struct {
         const row = self.physical(category, index) orelse return null;
         return if (row.label == .named) row else null;
     }
-    pub fn validate(self: *const Packet, expected: []const u8) !void {
+    pub fn computeDigest(self: *const Packet) ![64]u8 {
         if (!std.mem.eql(u8, self.schema, schema)) return error.WrongS2ItemCatalogueSchema;
-        if (!std.mem.eql(u8, expected, retail_stamp)) return error.UnrecognizedS2ItemCatalogueClaim;
         var h = Sha.init(.{});
         h.update(schema ++ "\x00");
         h.update(&try hashBytes(self.executable_sha256));
@@ -59,10 +58,25 @@ pub const Packet = struct {
                 h.update(s);
             }
         }
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(h.finalResult(), .lower), expected) or !std.mem.eql(u8, self.content_sha256, expected)) return error.S2ItemCatalogueMismatch;
+        return std.fmt.bytesToHex(h.finalResult(), .lower);
+    }
+    pub fn validateRegional(self: *const Packet, expected: []const u8) !void {
+        _ = try hashBytes(expected);
+        const actual = try self.computeDigest();
+        if (!std.mem.eql(u8, &actual, expected) or !std.mem.eql(u8, self.content_sha256, expected)) return error.S2ItemCatalogueMismatch;
+    }
+    pub fn validate(self: *const Packet, expected: []const u8) !void {
+        if (!std.mem.eql(u8, self.schema, schema)) return error.WrongS2ItemCatalogueSchema;
+        if (!std.mem.eql(u8, expected, retail_stamp)) return error.UnrecognizedS2ItemCatalogueClaim;
+        const actual = try self.computeDigest();
+        if (!std.mem.eql(u8, &actual, expected) or !std.mem.eql(u8, self.content_sha256, expected)) return error.S2ItemCatalogueMismatch;
     }
     pub fn encode(self: *const Packet, a: std.mem.Allocator) ![]u8 {
         try self.validate(retail_stamp);
+        return zon.stringifyAllocOptions(a, self.*, .{ .emit_default_optional_fields = false, .whitespace = true });
+    }
+    pub fn encodeRegional(self: *const Packet, a: std.mem.Allocator) ![]u8 {
+        try self.validateRegional(self.content_sha256);
         return zon.stringifyAllocOptions(a, self.*, .{ .emit_default_optional_fields = false, .whitespace = true });
     }
 };
@@ -93,6 +107,14 @@ pub fn load(a: std.mem.Allocator, bytes: []const u8, boot: []const u8, expected:
     const result = try zon.parseWire(Packet, a, bytes, .{});
     errdefer result.deinit();
     try result.value.validate(expected);
+    if (!std.mem.eql(u8, result.value.executable_sha256, boot)) return error.S2ItemDiscSourceMismatch;
+    return result;
+}
+pub fn loadRegional(a: std.mem.Allocator, bytes: []const u8, boot: []const u8, expected: []const u8) !zon.Parsed(Packet) {
+    if (bytes.len > max_bytes) return error.S2ItemCatalogueTooLarge;
+    const result = try zon.parseWire(Packet, a, bytes, .{});
+    errdefer result.deinit();
+    try result.value.validateRegional(expected);
     if (!std.mem.eql(u8, result.value.executable_sha256, boot)) return error.S2ItemDiscSourceMismatch;
     return result;
 }

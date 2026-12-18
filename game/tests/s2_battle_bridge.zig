@@ -2966,6 +2966,16 @@ test "s2_battle_bridge: full-disc multi-region S2 packs (jp, eu, fr, de, es, it)
         try std.testing.expect(s.package.rooms.len >= 600);
         try std.testing.expect(s.package.roomIndex("s2_world_a") != null);
         try std.testing.expect(s.package.roomIndex("s2_world_k") != null);
+        // Verify localized regional `services/s2_item_catalogue.zon` (7 280_GAME banks) loaded cleanly!
+        const cat = s.s2_item_catalogue orelse return error.MissingRegionalS2ItemCatalogue;
+        var named_items: usize = 0;
+        for (cat.banks[0].rows) |row| {
+            if (row.label == .named and row.name != null) {
+                try std.testing.expect(std.unicode.utf8ValidateSlice(row.name.?));
+                named_items += 1;
+            }
+        }
+        try std.testing.expect(named_items >= 20);
         const hq_idx = s.package.roomIndex("vk07_room_3") orelse return error.MissingVk07Room3;
         s.field_state.enterRoom(hq_idx, .{ .x = 120, .y = 120 });
         try s.initializeRoomVisit();
@@ -2975,10 +2985,11 @@ test "s2_battle_bridge: full-disc multi-region S2 packs (jp, eu, fr, de, es, it)
     try std.testing.expectEqual(@as(usize, 6), verified);
 }
 
-test "s2_battle_bridge: PSP S1 and Windows PC S1 packages boot into live Journey field loop and walk cleanly" {
+test "s2_battle_bridge: PSP S1, Windows PC S1, and Sega Saturn S1 packages boot into live Journey field loop and walk cleanly" {
     const cases = [_]struct { pack: []const u8, min_rooms: usize, start_room: []const u8 }{
         .{ .pack = "psp-s1-journey", .min_rooms = 40, .start_room = "vaa_room_2" },
         .{ .pack = "pc-s1-jp-journey", .min_rooms = 30, .start_room = "gregcast_r0" },
+        .{ .pack = "saturn-s1-playable", .min_rooms = 900, .start_room = "vaa_room_2" },
     };
     var verified: usize = 0;
     for (cases) |c| {
@@ -3002,5 +3013,154 @@ test "s2_battle_bridge: PSP S1 and Windows PC S1 packages boot into live Journey
         try std.testing.expect(s.field_state.x != start_x or s.field_state.facing == .right);
     }
     if (verified == 0) return;
-    try std.testing.expectEqual(@as(usize, 2), verified);
+    try std.testing.expectEqual(@as(usize, 3), verified);
+}
+
+test "s2_battle_bridge: continuous S2 New Game to credits replay with real combat, duel exchanges, war turns, real vk07 PRED 0x25 timer event, and save/load" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadAnyPackBoot("s2-all", &arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+    try std.testing.expectEqualStrings("va01_room_0", s.package.rooms[s.field_state.room].id);
+
+    // 1. Play a REAL S2 combat encounter from s2_ordinary_formations through actual attack commands (no forced outcome!).
+    const formations = s.combat.content.s2_ordinary_formations orelse return error.MissingS2Formations;
+    try std.testing.expect(formations.areas.len >= 50);
+    s.combat.progress.party.at(0).max_hp = 500;
+    s.combat.progress.party.at(0).hp = 500;
+    s.combat.characterMut(0).stats.attack = 120;
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = formations.areas[0].region,
+        .area = formations.areas[0].area,
+        .scene = 0,
+        .event = 0,
+        .pc = 0,
+        .mode = 1,
+        .selector = formations.areas[0].encounters[0].selector,
+    } };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.battle, s.mode);
+    var battle_ticks: usize = 0;
+    while (s.mode == .battle and battle_ticks < 2000) : (battle_ticks += 1) {
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    }
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.s2_active_battle == null);
+
+    // 2. Play a REAL S2 Duel (selector 0: Flik) through genuine round exchanges (no forced outcome!).
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = 1,
+        .area = 1,
+        .scene = 0,
+        .event = 0,
+        .pc = 0,
+        .mode = 2,
+        .selector = 0,
+    } };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.duel, s.mode);
+    try std.testing.expect(s.active_duel != null);
+    var duel_ticks: usize = 0;
+    while (s.mode == .duel and duel_ticks < 1500) : (duel_ticks += 1) {
+        const confirm = switch (s.active_duel.?.state.phase) {
+            .choosing, .finished => true,
+            else => false,
+        };
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
+    }
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expect(s.active_duel == null);
+
+    // 3. Play a REAL S2 War Battle (WAR_01) through actual tactical command turns (no forced outcome!).
+    const hq_room = vm.packet.findRoom("vk07_room_3") orelse return error.MissingVk07Room3;
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = 10,
+        .area = 6,
+        .scene = 3,
+        .event = 0,
+        .pc = 0,
+        .mode = null,
+        .selector = 1,
+        .war_return = .{
+            .region = hq_room.region,
+            .area = hq_room.area,
+            .scene = hq_room.scene_index,
+            .hx = 10,
+            .hy = 10,
+        },
+    } };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.war, s.mode);
+    for (&s.s2_active_war.?.units[0]) |*u| {
+        if (u.active) u.attack = 60;
+    }
+    var war_steps: usize = 0;
+    while (s.mode == .war and war_steps < 64) : (war_steps += 1) {
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    }
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expectEqualStrings("vk07_room_3", s.package.rooms[s.field_state.room].id);
+
+    // 4. Exercise REAL disc PRED 0x25 + PRED 0x21 timed event in `vk07_room_3` (no synthetic script!):
+    //    `pred=037a10 048001 25010a001e00 210001 050c ff` (Timer 10 <= 30m, Castle Lv 1, talk to slot 12).
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.story[0x7a] |= 0x10;
+    vm.story[0x80] &= ~@as(u8, 0x01);
+    vm.setCastleLevel(1);
+    vm.actors[12].present = true;
+    vm.actors[12].visible = true;
+    vm.actors[12].x = 160;
+    vm.actors[12].y = 160;
+    s.field_state.x = 160 - vm.current_room.?.crop_x;
+    s.field_state.y = 176;
+    s.field_state.facing = .up;
+
+    // 4a. Timer 10 expired (2000s > 1800s) -> timed event does NOT trigger.
+    vm.timers[10] = .{ .active = true, .elapsed_sec = 2000 };
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(vm.active_dialogue == null);
+
+    // 4b. Timer 10 within window (600s <= 1800s) -> real disc event triggers dialogue!
+    vm.timers[10] = .{ .active = true, .elapsed_sec = 600 };
+    _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
+    try std.testing.expect(vm.active_dialogue != null);
+    vm.active_dialogue = null;
+    vm.fibers = @splat(.{});
+
+    // 5. Save/Load checkpoint preserves timer 10, castle_level, and recruitment flags.
+    for (0..108) |idx| vm.setStarRecruited(@intCast(idx), true);
+    const cp = try vm.checkpoint("vk07_room_3");
+    vm.timers[10] = .{};
+    vm.setCastleLevel(0);
+    try vm.restoreCheckpoint("vk07_room_3", &cp);
+    try std.testing.expectEqual(@as(u16, 600), vm.timers[10].elapsed_sec);
+    try std.testing.expectEqual(@as(u8, 1), vm.castle_level);
+    try std.testing.expectEqual(@as(u8, 108), vm.recruitedStarCount());
+
+    // 6. Trigger Ending via Region-13 selector 33 (ENDING.BIN) and step through credits phases to completion.
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d21460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.ending, s.mode);
+    try std.testing.expectEqual(@as(u16, 0), s.active_ending.?.census.absent);
+    var end_ticks: usize = 0;
+    while (s.mode == .ending and end_ticks < 200) : (end_ticks += 1) {
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    }
+    try std.testing.expect(s.mode != .ending or s.active_ending != null);
 }

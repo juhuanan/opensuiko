@@ -635,7 +635,7 @@ pub const Bundle = struct {
             break :asset s2_event_runtime.EffectAsset.bind(mat, bytes) catch |e| return diagnostic.record(art.path, e);
         } else null;
         const disc = if (s2_origin.war_stamp != null or s2_origin.duel_stamp != null or s2_origin.item_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null)
-            try readS2ProgramDisc(backing, io, directory, diagnostic, format, if (s2_origin.war_stamp != null) error.S2WarDiscSourceMismatch else if (s2_origin.duel_stamp != null) error.S2DuelDiscSourceMismatch else if (s2_origin.item_stamp != null) error.S2ItemDiscSourceMismatch else if (s2_origin.roster_stamp != null) error.S2RosterDiscMismatch else error.S2RouteDiscMismatch)
+            try readS2ProgramDisc(backing, io, directory, diagnostic, format, if (s2_origin.war_stamp != null) error.S2WarDiscSourceMismatch else if (s2_origin.duel_stamp != null) error.S2DuelDiscSourceMismatch else if (s2_origin.item_stamp != null) error.S2ItemDiscSourceMismatch else if (s2_origin.roster_stamp != null) error.S2RosterDiscMismatch else error.S2RouteDiscMismatch, s2_origin.regional_items)
         else
             null;
         const s2_war_plans = if (s2_origin.war_stamp) |stamp|
@@ -647,7 +647,7 @@ pub const Bundle = struct {
         else
             null;
         const native_items = if (s2_origin.item_stamp) |stamp|
-            try loadS2ItemCatalogue(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?)
+            try loadS2ItemCatalogue(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items)
         else
             null;
         const scene_source: ?Artifact = if (s2_origin.merchant_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null)
@@ -812,7 +812,27 @@ pub fn matchesRetailTitleOrigin(allocator: std.mem.Allocator, provenance: []cons
     return std.mem.eql(u8, value.journey_zon_sha256, &hex);
 }
 
-const S2OriginEvidence = struct { retail: bool = false, war_stamp: ?journey.war.s2.Hash = null, duel_stamp: ?[]const u8 = null, item_stamp: ?[]const u8 = null, merchant_stamp: ?[64]u8 = null, roster_stamp: ?[64]u8 = null, route_stamp: ?[64]u8 = null, initial_party_stamp: ?[64]u8 = null };
+const S2OriginEvidence = struct { retail: bool = false, regional_items: bool = false, war_stamp: ?journey.war.s2.Hash = null, duel_stamp: ?[]const u8 = null, item_stamp: ?[]const u8 = null, merchant_stamp: ?[64]u8 = null, roster_stamp: ?[64]u8 = null, route_stamp: ?[64]u8 = null, initial_party_stamp: ?[64]u8 = null };
+
+fn matchesAnyRegionalS2Origin(allocator: std.mem.Allocator, provenance: []const u8, journey_bytes: []const u8, seed_sha: ?[]const u8) !bool {
+    const expected_seed = seed_sha orelse return false;
+    if (expected_seed.len != 64) return false;
+    const row = zon_load.parseFromSlice(S2StartOrigin, allocator, provenance, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return false,
+    };
+    defer row.deinit();
+    const value = row.value;
+    if (!std.mem.eql(u8, value.schema, "suikoden2-campaign-package/1") or
+        std.mem.eql(u8, value.release, "north_america_1_0") or
+        value.release.len == 0 or
+        value.start_origin != .retail_new_game or
+        !std.mem.eql(u8, value.new_game_zon_sha256, expected_seed)) return false;
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(journey_bytes, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    return std.mem.eql(u8, value.journey_zon_sha256, &hex);
+}
 
 fn readS2Origin(
     allocator: std.mem.Allocator,
@@ -828,10 +848,21 @@ fn readS2Origin(
         else => return .{},
     };
     defer allocator.free(bytes);
-    if (!try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) return .{};
+    const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null, item_catalogue_sha256: ?[]const u8 = null, merchant_calls_sha256: ?[]const u8 = null, roster_sources_sha256: ?[]const u8 = null, route_graph_sha256: ?[]const u8 = null, initial_party_sha256: ?[]const u8 = null };
+    if (!try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) {
+        if (try matchesAnyRegionalS2Origin(allocator, bytes, journey_bytes, seed_sha)) {
+            const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
+            defer claim.deinit();
+            if (claim.value.item_catalogue_sha256) |stamp| {
+                if (stamp.len == 64) {
+                    return .{ .regional_items = true, .item_stamp = try allocator.dupe(u8, stamp) };
+                }
+            }
+        }
+        return .{};
+    }
     // Only a matching retail package can opt in. A well-formed legacy
     // receipt has no field, not a claim that its placeholder is a scenario.
-    const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null, item_catalogue_sha256: ?[]const u8 = null, merchant_calls_sha256: ?[]const u8 = null, roster_sources_sha256: ?[]const u8 = null, route_graph_sha256: ?[]const u8 = null, initial_party_sha256: ?[]const u8 = null };
     const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
     defer claim.deinit();
     var out = S2OriginEvidence{ .retail = true };
@@ -873,6 +904,7 @@ fn readS2ProgramDisc(
     diagnostic: *Diagnostic,
     comptime format: ArtifactFormat,
     mismatch: anyerror,
+    allow_regional: bool,
 ) ![64]u8 {
     // An explicit release binding must still match the independent physical
     // disc claim, not merely a list of special-mode IDs in journey.zon.
@@ -881,9 +913,11 @@ fn readS2ProgramDisc(
     const Source = struct { schema: []const u8, release: []const u8, boot_path: []const u8, boot_sha256: []const u8 };
     const source = zon_load.parseWire(Source, backing, disc.bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(disc.path, err);
     defer source.deinit();
-    if (!std.mem.eql(u8, source.value.schema, "suikoden2-disc-source/1") or
-        !std.mem.eql(u8, source.value.release, "north_america_1_0") or
-        !std.mem.eql(u8, source.value.boot_path, "SLUS_009.58") or source.value.boot_sha256.len != 64)
+    if (!std.mem.eql(u8, source.value.schema, "suikoden2-disc-source/1") or source.value.boot_sha256.len != 64)
+        return diagnostic.record(disc.path, mismatch);
+    if (!allow_regional and (!std.mem.eql(u8, source.value.release, "north_america_1_0") or !std.mem.eql(u8, source.value.boot_path, "SLUS_009.58")))
+        return diagnostic.record(disc.path, mismatch);
+    if (allow_regional and (source.value.release.len == 0 or source.value.boot_path.len == 0))
         return diagnostic.record(disc.path, mismatch);
     var binary_hash: [32]u8 = undefined;
     _ = std.fmt.hexToBytes(&binary_hash, source.value.boot_sha256) catch return diagnostic.record(disc.path, mismatch);
@@ -954,10 +988,11 @@ fn loadS2ItemCatalogue(
     comptime format: ArtifactFormat,
     stamp: []const u8,
     executable: [64]u8,
+    regional: bool,
 ) !*const s2_catalogue.Packet {
     const file = try readArtifact(backing, io, directory, "services/s2_item_catalogue", s2_catalogue.max_bytes, diagnostic, format);
     defer backing.free(file.bytes);
-    const p = s2_catalogue.load(arena, file.bytes, &executable, stamp) catch |err| {
+    const p = (if (regional) s2_catalogue.loadRegional(arena, file.bytes, &executable, stamp) else s2_catalogue.load(arena, file.bytes, &executable, stamp)) catch |err| {
         if (err == error.S2ItemDiscSourceMismatch) return diagnostic.record("disc-source.zon", err);
         return diagnostic.record(file.path, err);
     };

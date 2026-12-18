@@ -167,6 +167,58 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, scratch: std.mem.Allocator, rea
     try packet.validate(wire.retail_stamp);
     return packet;
 }
+fn regionalRow(a: std.mem.Allocator, index: u8, data: []const u8, enc: text.Encoding) !wire.Row {
+    if (data.len < 23) return error.InvalidS2ItemSource;
+    const value: u32 = std.mem.readInt(u16, data[data.len - 2 ..][0..2], .little);
+    var result = wire.Row{ .index = index, .label = .zero_sentinel, .base_potch = value * 10 };
+    if (index == 0) return result;
+    if (data[0] == 0) {
+        result.label = .empty;
+        return result;
+    }
+    const nul = std.mem.indexOfScalar(u8, data[0..21], 0) orelse 21;
+    const decoded = text.decodeAlloc(a, data[0..nul], .{ .encoding = enc }) catch null;
+    if (decoded) |s| {
+        const trimmed = std.mem.trim(u8, s, " \t\r\n");
+        if (trimmed.len > 0 and trimmed.len <= 168 and std.unicode.utf8ValidateSlice(trimmed)) {
+            result.label = .named;
+            result.name = trimmed;
+            return result;
+        }
+    }
+    result.label = .unresolved;
+    return result;
+}
+pub fn writeRegionalCampaign(io: std.Io, gpa: std.mem.Allocator, out_arena: std.mem.Allocator, reader: anytype, exe: []const u8, entries: []const catalog.CatalogEntry, services: std.Io.Dir, enc: text.Encoding) !?[]const u8 {
+    var tmp = std.heap.ArenaAllocator.init(gpa);
+    defer tmp.deinit();
+    const a = tmp.allocator();
+    const boot_sha = try a.dupe(u8, &catalog.sha256Hex(exe));
+    var packet = wire.Packet{ .schema = wire.schema, .executable_sha256 = boot_sha, .content_sha256 = "", .shops = undefined, .banks = undefined };
+    for (&packet.shops, 0..) |*shop, i| {
+        const entry = catalog.findEntry(entries, shop_paths[i]) catch return null;
+        if (entry.size == 0 or entry.size > 256 * 1024) return null;
+        const bytes = try reader.extract(io, gpa, entry.lba, entry.size);
+        defer gpa.free(bytes);
+        shop.* = try evidenceFile(a, entry, bytes);
+    }
+    for (&packet.banks, tables, 0..) |*bank, t, k| {
+        const e = catalog.findEntry(entries, t.path) catch return null;
+        if (e.size == 0 or e.size % t.stride != 0 or e.size / t.stride > 256) return null;
+        const data = try reader.extract(io, gpa, e.lba, e.size);
+        defer gpa.free(data);
+        const source = try evidenceFile(a, e, data);
+        const rows = try a.alloc(wire.Row, data.len / t.stride);
+        for (rows, 0..) |*r, j| r.* = try regionalRow(a, @intCast(j), data[j * t.stride ..][0..t.stride], enc);
+        bank.* = .{ .source = source, .category = @intCast(k), .stride = @intCast(t.stride), .packed_offset = @intCast(t.offset), .rows = rows };
+    }
+    const stamp = try packet.computeDigest();
+    packet.content_sha256 = &stamp;
+    const buf = try packet.encodeRegional(gpa);
+    defer gpa.free(buf);
+    try services.writeFile(io, .{ .sub_path = "s2_item_catalogue.zon", .data = buf });
+    return try out_arena.dupe(u8, &stamp);
+}
 pub fn writeCampaign(io: std.Io, gpa: std.mem.Allocator, reader: anytype, exe: []const u8, entries: []const catalog.CatalogEntry, services: std.Io.Dir, retail: bool) !?[]const u8 {
     if (!retail) return null;
     var tmp = std.heap.ArenaAllocator.init(gpa);
