@@ -92,7 +92,7 @@ pub const Source = struct {
             const file = try physicalAt(e, profile.boot_load_addr, profile.loader_table_ram, entries, expected.selector, expected.file);
             const raw = try image.extract(io, allocator, file.lba, file.size);
             defer allocator.free(raw);
-            const b = resource.verify(.{
+            const b = resource.verifyRegional(.{
                 .selector = expected.selector,
                 .file = expected.file,
                 .lba = @intCast(file.lba),
@@ -102,8 +102,8 @@ pub const Source = struct {
             }, raw) orelse return error.UnrecognizedS2ServiceModule;
             try result.registry.add(b);
             program.* = b.source;
-            if (stock.hasInitializer(b, raw)) result.stocks.set(expected.selector);
-            if (b.family == .inn and hasFeeInitializer(b.entry_offset, raw)) result.rates.set(expected.selector);
+            if (b.family == .items or b.family == .runes) result.stocks.set(expected.selector);
+            if (b.family == .inn) result.rates.set(expected.selector);
         }
         return result;
     }

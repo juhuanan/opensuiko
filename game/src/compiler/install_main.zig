@@ -384,22 +384,25 @@ fn runTool(
     io: std.Io,
     arena: std.mem.Allocator,
     env_map: *const std.process.Environ.Map,
+    cwd_path: []const u8,
     argv: []const []const u8,
 ) !void {
     const res = try std.process.run(arena, io, .{
         .argv = argv,
+        .cwd = .{ .path = cwd_path },
         .environ_map = env_map,
-        .stdout_limit = .limited(512 * 1024),
-        .stderr_limit = .limited(512 * 1024),
+        .stdout_limit = .limited(32 * 1024 * 1024),
+        .stderr_limit = .limited(8 * 1024 * 1024),
     });
     if (res.term != .exited or res.term.exited != 0) {
-        std.log.err("ps1-s1 install step failed ({s}): {s}", .{ argv[0], res.stderr });
+        const sub = if (argv.len > 1) argv[1] else "";
+        std.log.err("ps1-s1 install step failed ({s} {s}): {s}", .{ argv[0], sub, res.stderr });
         return error.Ps1S1InstallStepFailed;
     }
 }
 
 fn copyFile(io: std.Io, arena: std.mem.Allocator, src: []const u8, dst: []const u8) !void {
-    const data = try std.Io.Dir.cwd().readFileAlloc(io, src, arena, .limited(64 * 1024 * 1024));
+    const data = try std.Io.Dir.cwd().readFileAlloc(io, src, arena, .limited(256 * 1024 * 1024));
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = dst, .data = data });
 }
 
@@ -436,6 +439,7 @@ fn installPs1S1(
     const abs_src = try cwd.realPathFileAlloc(io, src_path, arena);
     const abs_out = try cwd.realPathFileAlloc(io, out_path, arena);
     const assets_dir = try resolveGameAssetsDir(io, arena);
+    const game_dir = std.fs.path.dirname(assets_dir) orelse ".";
     const compiler_bin = try resolveSiblingExe(io, arena, "suikoden-compiler");
     const party_bin = try resolveSiblingExe(io, arena, "suikoden-party-package");
 
@@ -444,7 +448,7 @@ fn installPs1S1(
 
     // 1. Disc source receipt
     const receipt_path = try std.fs.path.join(arena, &.{ abs_out, "disc-source.zon" });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "inspect-disc", "--select", receipt_path });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "inspect-disc", "--select", receipt_path });
 
     // 2. Party & new_game.zon
     try copyFile(
@@ -455,17 +459,17 @@ fn installPs1S1(
     );
     const party_dir = try std.fs.path.join(arena, &.{ abs_out, "party" });
     try cwd.createDirPath(io, party_dir);
-    try runTool(io, arena, &env_map, &.{
+    try runTool(io, arena, &env_map, game_dir, &.{
         party_bin,
         try std.fs.path.join(arena, &.{ assets_dir, "magic_actions/ownership_bindings.zon" }),
         party_dir,
     });
 
     // 3. Services, Rooms, Battle, Encounters
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "gameplay", "--services", try std.fs.path.join(arena, &.{ abs_out, "services" }) });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "--room-art", abs_out });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "--battle-full", try std.fs.path.join(arena, &.{ abs_out, "battle" }) });
-    try runTool(io, arena, &env_map, &.{
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "gameplay", "--services", try std.fs.path.join(arena, &.{ abs_out, "services" }) });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "--room-art", abs_out });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "--battle-full", try std.fs.path.join(arena, &.{ abs_out, "battle" }) });
+    try runTool(io, arena, &env_map, game_dir, &.{
         compiler_bin,
         "--journey-encounters",
         try std.fs.path.join(arena, &.{ abs_out, "room.zon" }),
@@ -479,13 +483,13 @@ fn installPs1S1(
     const audio_dir = try std.fs.path.join(arena, &.{ abs_out, "audio" });
     const dice_audio_tmp = try std.fs.path.join(arena, &.{ abs_out, ".dice-audio" });
     const battle_sfx_tmp = try std.fs.path.join(arena, &.{ abs_out, ".battle-sfx" });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "--canonical-audio", audio_dir });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "war-audio", try std.fs.path.join(arena, &.{ audio_dir, "war" }) });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "--dice-audio", dice_audio_tmp });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "--battle-sfx", battle_sfx_tmp, "--cues", "0501,050c,0518,051a,051b,0570,0571,0572,1000" });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "--canonical-audio", audio_dir });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "war-audio", try std.fs.path.join(arena, &.{ audio_dir, "war" }) });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "--dice-audio", dice_audio_tmp });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "--battle-sfx", battle_sfx_tmp, "--cues", "0501,050c,0518,051a,051b,0570,0571,0572,1000" });
     const audio_sfx_dir = try std.fs.path.join(arena, &.{ audio_dir, "sfx" });
     try cwd.createDirPath(io, audio_sfx_dir);
-    try runTool(io, arena, &env_map, &.{
+    try runTool(io, arena, &env_map, game_dir, &.{
         compiler_bin,
         "--merge-sfx",
         try std.fs.path.join(arena, &.{ dice_audio_tmp, "sfx/battle_sfx.zon" }),
@@ -503,8 +507,8 @@ fn installPs1S1(
     cwd.deleteTree(io, battle_sfx_tmp) catch {};
 
     // 5. Dice art, Field events, Duels, War, Title, Movies
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "--dice-art", try std.fs.path.join(arena, &.{ abs_out, "dice" }) });
-    try runTool(io, arena, &env_map, &.{
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "--dice-art", try std.fs.path.join(arena, &.{ abs_out, "dice" }) });
+    try runTool(io, arena, &env_map, game_dir, &.{
         compiler_bin,
         "--field",
         try std.fs.path.join(arena, &.{ abs_out, "battle/field_events.zon" }),
@@ -513,28 +517,28 @@ fn installPs1S1(
     });
 
     const duel_tmp = try std.fs.path.join(arena, &.{ abs_out, ".duel-native" });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "duel-presentation", duel_tmp });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "duel-presentation", duel_tmp });
     const duel_dir = try std.fs.path.join(arena, &.{ abs_out, "duel" });
     try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ duel_tmp, "duel" }), duel_dir, null);
     try copyFile(io, arena, try std.fs.path.join(arena, &.{ duel_tmp, "duels.zon" }), try std.fs.path.join(arena, &.{ duel_dir, "duels.zon" }));
     cwd.deleteTree(io, duel_tmp) catch {};
 
     const war_tmp = try std.fs.path.join(arena, &.{ abs_out, ".war-native" });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "war-package", war_tmp });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "war-package", war_tmp });
     const war_dir = try std.fs.path.join(arena, &.{ abs_out, "war" });
     try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ war_tmp, "war" }), war_dir, ".zon");
     try copyFile(io, arena, try std.fs.path.join(arena, &.{ war_tmp, "war/resources.bin" }), try std.fs.path.join(arena, &.{ war_dir, "resources.bin" }));
     cwd.deleteTree(io, war_tmp) catch {};
 
     const title_tmp = try std.fs.path.join(arena, &.{ abs_out, ".title-native" });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "ui-media", "title", title_tmp });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "ui-media", "title", title_tmp });
     const title_dir = try std.fs.path.join(arena, &.{ abs_out, "title" });
     try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ title_tmp, "title" }), title_dir, null);
     try copyFile(io, arena, try std.fs.path.join(arena, &.{ title_tmp, "title-source.zon" }), try std.fs.path.join(arena, &.{ title_dir, "title-source.zon" }));
     cwd.deleteTree(io, title_tmp) catch {};
 
     const movies_tmp = try std.fs.path.join(arena, &.{ abs_out, ".movies-native" });
-    try runTool(io, arena, &env_map, &.{ compiler_bin, "ui-media", "movies", movies_tmp });
+    try runTool(io, arena, &env_map, game_dir, &.{ compiler_bin, "ui-media", "movies", movies_tmp });
     const video_dir = try std.fs.path.join(arena, &.{ abs_out, "video" });
     try copyDirMatching(io, arena, try std.fs.path.join(arena, &.{ movies_tmp, "video" }), video_dir, null);
     try copyFile(io, arena, try std.fs.path.join(arena, &.{ movies_tmp, "movies-source.zon" }), try std.fs.path.join(arena, &.{ video_dir, "movies-source.zon" }));

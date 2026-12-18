@@ -1048,6 +1048,7 @@ pub const State = struct {
     fade_alpha: u8 = 0,
     field_sound_param: u8 = 0,
     pending_movie: ?[]const u8 = null,
+    played_movies_mask: u16 = 0,
     last_overlay_callback: ?[2]u8 = null,
     s1_imported: bool = false,
     s1_gremio_alive: bool = false,
@@ -1292,10 +1293,37 @@ pub const State = struct {
 
     pub fn requestMidGameMovie(self: *State, selector: u8) bool {
         if (midGameMovieName(selector)) |name| {
+            const bit: u16 = if (selector < 16) (@as(u16, 1) << @intCast(selector)) else 0;
+            self.played_movies_mask |= bit;
             self.pending_movie = name;
             return true;
         }
         return false;
+    }
+
+    /// Maps key S2 story cutscene rooms to their canonical `CDROM/300_MOVI/` FMV selector.
+    /// Fires at most once per campaign via `played_movies_mask`.
+    pub fn maybeTriggerCutsceneMovie(self: *State, room_id: []const u8) bool {
+        const selector: ?u8 = if (std.mem.eql(u8, room_id, "va11_room_0"))
+            0 // DEMO1: Sindar Ruins / Rune of Beginning
+        else if (std.mem.eql(u8, room_id, "vd01_room_0"))
+            1 // DEMO2: Muse / Highland invasion
+        else if (std.mem.eql(u8, room_id, "vk01_room_0"))
+            2 // DEMO3: HQ Castle Founding
+        else if (std.mem.eql(u8, room_id, "vg01_room_0"))
+            3 // DEMO5: Greenhill / Luca Blight arc
+        else if (std.mem.eql(u8, room_id, "vj01_room_0"))
+            4 // DEMO6: Matilda / Late war
+        else if (std.mem.eql(u8, room_id, "vj17_room_0"))
+            8 // ROCK: Rockaxe Castle siege
+        else if (std.mem.eql(u8, room_id, "vc20_room_0"))
+            5 // BOSS0: Beast Rune awakening
+        else
+            null;
+        const sel = selector orelse return false;
+        const bit: u16 = @as(u16, 1) << @intCast(sel);
+        if ((self.played_movies_mask & bit) != 0) return false;
+        return self.requestMidGameMovie(sel);
     }
 
     fn advanceVisualEffects(self: *State) void {

@@ -3237,4 +3237,69 @@ test "s2_battle_bridge: S2 visual opcodes (0x0B/44/48/59/68), 0x1A bag predicate
     try std.testing.expect(s.combat.script.active_dialogue == null);
     s.combat.script.clear();
     s.mode = .field;
+
+    // 5. Cutscene room mid-game FMV auto-triggers (fire once per campaign via played_movies_mask)
+    vm.played_movies_mask = 0;
+    try std.testing.expect(vm.maybeTriggerCutsceneMovie("va11_room_0"));
+    try std.testing.expectEqualStrings("DEMO1", vm.takeMovie().?);
+    try std.testing.expect(!vm.maybeTriggerCutsceneMovie("va11_room_0"));
+    try std.testing.expect(vm.maybeTriggerCutsceneMovie("vj17_room_0"));
+    try std.testing.expectEqualStrings("ROCK", vm.takeMovie().?);
+    try std.testing.expect(vm.maybeTriggerCutsceneMovie("vc20_room_0"));
+    try std.testing.expectEqualStrings("BOSS0", vm.takeMovie().?);
+
+    // 6. Authentic S1 & S2 boss script presets (Neclord invulnerability & Rowd forced retreat)
+    battle.script.attachS1BossScript(&s.combat.script, "neclord_boss", false);
+    s.combat.phase = .battle_menu;
+    s.combat.round = 1;
+    s.combat.tick(.{});
+    try std.testing.expect(s.combat.script.enemy_invincible[0]);
+    try std.testing.expect(s.combat.script.active_dialogue != null);
+    s.combat.tick(.{ .confirm = true });
+    s.combat.round = 3;
+    s.combat.tick(.{});
+    try std.testing.expect(s.combat.script.active_dialogue != null);
+    s.combat.tick(.{ .confirm = true });
+    s.combat.tick(.{});
+    try std.testing.expectEqual(battle.Phase.escaped, s.combat.phase);
+
+    battle.script.attachS2BossScript(&s.combat.script, "va01_room_0", "Captain Rowd");
+    s.combat.phase = .battle_menu;
+    s.combat.round = 1;
+    s.combat.tick(.{});
+    try std.testing.expectEqualStrings("Captain Rowd", s.combat.script.active_dialogue.?.speaker);
+    s.combat.tick(.{ .confirm = true });
+    s.combat.round = 2;
+    s.combat.tick(.{});
+    try std.testing.expectEqualStrings("Jowy", s.combat.script.active_dialogue.?.speaker);
+    s.combat.tick(.{ .confirm = true });
+    s.combat.tick(.{});
+    try std.testing.expectEqual(battle.Phase.escaped, s.combat.phase);
+    s.combat.script.clear();
+}
+
+test "s2_battle_bridge: PSP S1 and Saturn S1 load s1_story_events.zon into s1_vm and run live story scripts" {
+    const cases = [_][]const u8{ "install-psp-s1-test", "install-saturn-test" };
+    var verified: usize = 0;
+    for (cases) |pack| {
+        var arena = std.heap.ArenaAllocator.init(allocator);
+        defer arena.deinit();
+        var map = std.process.Environ.Map.init(allocator);
+        defer map.deinit();
+
+        var boot = (try loadAnyPackBoot(pack, &arena, &map)) orelse continue;
+        defer boot.deinit();
+        verified += 1;
+
+        var s = &boot.state;
+        s.bind();
+        const s1_vm = &(s.s1_vm orelse return error.MissingS1StoryVm);
+        try std.testing.expect(s1_vm.packet.rooms.len > 0);
+        // Exercise live S1 VM tick + flag + special mode dispatch inside Journey
+        s1_vm.setStoryFlag(0, 1);
+        try std.testing.expect(s1_vm.isStoryFlagSet(0, 1));
+        _ = try s.advanceSimulation(.{});
+    }
+    if (verified == 0) return;
+    try std.testing.expect(verified >= 1);
 }

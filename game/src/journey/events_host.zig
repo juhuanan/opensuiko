@@ -142,6 +142,13 @@ pub fn beginScriptedBattle(state: *journey.State, event: *field_events.Session, 
             else
                 false;
             try battle_flow.beginCombat(state, encounter);
+            const has_sds = blk_sds: {
+                for (state.combat.progress.party.items()) |m| {
+                    if (std.mem.eql(u8, m.id, "viktor")) break :blk_sds true;
+                }
+                break :blk_sds false;
+            };
+            battle.script.attachS1BossScript(&state.combat.script, id, has_sds);
         },
     }
     state.scripted_battle = .{ .owner = event, .request = event.takeBattle(binding).?, .opening = opening_battle };

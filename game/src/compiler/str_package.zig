@@ -284,6 +284,51 @@ pub const s2_mid_game_movie_names = [_][]const u8{
     "ROCK",
 };
 
+/// Regional PS1 Suikoden II opening FMV exporter (`OP_US.STR` on PAL, `OP0731.STR` on JP).
+pub fn compileS2OpeningRegional(
+    io: std.Io,
+    allocator: Allocator,
+    root: std.Io.Dir,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    disc_path: []const u8,
+) !bool {
+    if (!image.geometry.isRaw()) return false;
+    const entry = catalog.findEntry(entries, disc_path) catch return false;
+    const sectors: u32 = @intCast((entry.size + 2047) / 2048);
+    if (sectors == 0 or sectors > 30000) return false;
+    const raw = image.extractRawSectors(io, allocator, entry.lba, sectors) catch return false;
+    defer allocator.free(raw);
+    root.createDirPath(io, "video") catch {};
+    root.deleteTree(io, ".codec-open") catch {};
+    root.createDir(io, ".codec-open", .default_dir) catch return false;
+    defer root.deleteTree(io, ".codec-open") catch {};
+    var scratch = root.openDir(io, ".codec-open", .{ .iterate = true }) catch return false;
+    defer scratch.close(io);
+    scratch.writeFile(io, .{ .sub_path = "movie.str", .data = raw }) catch return false;
+    const v_out = ffmpeg(allocator, io, scratch, &video_args) catch return false;
+    allocator.free(v_out);
+    if (ffmpeg(allocator, io, scratch, &audio_args)) |a_out| allocator.free(a_out) else |_| {}
+    var frame_count: u32 = 0;
+    var it = scratch.iterate();
+    while (it.next(io) catch null) |f| {
+        if (f.kind == .file and std.mem.startsWith(u8, f.name, "frame_") and std.mem.endsWith(u8, f.name, ".png")) frame_count += 1;
+    }
+    if (frame_count == 0) return false;
+    const first_png = scratch.readFileAlloc(io, "frame_00001.png", allocator, .limited(2 * 1024 * 1024)) catch return false;
+    defer allocator.free(first_png);
+    if (first_png.len < 24) return false;
+    const w = std.mem.readInt(u16, first_png[18..20], .big);
+    const h = std.mem.readInt(u16, first_png[22..24], .big);
+    if (w == 0 or h == 0) return false;
+    _ = writePack(io, allocator, scratch, root, "video/s2-opening.sjv", frame_count, .{ .width = w, .height = h, .fps = str.fps }) catch return false;
+    if (scratch.readFileAlloc(io, "movie.wav", allocator, .limited(32 * 1024 * 1024))) |wav| {
+        defer allocator.free(wav);
+        root.writeFile(io, .{ .sub_path = "video/s2-opening.wav", .data = wav }) catch {};
+    } else |_| {}
+    return true;
+}
+
 /// Export every present `CDROM/300_MOVI/<NAME>.STR` mid-game FMV on a PS1
 /// Suikoden II disc into `video/<NAME>.sjv` + `video/<NAME>.wav` plus a
 /// manifest `video/s2-midgame-movies.zon`.

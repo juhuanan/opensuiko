@@ -145,6 +145,24 @@ pub fn inspectPackageDir(
     const has_s2_events = fileExists(io, dir, "s2_events.zon");
     if (has_s2_events) kind = .s2_journey;
 
+    if (!has_s2_events and fileExists(io, dir, "s1_story_events.zon")) {
+        if (dir.readFileAlloc(io, "s1_story_events.zon", allocator, .limited(256))) |hdr| {
+            defer allocator.free(hdr);
+            if (extractZonStringField(hdr, "platform")) |plat| {
+                if (std.mem.eql(u8, plat, "psp_s1")) {
+                    kind = .psp_s1_bundle;
+                    if (std.mem.eql(u8, release, "unknown")) release = try allocator.dupe(u8, "psp_s1");
+                } else if (std.mem.eql(u8, plat, "saturn_s1")) {
+                    kind = .saturn_s1_bundle;
+                    if (std.mem.eql(u8, release, "unknown")) release = try allocator.dupe(u8, "saturn_s1");
+                } else if (std.mem.eql(u8, plat, "pc_s1")) {
+                    kind = .s1_journey;
+                    if (std.mem.eql(u8, release, "unknown")) release = try allocator.dupe(u8, "pc_s1");
+                }
+            }
+        } else |_| {}
+    }
+
     if (dir.readFileAlloc(io, "disc-source.zon", allocator, .limited(4096))) |ds| {
         defer allocator.free(ds);
         if (std.mem.indexOf(u8, ds, "suikoden2-disc-source/1") != null) kind = .s2_journey;

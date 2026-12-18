@@ -47,15 +47,18 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     state.s2_bgm_override = null;
     state.s2_encounter_steps = 0;
     if (state.s1_vm) |*vm| vm.enterRoom(new_id);
-    if (state.s2_vm) |*vm| vm.enterRoomAt(new_id, .{
-        .entry_view = state.s2FollowView(),
-        .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
-        .hero_x = state.field_state.x,
-        .hero_y = state.field_state.y,
-        .hero_facing = state.field_state.facing,
-        .scene_ticks = state.field_state.scene_ticks,
-        .party_slots = journey.s2_event_runtime.activePartySlots(&state.combat),
-    });
+    if (state.s2_vm) |*vm| {
+        vm.enterRoomAt(new_id, .{
+            .entry_view = state.s2FollowView(),
+            .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
+            .hero_x = state.field_state.x,
+            .hero_y = state.field_state.y,
+            .hero_facing = state.field_state.facing,
+            .scene_ticks = state.field_state.scene_ticks,
+            .party_slots = journey.s2_event_runtime.activePartySlots(&state.combat),
+        });
+        if (state.s2_live_battles) _ = vm.maybeTriggerCutsceneMovie(new_id);
+    }
 }
 
 fn usesDerivedRoomExit(state: *const journey.State, room: []const u8) bool {

@@ -174,13 +174,11 @@ pub fn begin(
     try battle_flow.beginCombat(state, 0);
     state.combat.script.clear();
     if (site.mode == 1) {
-        // Scripted boss / story battle: allow mid-battle script hooks cleanly.
+        // Scripted boss / story battle: attach authentic S2 boss script rules.
         state.combat.escape_allowed = false;
         const boss_name = state.combat.content.enemies[0].name;
-        _ = state.combat.script.addRule(.{
-            .trigger = .battle_start,
-            .action = .{ .dialogue = .{ .speaker = boss_name, .text = "Prepare yourselves!" } },
-        });
+        const room_id = state.package.rooms[state.field_state.room].id;
+        battle.script.attachS2BossScript(&state.combat.script, room_id, boss_name);
     }
     promoteBackRowIfFrontCleared(state);
     return true;

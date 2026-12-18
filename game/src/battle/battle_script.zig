@@ -240,6 +240,99 @@ pub const Runner = struct {
     }
 };
 
+/// Attach authentic Suikoden I boss battle scripts (e.g. Neclord invulnerability
+/// until the Star Dragon Sword is present, plus opening/HP-phase boss dialogue).
+pub fn attachS1BossScript(runner: *Runner, encounter_id: []const u8, has_star_dragon_sword: bool) void {
+    runner.clear();
+    if (std.mem.indexOf(u8, encounter_id, "neclord") != null) {
+        if (!has_star_dragon_sword) {
+            _ = runner.addRule(.{
+                .trigger = .battle_start,
+                .action = .{ .set_enemy_invincible = .{ .slot = 0, .invincible = true } },
+            });
+            _ = runner.addRule(.{
+                .trigger = .battle_start,
+                .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Fools! No ordinary blade can harm my immortal flesh!" } },
+            });
+            _ = runner.addRule(.{
+                .trigger = .{ .round_start = 3 },
+                .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Enough games! Begone from my castle!" } },
+            });
+            _ = runner.addRule(.{
+                .trigger = .{ .round_start = 3 },
+                .action = .{ .end_battle = .escaped },
+            });
+        } else {
+            _ = runner.addRule(.{
+                .trigger = .battle_start,
+                .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Impossible... the Star Dragon Sword?!" } },
+            });
+        }
+    } else if (std.mem.indexOf(u8, encounter_id, "kwanda") != null) {
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Kwanda Rosman", .text = "Pannu Yakuta will never fall to rebels!" } },
+        });
+    } else if (std.mem.indexOf(u8, encounter_id, "barbarossa") != null or std.mem.indexOf(u8, encounter_id, "hydra") != null) {
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Golden Hydra", .text = "The Sovereign Rune roars across Gregminster!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 50 } },
+            .action = .{ .dialogue = .{ .speaker = "Barbarossa", .text = "Witness the final power of the Empire!" } },
+        });
+    }
+}
+
+/// Attach authentic Suikoden II boss/story battle scripts by room/boss context.
+pub fn attachS2BossScript(runner: *Runner, room_id: []const u8, boss_name: []const u8) void {
+    runner.clear();
+    if (std.mem.startsWith(u8, room_id, "va01_")) {
+        // Opening Highland Camp ambush: Rowd + forced retreat to the cliff on round 2.
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Captain Rowd", .text = "Surround the Unicorn Brigade! Leave no survivors!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .round_start = 2 },
+            .action = .{ .dialogue = .{ .speaker = "Jowy", .text = "There are too many of them! Run for the cliff!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .round_start = 2 },
+            .action = .{ .end_battle = .escaped },
+        });
+    } else if (std.mem.indexOf(u8, boss_name, "Luca") != null or std.mem.startsWith(u8, room_id, "vg")) {
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Luca Blight", .text = "Die, pig!!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 50 } },
+            .action = .{ .dialogue = .{ .speaker = "Luca Blight", .text = "It took hundreds to kill me, but I killed humans by the thousands!" } },
+        });
+    } else if (std.mem.indexOf(u8, boss_name, "Neclord") != null) {
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Again you dare challenge the lord of the night?" } },
+        });
+    } else if (std.mem.startsWith(u8, room_id, "vc20_")) {
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Beast Rune", .text = "The Silver Wolf awakens in L'Renouille!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 40 } },
+            .action = .{ .dialogue = .{ .speaker = "Beast Rune", .text = "The Beast Rune unleashes its final wrath!" } },
+        });
+    } else {
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = boss_name, .text = "Prepare yourselves!" } },
+        });
+    }
+}
+
 test "battle script triggers dialogue, invincibility, HP threshold, and forced retreat" {
     const MockMember = struct { hp: u16, max_hp: u16 };
     const MockEnemy = struct { max_hp: u16 };

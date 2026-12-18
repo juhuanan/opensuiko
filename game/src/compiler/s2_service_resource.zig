@@ -134,6 +134,39 @@ pub fn verify(source: Program, raw: []const u8) ?Binding {
     verified.entry_offset = @intCast(entry);
     return .{ .source = verified, .family = k.family, .bank = k.bank, .entry_offset = verified.entry_offset };
 }
+
+/// Regional verifier for non-US PS1 S2 service modules (JP Rev 1 & PAL) where
+/// prologue instruction offsets may shift slightly while preserving the exact
+/// live-area descriptor + `0x18` resource pointer-array lookup sequence.
+pub fn verifyRegional(source: Program, raw: []const u8) ?Binding {
+    if (verify(source, raw)) |b| return b;
+    const k = classify(source.file) orelse return null;
+    if (source.size != raw.len) return null;
+    const s = spec(k.family);
+    const entry = pointer(raw, bankBase(k.bank), 0, 0x40) orelse return null;
+    const scan_start = entry + 0x40;
+    const scan_end = @min(raw.len, entry + 0x300);
+    const reg_pairs = [_][2]u5{ .{ 2, 3 }, .{ 3, 7 } };
+    for (reg_pairs) |pair| {
+        const index = pair[0];
+        const header = pair[1];
+        var pc = scan_start;
+        while (pc + 24 <= scan_end) : (pc += 4) {
+            if (matches(raw, pc, i(0x23, index, header, 0x2cc)) and
+                matches(raw, pc + 4, i(0x24, s.args_reg, index, s.index_arg)) and
+                matches(raw, pc + 8, i(0x23, header, header, 0x18)) and
+                matches(raw, pc + 12, r(0, index, index, 2, 0)) and
+                matches(raw, pc + 16, r(index, header, index, 0, 0x21)) and
+                matches(raw, pc + 20, i(0x23, index, index, 0)))
+            {
+                var verified = source;
+                verified.entry_offset = @intCast(entry);
+                return .{ .source = verified, .family = k.family, .bank = k.bank, .entry_offset = verified.entry_offset };
+            }
+        }
+    }
+    return null;
+}
 pub const Receipt = struct {
     family: Family,
     physical_selector: u8,

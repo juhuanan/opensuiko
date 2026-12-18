@@ -2120,6 +2120,8 @@ pub fn exportCampaignPackage(
     if (options.opening_movie) {
         if (us_retail) {
             try @import("str_package.zig").compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377);
+        } else {
+            _ = try @import("str_package.zig").compileS2OpeningRegional(io, gpa, out_dir, image, entries, id.profile.opening_str_path);
         }
         _ = try @import("str_package.zig").compileS2MidGameMovies(io, gpa, out_dir, image, entries);
     }

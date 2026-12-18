@@ -79,23 +79,29 @@ fn trampoline(s: Source, entry: usize) Error!usize {
     if (!try s.is(entry + 8, &.{ 0x3c018006, 0xac222268, 0x03e00008, 0x00001021 })) return error.UnboundDuelProgram;
     return s.offset(try s.address(entry, entry + 4, 0x3c02, 0x2442), 24);
 }
-fn load(s: Source, route: routes.Route, entries: []const catalog.CatalogEntry) Error!Load {
+fn loadWithMode(s: Source, route: routes.Route, entries: []const catalog.CatalogEntry, regional: bool) Error!Load {
     if (route.selector >= 7 or route.previously_loaded != (route.selector == 6)) return error.UnboundDuelProgram;
     const e = try s.ptr(0, 0x80);
     if (route.previously_loaded) {
-        // A4 installs two successive update callbacks. The third installs this
-        // embedded material in state+318; it never reads standalone IDAT_A4.
         const init = try trampoline(s, try trampoline(s, e));
         if (!try s.is(init + 0x58, &.{0x24055460}) or !try s.is(init + 0x74, &.{ 0xac620318, 0x0200f809 })) return error.UnboundDuelProgram;
         return .{ .embedded = try s.offset(try s.address(init + 0x68, init + 0x6c, 0x3c02, 0x2442), 0x38) };
     }
-    const normal = try s.is(e + 4, &.{ 0x3c028007, 0x3442a67c });
+    const normal = if (regional)
+        (try s.word(e + 4) == 0x3c028007 and (try s.word(e + 8)) >> 16 == 0x3442)
+    else
+        try s.is(e + 4, &.{ 0x3c028007, 0x3442a67c });
     const table_addr = if (normal) addr: {
         if (!try s.is(e + 0x10, &.{ 0x3c108006, 0x36101000, 0x3c058002, 0x34a5b000 }) or
             try s.word(e + 0x28) != 0x82031275 or !try s.is(e + 0x30, &.{ 0x00031880, 0x00641821, 0x8c640000 }) or try s.word(e + 0x40) != 0x0040f809) return error.UnboundDuelProgram;
         break :addr try s.address(e + 0x20, e + 0x2c, 0x3c04, 0x2484);
     } else addr: {
-        if (!try s.is(e + 0x2c, &.{ 0x3c028007, 0x3442a67c, 0x3c118006, 0x36311000, 0x3c058002 }) or try s.word(e + 0x44) != 0x82231275 or
+        const alt_ok = if (regional)
+            (try s.word(e + 0x2c) == 0x3c028007 and (try s.word(e + 0x30)) >> 16 == 0x3442 and
+                try s.is(e + 0x34, &.{ 0x3c118006, 0x36311000, 0x3c058002 }))
+        else
+            try s.is(e + 0x2c, &.{ 0x3c028007, 0x3442a67c, 0x3c118006, 0x36311000, 0x3c058002 });
+        if (!alt_ok or try s.word(e + 0x44) != 0x82231275 or
             !try s.is(e + 0x4c, &.{ 0x00031880, 0x00641821, 0x8c640000, 0x34a5b000, 0x0040f809 })) return error.UnboundDuelProgram;
         break :addr try s.address(e + 0x40, e + 0x48, 0x3c04, 0x2484);
     };
@@ -104,6 +110,9 @@ fn load(s: Source, route: routes.Route, entries: []const catalog.CatalogEntry) E
     const tab = try s.offset(table_addr, 7 * 4);
     const d = try s.ptr(tab + 4 * @as(usize, route.selector), 8);
     return .{ .disk = try dataEntry(entries, try s.word(d), try s.word(d + 4)) };
+}
+fn load(s: Source, route: routes.Route, entries: []const catalog.CatalogEntry) Error!Load {
+    return loadWithMode(s, route, entries, false);
 }
 
 /// The original opens context 0, then indexes a native 3x3 table by the
@@ -407,7 +416,7 @@ pub fn writeCampaignForProfile(
             try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
             return null;
         }, .bytes = program };
-        const owner = load(code, route, entries) catch {
+        const owner = loadWithMode(code, route, entries, true) catch {
             try dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
             return null;
         };
