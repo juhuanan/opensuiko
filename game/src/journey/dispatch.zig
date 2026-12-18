@@ -247,6 +247,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .cancel = input.field.cancel,
                 .scene_ticks = state.field_state.scene_ticks,
                 .party_slots = s2_event_runtime.activePartySlots(&state.combat),
+                .potch = state.field_state.progress.money,
                 .live_services = state.s2_live_battles,
             });
             if (stage != null) {
@@ -286,6 +287,9 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             }
             if (vm.takeBgm()) |bgm_id| {
                 state.s2_bgm_override = if (bgm_id == 0) null else bgm_id;
+            }
+            if (vm.takeLevelScale()) |scale| {
+                applyS2LevelScale(state, scale);
             }
             if (vm.takeService()) |svc| {
                 return handleS2Service(state, svc);
@@ -377,6 +381,61 @@ fn findS2MerchantResource(state: *const journey.State, svc: s2_event_runtime.Ser
         }
     }
     return null;
+}
+
+fn applyS2LevelScale(state: *journey.State, scale: s2_event_runtime.PendingLevelScale) void {
+    const ref_id = s2_event_runtime.profileId(scale.ref_cid) orelse return;
+    const target_id = s2_event_runtime.profileId(scale.target_cid) orelse return;
+    var ref_lvl: ?u8 = null;
+    for (0..state.combat.partyCount()) |i| {
+        if (std.mem.eql(u8, state.combat.progress.party.at(i).id, ref_id)) {
+            ref_lvl = state.combat.characterAt(i).level;
+            break;
+        }
+    }
+    if (ref_lvl == null) {
+        for (state.roster.reserves) |maybe_slot| {
+            const slot = maybe_slot orelse break;
+            if (std.mem.eql(u8, state.combat.progress.party.backing()[slot].id, ref_id)) {
+                ref_lvl = state.combat.characters[slot].level;
+                break;
+            }
+        }
+    }
+    const base = ref_lvl orelse return;
+    const desired: u8 = if (scale.subtract)
+        @max(@as(u8, 1), base -| scale.delta)
+    else
+        @min(@as(u8, 99), base +| scale.delta);
+    var changed = false;
+    for (0..state.combat.partyCount()) |i| {
+        const m = state.combat.progress.party.at(i);
+        const ch = state.combat.characterMut(i);
+        if (std.mem.eql(u8, m.id, target_id) and ch.level < desired) {
+            const diff: u16 = desired - ch.level;
+            ch.level = desired;
+            m.max_hp +|= diff * 12;
+            m.hp = m.max_hp;
+            changed = true;
+            break;
+        }
+    }
+    if (!changed) {
+        for (state.roster.reserves) |maybe_slot| {
+            const slot = maybe_slot orelse break;
+            const m = &state.combat.progress.party.backing()[slot];
+            const ch = &state.combat.characters[slot];
+            if (std.mem.eql(u8, m.id, target_id) and ch.level < desired) {
+                const diff: u16 = desired - ch.level;
+                ch.level = desired;
+                m.max_hp +|= diff * 12;
+                m.hp = m.max_hp;
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed) state.syncProgressToField();
 }
 
 fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) pause.Effect {

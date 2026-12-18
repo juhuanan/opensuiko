@@ -258,6 +258,23 @@ pub const LiveActor = struct {
     facing: field.Direction = .down,
     sprite: ?field.Frame = null,
     portrait: ?field.Rect = null,
+    tint_mode: u8 = 0,
+    tint_rgb: [3]u8 = .{ 128, 128, 128 },
+    pose_mode: u8 = 0,
+    pose_val: u8 = 0,
+    layer_priority: u8 = 0,
+};
+
+pub const EventTimer = struct {
+    active: bool = false,
+    elapsed_sec: u16 = 0,
+};
+
+pub const PendingLevelScale = struct {
+    target_cid: u8,
+    ref_cid: u8,
+    subtract: bool,
+    delta: u8,
 };
 
 pub const LiveDialogue = struct {
@@ -540,6 +557,7 @@ pub const TickInput = struct {
     cancel: bool = false,
     scene_ticks: u32 = 0,
     party_slots: ?[8]u8 = null,
+    potch: u32 = 0,
     live_services: bool = false,
 };
 
@@ -842,6 +860,9 @@ pub const Checkpoint = struct {
     alias_nanami_buf: [32]u8 = @splat(0),
     alias_nanami_len: u8 = 0,
     script_number: u32 = 0,
+    castle_level: u8 = 0,
+    weather_state: u8 = 0,
+    timers: [20]EventTimer = @splat(.{}),
 
     pub fn validateFollow(self: *const Checkpoint, width: i32, height: i32, x: i32, y: i32) !void {
         if (self.camera_follow) |s| {
@@ -973,9 +994,19 @@ pub const State = struct {
     pending_warp: ?WarpRequest = null,
     staged_areas: [2]?StagedArea = .{ null, null },
     pending_bgm: ?u16 = null,
+    pending_sfx: ?u16 = null,
     pending_battle: ?PendingBattle = null,
     pending_party_change: ?PartyChangeRequest = null,
     pending_service: ?ServiceRequest = null,
+    pending_level_scale: ?PendingLevelScale = null,
+    castle_level: u8 = 0,
+    weather_state: u8 = 0,
+    timers: [20]EventTimer = @splat(.{}),
+    timer_subtick: u8 = 0,
+    fade_mode: u8 = 0,
+    fade_speed: u8 = 0,
+    fade_target: u8 = 0,
+    field_sound_param: u8 = 0,
     s1_imported: bool = false,
     s1_gremio_alive: bool = false,
     s1_hero_name_buf: [32]u8 = @splat(0),
@@ -1205,6 +1236,28 @@ pub const State = struct {
     pub fn cameraScroll(self: *const State) ?CameraScroll {
         return if (self.camera.override or self.camera.mode == .manual) self.camera.position else null;
     }
+    pub fn takeSfx(self: *State) ?u16 {
+        const sfx = self.pending_sfx;
+        self.pending_sfx = null;
+        return sfx;
+    }
+
+    pub fn takeLevelScale(self: *State) ?PendingLevelScale {
+        const scale = self.pending_level_scale;
+        self.pending_level_scale = null;
+        return scale;
+    }
+
+    pub fn setCastleLevel(self: *State, level: u8) void {
+        self.castle_level = level;
+    }
+
+    pub fn advanceTimerSeconds(self: *State, seconds: u16) void {
+        for (&self.timers) |*timer| {
+            if (timer.active) timer.elapsed_sec +|= seconds;
+        }
+    }
+
     pub fn hasActiveModal(self: *const State) bool {
         for (&self.fibers) |*f| if (f.active and ((f.trigger_mask & 3 != 0 and f.actor_hold != null) or
             (f.actor_path != null and f.actor_path.?.site.slot == @as(?u8, 0)))) return true;
@@ -1316,14 +1369,14 @@ pub const State = struct {
         for (&self.actors, &actors, 0..) |a, *out, slot| if (a.present and slot >= 8) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len, .hero_name_buf = self.hero_name_buf, .hero_name_len = self.hero_name_len, .castle_name_buf = self.castle_name_buf, .castle_name_len = self.castle_name_len, .army_name_buf = self.army_name_buf, .army_name_len = self.army_name_len, .alias_hero_buf = self.alias_hero_buf, .alias_hero_len = self.alias_hero_len, .alias_nanami_buf = self.alias_nanami_buf, .alias_nanami_len = self.alias_nanami_len, .script_number = self.script_number };
+        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len, .hero_name_buf = self.hero_name_buf, .hero_name_len = self.hero_name_len, .castle_name_buf = self.castle_name_buf, .castle_name_len = self.castle_name_len, .army_name_buf = self.army_name_buf, .army_name_len = self.army_name_len, .alias_hero_buf = self.alias_hero_buf, .alias_hero_len = self.alias_hero_len, .alias_nanami_buf = self.alias_nanami_buf, .alias_nanami_len = self.alias_nanami_len, .script_number = self.script_number, .castle_level = self.castle_level, .weather_state = self.weather_state, .timers = self.timers };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len, .hero_name_buf = saved.hero_name_buf, .hero_name_len = saved.hero_name_len, .castle_name_buf = saved.castle_name_buf, .castle_name_len = saved.castle_name_len, .army_name_buf = saved.army_name_buf, .army_name_len = saved.army_name_len, .alias_hero_buf = saved.alias_hero_buf, .alias_hero_len = saved.alias_hero_len, .alias_nanami_buf = saved.alias_nanami_buf, .alias_nanami_len = saved.alias_nanami_len, .script_number = saved.script_number };
+        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len, .hero_name_buf = saved.hero_name_buf, .hero_name_len = saved.hero_name_len, .castle_name_buf = saved.castle_name_buf, .castle_name_len = saved.castle_name_len, .army_name_buf = saved.army_name_buf, .army_name_len = saved.army_name_len, .alias_hero_buf = saved.alias_hero_buf, .alias_hero_len = saved.alias_hero_len, .alias_nanami_buf = saved.alias_nanami_buf, .alias_nanami_len = saved.alias_nanami_len, .script_number = saved.script_number, .castle_level = saved.castle_level, .weather_state = saved.weather_state, .timers = saved.timers };
         // The full State reset above also intentionally drops the live-only
         // physical occupancy witness even when restoring into the same room.
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
@@ -1422,6 +1475,11 @@ pub const State = struct {
 
     pub fn tick(self: *State, input: TickInput) void {
         if (self.current_room == null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
+        self.timer_subtick += 1;
+        if (self.timer_subtick >= 60) {
+            self.timer_subtick = 0;
+            self.advanceTimerSeconds(1);
+        }
 
         // A blocked floor owns this exact PC. Only retry that caller before
         // scanning any new events or advancing other fibers. Preserve the
@@ -1609,11 +1667,46 @@ pub const State = struct {
                 0x0D => { // Hero Y <= val
                     if (psx_hy > args[0]) return false;
                 },
+                0x0E => { // Actor X half-cell in [lo, hi] (`SLUS_009.58 @ 0x8009D268`)
+                    const slot = args[0];
+                    if (slot >= max_actors or !self.actors[slot].present) return false;
+                    const ax_hx = @divTrunc(self.actors[slot].x, 8);
+                    if (ax_hx < args[1] or ax_hx > args[2]) return false;
+                },
+                0x0F => { // Actor Y half-cell in [lo, hi] (`SLUS_009.58 @ 0x8009D2B4`)
+                    const slot = args[0];
+                    if (slot >= max_actors or !self.actors[slot].present) return false;
+                    const ay_hy = @divTrunc(self.actors[slot].y, 8);
+                    if (ay_hy < args[1] or ay_hy > args[2]) return false;
+                },
+                0x10 => { // Active party/guest slot membership (`SLUS_009.58 @ 0x8009D334 -> 0x80072F24`)
+                    const slots = input.party_slots orelse return false;
+                    const cid = args[1];
+                    const in_party = cid != 0 and std.mem.indexOfScalar(u8, &slots, cid) != null;
+                    if (args[0] == 1) {
+                        if (!in_party) return false;
+                    } else {
+                        if (in_party) return false;
+                    }
+                },
+                0x11 => return false, // Always false (`SLUS_009.58 @ 0x8009DB60`)
+                0x12 => { // Potch threshold in 100-bit units (`SLUS_009.58 @ 0x8009D36C -> 0x80072E58`)
+                    const threshold: u32 = @as(u32, args[1]) * 100;
+                    const enough = input.potch >= threshold;
+                    if (args[0] == 1) {
+                        if (!enough) return false;
+                    } else {
+                        if (enough) return false;
+                    }
+                },
                 0x13 => { // aux_flags & mask != 0
                     if ((self.aux_flags & args[0]) == 0) return false;
                 },
                 0x14 => { // aux_flags & mask == 0
                     if ((self.aux_flags & args[0]) != 0) return false;
+                },
+                0x16 => { // Hero facing != dir (`SLUS_009.58 @ 0x8009D4F0`)
+                    if (psx_dir == args[0]) return false;
                 },
                 0x17, 0x18 => {
                     const status = self.character_status orelse return false;
@@ -1642,11 +1735,63 @@ pub const State = struct {
                     const max_y = @as(i32, args[2]) * 100 + args[3];
                     if (psx_hy < min_y or psx_hy > max_y) return false;
                 },
+                0x21 => { // Castle level (`save + 0x98F8`, `SLUS_009.58 @ 0x8009D7A0`)
+                    const lvl = self.castle_level;
+                    switch (args[0]) {
+                        0 => if (lvl != args[1]) return false,
+                        1 => if (lvl < args[1]) return false,
+                        2 => if (lvl > args[1]) return false,
+                        else => {},
+                    }
+                },
                 0x22 => { // recruit_flags[idx] & mask != 0 (`save + 0x98FE`)
                     if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) == 0) return false;
                 },
                 0x23 => { // recruit_flags[idx] & mask == 0
                     if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) != 0) return false;
+                },
+                0x24 => { // Actor facing == / != dir (`SLUS_009.58 @ 0x8009D890`)
+                    const slot = args[1];
+                    if (slot >= max_actors or !self.actors[slot].present) return false;
+                    const actor_dir = dirToPsx(self.actors[slot].facing);
+                    if (args[0] == 0) {
+                        if (actor_dir != args[2]) return false;
+                    } else {
+                        if (actor_dir == args[2]) return false;
+                    }
+                },
+                0x25 => { // Event timer elapsed seconds (`save + 0x9D72`, `SLUS_009.58 @ 0x8009D8F0`)
+                    const slot = args[1];
+                    if (slot >= self.timers.len) return false;
+                    const threshold: u32 = @as(u32, args[2]) * 3600 + @as(u32, args[3]) * 60 + @as(u32, args[4]);
+                    const elapsed: u32 = self.timers[slot].elapsed_sec;
+                    if (args[0] == 0) {
+                        if (elapsed < threshold) return false;
+                    } else {
+                        if (elapsed > threshold) return false;
+                    }
+                },
+                0x26 => { // Active party member count (`SLUS_009.58 @ 0x8009D994`)
+                    const slots = input.party_slots orelse return false;
+                    var count: u8 = 0;
+                    for (slots[0..6]) |cid| if (cid != 0) {
+                        count += 1;
+                    };
+                    switch (args[0]) {
+                        0 => if (count != args[1]) return false,
+                        1 => if (count < args[1]) return false,
+                        2 => if (count > args[1]) return false,
+                        else => {},
+                    }
+                },
+                0x28 => { // Weather / global field byte (`save + 0x94FC`, `SLUS_009.58 @ 0x8009DAF8`)
+                    if (args[0] == 0) {
+                        if (self.weather_state != args[1]) return false;
+                    } else if (args[0] == 1) {
+                        if (self.weather_state == args[1]) return false;
+                    } else {
+                        return false;
+                    }
                 },
                 else => return false,
             }
@@ -2561,10 +2706,10 @@ pub const State = struct {
                 const mask = readByte(f) orelse return false;
                 if (mask == 0xFE) self.story[idx] = 0 else self.story[idx] &= ~mask;
             },
-            0x0B => { // Screen fade (mode, p1, p2)
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
+            0x0B => { // Screen fade (mode, p1, p2) (`SLUS_009.58 @ 0x8009E724`)
+                self.fade_mode = readByte(f) orelse return false;
+                self.fade_speed = readByte(f) orelse return false;
+                self.fade_target = readByte(f) orelse return false;
             },
             0x0C => { // Same-area Room Warp (scene_idx, hx, hy)
                 const target_scene = readByte(f) orelse return false;
@@ -2834,15 +2979,19 @@ pub const State = struct {
                 self.pendBattle(room, f, opcode_pc, mode, selector);
                 return false;
             },
-            0x44 => { // Set actor tint/color (slot, mode, r, g, b)
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
+            0x44 => { // Set actor tint/color (slot, mode, r, g, b) (`SLUS_009.58 @ 0x800A8D6C`)
+                const slot = readByte(f) orelse return false;
+                const mode = readByte(f) orelse return false;
+                const r = readByte(f) orelse return false;
+                const g = readByte(f) orelse return false;
+                const b = readByte(f) orelse return false;
+                if (slot < max_actors) {
+                    self.actors[slot].tint_mode = mode;
+                    self.actors[slot].tint_rgb = .{ r, g, b };
+                }
             },
-            0x45 => { // Sound / BGM cue (1 byte)
-                _ = readByte(f) orelse return false;
+            0x45 => { // Field sound/state byte (`SLUS_009.58 @ 0x8009E920`: `GAME + 0x114D`)
+                self.field_sound_param = readByte(f) orelse return false;
             },
             0x49 => { // Wait ticks
                 const ticks = readByte(f) orelse return false;
@@ -2883,10 +3032,14 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 if (mode == 1) _ = readByte(f) orelse return false;
             },
-            0x59 => { // Actor animation/pose (slot, mode[, val if mode == 2])
-                _ = readByte(f) orelse return false;
+            0x59 => { // Actor animation/pose (slot, mode[, val if mode == 2]) (`SLUS_009.58 @ 0x800A9B08`)
+                const slot = readByte(f) orelse return false;
                 const mode = readByte(f) orelse return false;
-                if (mode == 2) _ = readByte(f) orelse return false;
+                const val: u8 = if (mode == 2) (readByte(f) orelse return false) else 0;
+                if (slot < max_actors) {
+                    self.actors[slot].pose_mode = mode;
+                    self.actors[slot].pose_val = val;
+                }
             },
             0x60 => { // Service/shop/inn call (`800a056c`): selector, 5 header bytes, tail_len, tail bytes
                 const selector = readByte(f) orelse return false;
@@ -2938,10 +3091,13 @@ pub const State = struct {
                     self.pending_bgm = 0;
                 }
             },
-            0x68 => { // Actor layer/priority (3 bytes: mode, slot, val)
+            0x68 => { // Actor layer/priority (3 bytes: mode, slot, val) (`SLUS_009.58 @ 0x800A8A04`)
                 _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
+                const slot = readByte(f) orelse return false;
+                const val = readByte(f) orelse return false;
+                if (slot < max_actors) {
+                    self.actors[slot].layer_priority = val;
+                }
             },
             0x73 => { // Legacy packet: preserves the previous width-only behavior.
                 _ = readByte(f) orelse return false;
@@ -3075,8 +3231,22 @@ pub const State = struct {
             0x5D, 0x72, 0x7F => {
                 for (0..3) |_| _ = readByte(f) orelse return false;
             },
-            0x37, 0x5E, 0x74, 0x77, 0x78 => {
+            0x37, 0x5E, 0x77, 0x78 => {
                 for (0..4) |_| _ = readByte(f) orelse return false;
+            },
+            0x74 => { // Relative character level scaling (`SLUS_009.58 @ 0x800A2310`: target_cid, ref_cid, sign, delta)
+                const target_cid = readByte(f) orelse return false;
+                const ref_cid = readByte(f) orelse return false;
+                const sign_mode = readByte(f) orelse return false;
+                const delta = readByte(f) orelse return false;
+                if (input.live_services and !self.portable_stages and target_cid != 0 and ref_cid != 0) {
+                    self.pending_level_scale = .{
+                        .target_cid = target_cid,
+                        .ref_cid = ref_cid,
+                        .subtract = sign_mode != 0,
+                        .delta = delta,
+                    };
+                }
             },
             0x55 => {
                 _ = readByte(f) orelse return false;
@@ -3090,10 +3260,19 @@ pub const State = struct {
             0x38 => {
                 for (0..7) |_| _ = readByte(f) orelse return false;
             },
-            0x7B => {
+            0x7B => { // Event timer control (`SLUS_009.58 @ 0x800A2430`: mode, slot[, delta])
                 const mode = readByte(f) orelse return false;
-                const rem: usize = if (mode == 2 or mode == 3) 2 else 1;
-                for (0..rem) |_| _ = readByte(f) orelse return false;
+                const slot = readByte(f) orelse return false;
+                const delta: u8 = if (mode == 2 or mode == 3) (readByte(f) orelse return false) else 0;
+                if (slot < self.timers.len) {
+                    switch (mode) {
+                        0 => self.timers[slot] = .{ .active = true, .elapsed_sec = 0 },
+                        1 => self.timers[slot] = .{ .active = false, .elapsed_sec = 0 },
+                        2 => self.timers[slot].elapsed_sec +|= delta,
+                        3 => self.timers[slot].elapsed_sec -|= delta,
+                        else => {},
+                    }
+                }
             },
             0x80 => {
                 _ = readByte(f) orelse return false;
@@ -3105,15 +3284,36 @@ pub const State = struct {
                 const rem: usize = if (mode == 0) 3 else 2;
                 for (0..rem) |_| _ = readByte(f) orelse return false;
             },
-            0x69 => {
-                // Unknown original audio/CD work must not leave an apparently
-                // verified program bank. This does not acknowledge or perform
-                // the audio request; preserve the existing unsupported stop.
-                if (self.portable_stages) {
-                    if (input.stage) |port| port.invalidate(port.owner, self);
+            0x6A => { // Copy actor XY (`SLUS_009.58 @ 0x800A4DFC`: src_slot, dst_slot)
+                if (self.packet.actor_motion != null) {
+                    self.invalidatePartyOrigin();
+                    self.direct_quiet = false;
+                    f.active = false;
+                    return false;
                 }
-                f.active = false;
-                return false;
+                const src_slot = readByte(f) orelse return false;
+                const dst_slot = readByte(f) orelse return false;
+                if (src_slot < max_actors and dst_slot < max_actors) {
+                    self.actors[dst_slot].x = self.actors[src_slot].x;
+                    self.actors[dst_slot].y = self.actors[src_slot].y;
+                }
+            },
+            0x69 => { // Audio/SFX request (`SLUS_009.58 @ 0x800A1E80`: 3 bytes)
+                if (input.live_services and !self.portable_stages) {
+                    const b0 = readByte(f) orelse return false;
+                    const b1 = readByte(f) orelse return false;
+                    const b2 = readByte(f) orelse return false;
+                    if (b0 != 0 or b2 != 0) self.pending_sfx = (@as(u16, b1) << 8) | b2;
+                } else {
+                    // Unknown original audio/CD work must not leave an apparently
+                    // verified program bank. This does not acknowledge or perform
+                    // the audio request; preserve the existing unsupported stop.
+                    if (self.portable_stages) {
+                        if (input.stage) |port| port.invalidate(port.owner, self);
+                    }
+                    f.active = false;
+                    return false;
+                }
             },
             0x70, 0x86 => {
                 const bound_script = self.current_room == room and f.event_index < room.events.len and
@@ -4256,4 +4456,83 @@ test "0x83/0x84 recruitment flags feed tabletFlags and recruitedStarCount with H
     vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 3 });
     try t.expectEqual(@as(u8, 2), vm.recruitedStarCount());
     try t.expectEqual(@as(u8, 0), vm.tabletFlags()[0]);
+}
+
+test "SLUS_009.58 predicates (0x0E..0x28) and actions (0x0B/0x44/0x45/0x59/0x68/0x69/0x6A/0x74/0x7B) execute and checkpoint" {
+    const t = std.testing;
+    const areas = [_]AreaEntry{.{ .region = 10, .area = 0, .area_id = "VK01" }};
+    const events = [_]EventEntry{
+        // ev[0]: Castle level >= 2 (0x21 01 02), party contains CID 80 (0x10 01 50), potch >= 500 (0x12 01 05),
+        //        hero facing != up (0x16 01), actor 8 at x in [8,12] y in [10,14] facing right (0x0E/0x0F/0x24),
+        //        party count >= 2 (0x26 01 02), weather == 3 (0x28 00 03), timer 2 >= 0h 2m 0s (0x25 00 02 00 02 00).
+        .{
+            .trigger_mask = 1,
+            .predicate_hex = "21010210015012010516010e08080c0f080a0e24000803260102280003250002000200ff",
+            .script_hex = "2e0b0204ff440801204060450759080205680008036a08096901020374500100047b00047b02041e090101fffe",
+        },
+        // ev[1]: PRED 0x11 always returns false (`SLUS_009.58 @ 0x8009DB60`).
+        .{
+            .trigger_mask = 1,
+            .predicate_hex = "11ff",
+            .script_hex = "090102fffe",
+        },
+    };
+    const rooms = [_]RoomEvents{.{
+        .room_id = "vk01_room_0",
+        .area_id = "VK01",
+        .region = 10,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{
+            .{ .slot = 8, .char_id = 80, .name = "Jowy", .x = 80, .y = 96, .facing = .right, .visible = true },
+            .{ .slot = 9, .char_id = 18, .name = "Nanami", .x = 16, .y = 16, .facing = .down, .visible = true },
+        },
+        .events = &events,
+    }};
+    const pkt = Packet{ .schema = "suikoden2-events/1", .areas = &areas, .rooms = &rooms };
+    var vm = State.init(&pkt);
+    vm.enterRoom("vk01_room_0");
+
+    // Preconditions not met yet -> ev[0] does not fire.
+    const party = [8]u8{ 1, 80, 0, 0, 0, 0, 0, 0 };
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1, .party_slots = party, .potch = 500, .live_services = true });
+    try t.expectEqual(@as(u8, 0), vm.story[1]);
+
+    // Satisfy castle_level, weather, and timer 2 (>= 120s).
+    vm.setCastleLevel(2);
+    vm.weather_state = 3;
+    vm.timers[2] = .{ .active = true, .elapsed_sec = 119 };
+    // Advance 60 ticks -> timer 2 reaches 120s -> ev[0] fires and runs all fast-mode actions!
+    for (0..60) |i| {
+        vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = @intCast(i + 2), .party_slots = party, .potch = 500, .live_services = true });
+    }
+    try t.expectEqual(@as(u8, 1), vm.story[1]); // ev[0] ran, ev[1] (PRED 0x11) stayed false!
+    try t.expectEqual(@as(u8, 2), vm.fade_mode);
+    try t.expectEqual(@as(u8, 4), vm.fade_speed);
+    try t.expectEqual(@as(u8, 0xFF), vm.fade_target);
+    try t.expectEqual(@as(u8, 1), vm.actors[8].tint_mode);
+    try t.expectEqual([3]u8{ 0x20, 0x40, 0x60 }, vm.actors[8].tint_rgb);
+    try t.expectEqual(@as(u8, 7), vm.field_sound_param);
+    try t.expectEqual(@as(u8, 2), vm.actors[8].pose_mode);
+    try t.expectEqual(@as(u8, 5), vm.actors[8].pose_val);
+    try t.expectEqual(@as(u8, 3), vm.actors[8].layer_priority);
+    try t.expectEqual(@as(i32, 80), vm.actors[9].x); // 0x6A copied slot 8 -> slot 9
+    try t.expectEqual(@as(i32, 96), vm.actors[9].y);
+    try t.expectEqual(@as(?u16, 0x0203), vm.takeSfx());
+    const scale = vm.takeLevelScale() orelse return error.MissingLevelScale;
+    try t.expectEqual(@as(u8, 0x50), scale.target_cid);
+    try t.expectEqual(@as(u8, 1), scale.ref_cid);
+    try t.expect(!scale.subtract);
+    try t.expectEqual(@as(u8, 4), scale.delta);
+    try t.expect(vm.timers[4].active);
+    try t.expectEqual(@as(u16, 30), vm.timers[4].elapsed_sec);
+
+    // Checkpoint preserves castle_level, weather_state, and timers.
+    const cp = try vm.checkpoint("vk01_room_0");
+    var vm2 = State.init(&pkt);
+    try vm2.restoreCheckpoint("vk01_room_0", &cp);
+    try t.expectEqual(@as(u8, 2), vm2.castle_level);
+    try t.expectEqual(@as(u8, 3), vm2.weather_state);
+    try t.expect(vm2.timers[4].active);
+    try t.expectEqual(@as(u16, 30), vm2.timers[4].elapsed_sec);
 }

@@ -820,6 +820,9 @@ pub const State = struct {
             self.item_overload_sound = null;
             return cue;
         }
+        if (self.s2_vm) |*vm| {
+            if (vm.takeSfx()) |cue| return cue;
+        }
         const owner = self.field_event orelse return null;
         return owner.session.takeSoundEffect();
     }

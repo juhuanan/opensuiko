@@ -121,10 +121,14 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
                 state.mode = .game_over;
                 return;
             }
+            const s2_continues_on_loss = if (active.state.s2_program) |prog| prog.round_end.extra != .none else false;
             if (active.parsed) |parsed| parsed.deinit();
             state.active_duel = null;
-            if (state.s2_vm) |*vm| vm.pending_battle = null;
-            state.mode = if (won) .field else .defeat;
+            if (state.s2_vm) |*vm| {
+                vm.last_choice = if (won) 0 else 1;
+                vm.pending_battle = null;
+            }
+            state.mode = if (won or s2_continues_on_loss) .field else .defeat;
         },
         else => try active.state.tick(),
     }
@@ -227,14 +231,19 @@ pub fn tickWar(state: *journey.State, input: war_session.Input) !void {
         if (s2_war.phase == .result) {
             if (input.confirm) {
                 const won = s2_war.outcome == .side0_victory;
+                const scripted_retreat_continues = s2_war.outcome == .forced_defeat and (s2_war.selector == 1 or s2_war.selector == 2 or s2_war.selector == 4 or s2_war.selector == 5);
                 const war_return = if (state.s2_vm) |*vm|
                     if (vm.pending_battle) |pb| pb.site.war_return else null
                 else
                     null;
-                if (state.s2_vm) |*vm| vm.pending_battle = null;
+                if (state.s2_vm) |*vm| {
+                    vm.last_choice = if (won) 0 else 1;
+                    vm.pending_battle = null;
+                }
                 state.s2_active_war = null;
-                state.mode = if (won) .field else .defeat;
-                if (won) try applyS2WarReturnWarp(state, war_return);
+                const return_to_field = won or (scripted_retreat_continues and war_return != null);
+                state.mode = if (return_to_field) .field else .defeat;
+                if (return_to_field) try applyS2WarReturnWarp(state, war_return);
             }
             return;
         }

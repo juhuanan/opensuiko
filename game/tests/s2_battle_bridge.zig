@@ -2669,3 +2669,190 @@ test "s2_battle_bridge: multi-region PS1 Suikoden II packages boot with valid UT
     if (verified_count == 0) return;
     try std.testing.expect(verified_count >= 1);
 }
+
+test "Chapter 4 through Endgame overworld progression, all 7 S2 duels, all 16 S2 wars, scripted branches, and endings on s2-all" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    var map = std.process.Environ.Map.init(allocator);
+    defer map.deinit();
+
+    var boot = (try loadAnyPackBoot("s2-all", &arena, &map)) orelse return error.SkipZigTest;
+    defer boot.deinit();
+    var s = &boot.state;
+    s.bind();
+    s.s2_live_battles = true;
+
+    const vm = &s.s2_vm.?;
+
+    // 1. Chapter 4-9 real overworld -> town warps across Regions D, E, G, H, I, J, K.
+    const OverworldHop = struct {
+        world: []const u8,
+        hx: i32,
+        hy: i32,
+        dest: []const u8,
+        flag_idx: ?u8 = null,
+        flag_set: u8 = 0,
+        flag_clear: u8 = 0,
+    };
+    const hops = [_]OverworldHop{
+        .{ .world = "s2_world_d", .hx = 0xc8, .hy = 0x3a, .dest = "vd01_room_0" }, // Two River
+        .{ .world = "s2_world_e", .hx = 0x2e, .hy = 0x31, .dest = "ve02_room_0" }, // Greenhill Forest
+        .{ .world = "s2_world_e", .hx = 0x9c, .hy = 0x77, .dest = "ve01_room_0", .flag_idx = 0xba, .flag_clear = 0x04 }, // Greenhill City
+        .{ .world = "s2_world_e", .hx = 0xed, .hy = 0x3b, .dest = "ve04_room_0" }, // Matilda border
+        .{ .world = "s2_world_g", .hx = 0x4b, .hy = 0x49, .dest = "vg02_room_0" }, // Banner Pass
+        .{ .world = "s2_world_g", .hx = 0x33, .hy = 0x42, .dest = "vg03_room_0" }, // Gregminster (McDohl arc)
+        .{ .world = "s2_world_h", .hx = 0xb0, .hy = 0x4f, .dest = "vh01_room_0" }, // Tinto
+        .{ .world = "s2_world_h", .hx = 0xf2, .hy = 0x48, .dest = "vh02_room_0" }, // Crom
+        .{ .world = "s2_world_i", .hx = 0x34, .hy = 0x51, .dest = "vi01_room_0" }, // Rockaxe / Matilda
+        .{ .world = "s2_world_j", .hx = 0x9c, .hy = 0x50, .dest = "vj01_room_0", .flag_idx = 0x70, .flag_set = 0x40 }, // L'Renouille
+        .{ .world = "s2_world_k", .hx = 0x54, .hy = 0x75, .dest = "vk22_room_0", .flag_idx = 0x71, .flag_set = 0x80 }, // Toran Lake HQ
+    };
+    for (hops) |hop| {
+        const world_idx = s.package.roomIndex(hop.world) orelse return error.MissingS2WorldRoom;
+        if (hop.flag_idx) |idx| {
+            if (hop.flag_set != 0) vm.story[idx] |= hop.flag_set;
+            if (hop.flag_clear != 0) vm.story[idx] &= ~hop.flag_clear;
+        }
+        s.field_state.enterRoom(world_idx, .{ .x = hop.hx * 8, .y = hop.hy * 8 });
+        s.field_state.facing = .down;
+        try s.initializeRoomVisit();
+        try stepUntilRoom(s, hop.dest, 120);
+        try std.testing.expectEqualStrings(hop.dest, s.package.rooms[s.field_state.room].id);
+    }
+
+    // 2. All 7 disc-derived Suikoden II duels (selectors 0..6) launch with real opponent data and resolve cleanly.
+    const duel_programs = s.s2_duel_programs orelse return error.MissingS2DuelPrograms;
+    try std.testing.expectEqual(@as(usize, 7), duel_programs.programs.len);
+    for (0..7) |sel| {
+        vm.fibers = @splat(.{});
+        vm.active_dialogue = null;
+        vm.active_choice = null;
+        vm.pending_battle = .{ .site = .{
+            .visit = vm.room_visit,
+            .region = 1,
+            .area = 1,
+            .scene = 0,
+            .event = 0,
+            .pc = 0,
+            .mode = 2,
+            .selector = @intCast(sel),
+        } };
+        _ = try s.advanceSimulation(.{});
+        try std.testing.expectEqual(journey.Mode.duel, s.mode);
+        try std.testing.expect(s.active_duel != null);
+        try std.testing.expect(s.active_duel.?.state.s2_program != null);
+        // Verify victory return sets vm.last_choice = 0 and clears duel cleanly.
+        s.active_duel.?.state.outcome = .victory;
+        s.active_duel.?.state.phase = .finished;
+        _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+        try std.testing.expectEqual(journey.Mode.field, s.mode);
+        try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
+    }
+
+    // 2b. Story-continuing duel loss (selector 0: Flik test duel) returns to field with last_choice = 1.
+    vm.pending_battle = .{ .site = .{
+        .visit = vm.room_visit,
+        .region = 1,
+        .area = 1,
+        .scene = 0,
+        .event = 0,
+        .pc = 0,
+        .mode = 2,
+        .selector = 0,
+    } };
+    _ = try s.advanceSimulation(.{});
+    try std.testing.expectEqual(journey.Mode.duel, s.mode);
+    s.active_duel.?.state.outcome = .defeat;
+    s.active_duel.?.state.phase = .finished;
+    _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+    try std.testing.expectEqual(journey.Mode.field, s.mode);
+    try std.testing.expectEqual(@as(u8, 1), vm.last_choice);
+
+    // 3. All 16 disc-derived Suikoden II war battles (WAR_01..WAR_16) launch with real deployments and resolve.
+    const war_plans = s.s2_war_plans orelse return error.MissingS2WarPlans;
+    try std.testing.expectEqual(@as(usize, 16), war_plans.scenarios.len);
+    const return_room = vm.packet.findRoom("vk07_room_3") orelse return error.MissingVk07Room3;
+    for (1..17) |sel| {
+        vm.fibers = @splat(.{});
+        vm.pending_battle = .{ .site = .{
+            .visit = vm.room_visit,
+            .region = 10,
+            .area = 6,
+            .scene = 3,
+            .event = 0,
+            .pc = 0,
+            .mode = null,
+            .selector = @intCast(sel),
+            .war_return = .{
+                .region = return_room.region,
+                .area = return_room.area,
+                .scene = return_room.scene_index,
+                .hx = 10,
+                .hy = 10,
+            },
+        } };
+        _ = try s.advanceSimulation(.{});
+        try std.testing.expectEqual(journey.Mode.war, s.mode);
+        try std.testing.expect(s.s2_active_war != null);
+        try std.testing.expect(s.s2_active_war.?.activeCount(0) > 0);
+        try std.testing.expect(s.s2_active_war.?.activeCount(1) > 0);
+        if (sel == 1) {
+            // Scripted retreat on WAR_01 continues story to war_return with last_choice = 1.
+            s.s2_active_war.?.outcome = .forced_defeat;
+            s.s2_active_war.?.phase = .result;
+            _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+            try std.testing.expectEqual(journey.Mode.field, s.mode);
+            try std.testing.expectEqual(@as(u8, 1), vm.last_choice);
+            try std.testing.expectEqualStrings("vk07_room_3", s.package.rooms[s.field_state.room].id);
+        } else {
+            s.s2_active_war.?.outcome = .side0_victory;
+            s.s2_active_war.?.phase = .result;
+            _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
+            try std.testing.expectEqual(journey.Mode.field, s.mode);
+            try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
+        }
+    }
+
+    // 4. Live 0x74 relative level scaling raises target character relative to Hero.
+    const hero_lvl = s.combat.characterAt(0).level;
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "7450010005fffe" };
+    _ = try s.advanceSimulation(.{});
+    var jowy_lvl: ?u8 = null;
+    for (0..s.combat.partyCount()) |i| {
+        if (std.mem.eql(u8, s.combat.progress.party.at(i).id, "jowy")) {
+            jowy_lvl = s.combat.characterAt(i).level;
+            break;
+        }
+    }
+    if (jowy_lvl == null) {
+        for (s.roster.reserves) |maybe_slot| {
+            const slot = maybe_slot orelse break;
+            if (std.mem.eql(u8, s.combat.progress.party.backing()[slot].id, "jowy")) {
+                jowy_lvl = s.combat.characters[slot].level;
+                break;
+            }
+        }
+    }
+    if (jowy_lvl) |lvl| try std.testing.expect(lvl >= @min(@as(u8, 99), hero_lvl +| 5));
+
+    // 5. Ending branches: partial-roster ending vs full 108-star ending census.
+    for (0..108) |idx| vm.setStarRecruited(@intCast(idx), idx < 60);
+    try std.testing.expectEqual(@as(u8, 60), vm.recruitedStarCount());
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d21460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.ending, s.mode);
+    try std.testing.expectEqual(@as(u16, 48), s.active_ending.?.census.absent);
+    s.deinitActiveModes();
+    s.mode = .field;
+
+    for (0..108) |idx| vm.setStarRecruited(@intCast(idx), true);
+    try std.testing.expectEqual(@as(u8, 108), vm.recruitedStarCount());
+    vm.fibers = @splat(.{});
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d21460101fffe" };
+    try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
+    try std.testing.expectEqual(journey.Mode.ending, s.mode);
+    try std.testing.expectEqual(@as(u16, 0), s.active_ending.?.census.absent);
+    try std.testing.expectEqual(@as(u16, 108), s.active_ending.?.census.recruited + s.active_ending.?.census.recruited_alternate);
+}
