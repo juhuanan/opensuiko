@@ -38,8 +38,8 @@ if printf '%s\n' "$tools_plan" | grep -En '__python_forbidden__|iso_files\.json|
 fi
 
 # The real rebuild recipe must call its final verifier from the project root.
-mkdir -p kit/work/scratch
-scratch=$(mktemp -d "$PWD/kit/work/scratch/rebuild-recipe.XXXXXX")
+mkdir -p kit/work/scratch/tmp
+scratch=$(mktemp -d "$PWD/kit/work/scratch/tmp/rebuild-recipe.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/game"
 # Exercise the environment received by compilers after Make changes directory.

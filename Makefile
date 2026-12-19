@@ -133,8 +133,8 @@ japanese-field-package:
 	@set -eu; \
 		source="$(call root_path,$(CANONICAL_CONTENT))"; \
 		test -f "$$source/battle/field_events.zon"; \
-		mkdir -p kit/work/scratch; \
-		stage=$$(mktemp -d "$(CURDIR)/kit/work/scratch/japanese-field.XXXXXX"); \
+		mkdir -p kit/work/scratch/tmp; \
+		stage=$$(mktemp -d "$(CURDIR)/kit/work/scratch/tmp/japanese-field.XXXXXX"); \
 		cp -RL "$$source/." "$$stage"; \
 		rm -f "$$stage/field/localization.zon"; \
 		( $(ZIG_BUILD) compile-field -- --japanese-field-index "../kit/data/catalogs/japan_field_bindings.zon" \
@@ -218,8 +218,9 @@ audit-field-destinations:
 	@$(NATIVE_BUILD) -j1 audit-field-destinations -- "$(abspath $(CANONICAL_CONTENT))"
 
 verify-native-field:
-	@set -eu; mkdir -p kit/work/scratch; \
-		stage=$$(mktemp -d "$(CURDIR)/kit/work/scratch/native-field.XXXXXX"); \
+	@set -eu; mkdir -p kit/work/scratch/tmp; \
+		stage=$$(mktemp -d "$(CURDIR)/kit/work/scratch/tmp/native-field.XXXXXX"); \
+		trap 'rm -rf "$$stage"' EXIT; \
 		echo "Native field candidate: $$stage/field_events.zon"; \
 		( $(NATIVE_BUILD) -j1 compile-field -- --field "$$stage/field_events.zon" \
 			"$(abspath $(CANONICAL_CONTENT))/canonical_field_art.zon" assets/campaign/field_policy.zon ); \
@@ -230,8 +231,9 @@ verify-native-field:
 # Produce a fresh candidate once, only on request; neither publish it nor
 # rewrite the checked-in digests.
 verify-native-rebuild:
-	@set -eu; mkdir -p kit/work/scratch; \
-		stage=$$(mktemp -d kit/work/scratch/native-content.XXXXXX); \
+	@set -eu; mkdir -p kit/work/scratch/tmp; \
+		stage=$$(mktemp -d kit/work/scratch/tmp/native-content.XXXXXX); \
+		trap 'rm -rf "$$stage"' EXIT; \
 		echo "Native candidate: $$stage/package"; \
 		$(MAKE) canonical-native-candidate CANONICAL_NATIVE_OUT="$$stage/package"; \
 		( $(ZIG_BUILD) -j1 compile-gameplay -- --all "../$$stage/gameplay" ); \
@@ -273,8 +275,18 @@ bundle-macos:
 	mkdir -p "$$(dirname "$(BUNDLE_OUT)")"
 	$(ZIG_BUILD) bundle-macos -- "$(call root_path,$(BUNDLE_CONTENT))" "$(call root_path,$(BUNDLE_OUT))" zig-out/bin/suikoden-journey
 
-.PHONY: test-world
+.PHONY: test-world clean-scratch
 test-world:
 	$(ZIG_BUILD) -j1 test-world --summary all
+
+# Safely remove temporary test/build scratch and rotate local game/.zig-cache
+# without touching kit/work/cache/toolchains/, kit/work/accepted/, or user saves.
+clean-scratch:
+	@set -eu; \
+		rm -rf kit/work/scratch/tmp game/.zig-cache; \
+		find kit/work -maxdepth 1 -type d -name '*.*' -exec rm -rf {} +; \
+		find kit/work/scratch -maxdepth 1 -type d -name '*.*' -exec rm -rf {} + 2>/dev/null || true; \
+		find kit/work/build -maxdepth 1 -type d -name '*.*' -exec rm -rf {} + 2>/dev/null || true; \
+		echo "Cleaned temporary scratch and rotated game/.zig-cache (preserved kit/work/cache/toolchains and user saves)."
 
 include $(dir $(firstword $(MAKEFILE_LIST)))kit/tools/native-compiler.mk

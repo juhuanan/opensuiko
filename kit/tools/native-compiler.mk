@@ -324,7 +324,8 @@ test-encounter-compiler:
 .PHONY: test-battle-compiler test-ui-media-compiler test-spell-resource-compiler test-world-layer-compiler test-compiler-parity
 test-world-layer-compiler:
 	@set -eu; mkdir -p kit/work/scratch; \
-		stage=$$(mktemp -d kit/work/scratch/world-layer.XXXXXX); \
+		mkdir -p kit/work/scratch/tmp; \
+		stage=$$(mktemp -d kit/work/scratch/tmp/world-layer.XXXXXX); \
 		trap 'rm -rf "$$stage"' EXIT; \
 		for out in native repeat; do \
 			( $(ZIG_BUILD) compile-world-layer -- .. "$(abspath $(CANONICAL_CONTENT))" "$(abspath $(CANONICAL_CONTENT))/atlas.png" "../$$stage/$$out" ); \
