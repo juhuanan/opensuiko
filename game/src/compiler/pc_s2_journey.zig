@@ -1397,7 +1397,7 @@ fn transcodeKssTrack(
     try out_dir.writeFile(io, .{ .sub_path = "tmp.kss.wav", .data = kss_raw });
     defer out_dir.deleteFile(io, "tmp.kss.wav") catch {};
     avi_frames.runFfmpeg(allocator, io, out_dir, &.{
-        "ffmpeg", "-y", "-loglevel", "error", "-t", max_secs, "-f", "wav", "-i", "tmp.kss.wav", "-ar", "22050", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
+        "ffmpeg", "-y", "-loglevel", "error", "-t", max_secs, "-f", "wav", "-i", "tmp.kss.wav", "-ar", "32000", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
     }) catch return null;
     const wav = out_dir.readFileAlloc(io, wav_name, allocator, .limited(32 * 1024 * 1024)) catch return null;
     defer allocator.free(wav);
@@ -2099,7 +2099,7 @@ pub fn exportPcS2JourneyPackage(
         if (bgm_tracks.items.len >= 18) break;
         const idx = bgm_tracks.items.len;
         const wname = try std.fmt.allocPrint(arena, "pc_s2_bgm_{d}.wav", .{idx});
-        const info = (try transcodeKssTrack(io, gpa, seq_dir, kss_name, bgm_dir, wname, "20")) orelse continue;
+        const info = (try transcodeKssTrack(io, gpa, seq_dir, kss_name, bgm_dir, wname, "120")) orelse continue;
         const tid = try std.fmt.allocPrint(arena, "pc_s2_bgm_{d}", .{idx});
         try bgm_tracks.append(arena, .{
             .id = tid,
@@ -2136,9 +2136,9 @@ pub fn exportPcS2JourneyPackage(
         .jukebox = jukebox.items,
     }) });
 
-    if (try transcodeKssTrack(io, gpa, seq_dir, "j_3fgt.kss", audio_dir, "battle.wav", "25")) |bi| {
-        if (try transcodeKssTrack(io, gpa, seq_dir, "sd_d01fgt.kss", audio_dir, "boss.wav", "25")) |bsi| {
-            if (try transcodeKssTrack(io, gpa, seq_dir, "sd_g06fgt.kss", audio_dir, "victory.wav", "15")) |vi| {
+    if (try transcodeKssTrack(io, gpa, seq_dir, "j_3fgt.kss", audio_dir, "battle.wav", "90")) |bi| {
+        if (try transcodeKssTrack(io, gpa, seq_dir, "sd_d01fgt.kss", audio_dir, "boss.wav", "90")) |bsi| {
+            if (try transcodeKssTrack(io, gpa, seq_dir, "sd_g06fgt.kss", audio_dir, "victory.wav", "30")) |vi| {
                 const btracks = [_]struct { id: enum { battle, boss, victory }, path: []const u8, sample_rate: u32, frames: u32, loop_start_frame: u32, volume: u8, sha256: []const u8 }{
                     .{ .id = .battle, .path = "battle.wav", .sample_rate = bi.rate, .frames = bi.frames, .loop_start_frame = 0, .volume = 112, .sha256 = &bi.sha256 },
                     .{ .id = .boss, .path = "boss.wav", .sample_rate = bsi.rate, .frames = bsi.frames, .loop_start_frame = 0, .volume = 112, .sha256 = &bsi.sha256 },
@@ -2148,7 +2148,7 @@ pub fn exportPcS2JourneyPackage(
             }
         }
     }
-    if (try transcodeKssTrack(io, gpa, seq_dir, "sd_g06nnm.kss", audio_dir, "defeat.wav", "15")) |di| {
+    if (try transcodeKssTrack(io, gpa, seq_dir, "sd_g06nnm.kss", audio_dir, "defeat.wav", "30")) |di| {
         try audio_dir.writeFile(io, .{ .sub_path = "defeat.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
             .schema = "suikoden-defeat-audio/1",
             .id = @as(enum { defeat }, .defeat),

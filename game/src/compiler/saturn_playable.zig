@@ -1503,7 +1503,25 @@ pub fn buildPlayablePack(
     var attract_v_sha: [64]u8 = undefined;
     var attract_a_sha: [64]u8 = undefined;
 
-    if (fast_video) {
+    const exported_cpk = if (!fast_video) blk_cpk: {
+        const vid = saturn_video.exportOpeningVideo(io, allocator, image, iso_entries, release_name, boot_sha256, video_dir) catch |err| {
+            std.log.warn("Saturn CPK opening video skipped (install ffmpeg to enable anime movies): {s}", .{@errorName(err)});
+            break :blk_cpk false;
+        };
+        open_v_sha = vid.video_sha256;
+        open_a_sha = vid.audio_sha256;
+        const open_sjv = try video_dir.readFileAlloc(io, "opening.sjv", allocator, .limited(128 * 1024 * 1024));
+        defer allocator.free(open_sjv);
+        const open_wav = try video_dir.readFileAlloc(io, "opening.wav", allocator, .limited(64 * 1024 * 1024));
+        defer allocator.free(open_wav);
+        try video_dir.writeFile(io, .{ .sub_path = "attract.sjv", .data = open_sjv });
+        try video_dir.writeFile(io, .{ .sub_path = "attract.wav", .data = open_wav });
+        attract_v_sha = open_v_sha;
+        attract_a_sha = open_a_sha;
+        break :blk_cpk true;
+    } else false;
+
+    if (!exported_cpk) {
         const title_png = try stills_dir.readFileAlloc(io, "title_screen.png", allocator, .limited(1024 * 1024));
         defer allocator.free(title_png);
         const open_sjv = try writeStillSjv(allocator, title_png, 30);
@@ -1516,18 +1534,6 @@ pub fn buildPlayablePack(
         open_a_sha = logo_a_sha;
         attract_v_sha = open_v_sha;
         attract_a_sha = logo_a_sha;
-    } else {
-        const vid = try saturn_video.exportOpeningVideo(io, allocator, image, iso_entries, release_name, boot_sha256, video_dir);
-        open_v_sha = vid.video_sha256;
-        open_a_sha = vid.audio_sha256;
-        const open_sjv = try video_dir.readFileAlloc(io, "opening.sjv", allocator, .limited(128 * 1024 * 1024));
-        defer allocator.free(open_sjv);
-        const open_wav = try video_dir.readFileAlloc(io, "opening.wav", allocator, .limited(64 * 1024 * 1024));
-        defer allocator.free(open_wav);
-        try video_dir.writeFile(io, .{ .sub_path = "attract.sjv", .data = open_sjv });
-        try video_dir.writeFile(io, .{ .sub_path = "attract.wav", .data = open_wav });
-        attract_v_sha = open_v_sha;
-        attract_a_sha = open_a_sha;
     }
 
     const movies_bytes = try zon.stringifyAlloc(allocator, .{
@@ -1559,7 +1565,25 @@ pub fn buildPlayablePack(
     defer allocator.free(movies_bytes);
     try video_dir.writeFile(io, .{ .sub_path = "movies.zon", .data = movies_bytes });
 
-    // 9. Emit Saturn S1 Story Events (`s1_story_events.zon`) from MURA_*1.BIN entity scripts.
+    // 9. Emit Saturn S1 Story Events (`s1_story_events.zon`) from MURA_*1.BIN entity scripts,
+    //    plus the Saturn-exclusive Colosseum Arena challenge room entry (`saturn_colosseum`).
+    try saturn_story_rooms.append(allocator, .{
+        .room_id = "saturn_colosseum",
+        .area_stem = "COLOSSEUM",
+        .room_slot = 0,
+        .dialogue_lines = &.{
+            "Welcome to the Saturn Battle Colosseum! Test your party against Scarlet Moon's finest!",
+            "Colosseum Champion Victory! The crowd erupts in cheers!",
+        },
+        .entities = &.{
+            .{
+                .x = 128,
+                .y = 112,
+                .flags = 1,
+                .action_hex = "010006000101ff", // Dialogue 0 -> Battle 0 -> Dialogue 1 -> End
+            },
+        },
+    });
     const saturn_story_zon = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden1-story-events/1",
         .platform = "saturn_s1",

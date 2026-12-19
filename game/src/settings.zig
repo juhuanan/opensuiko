@@ -93,6 +93,30 @@ pub fn defaultShaderLabel(id: []const u8) []const u8 {
     return id;
 }
 
+pub const Controls = enum {
+    classic,
+    modern,
+    ergonomic,
+
+    pub fn label(self: Controls) []const u8 {
+        return switch (self) {
+            .classic => "Classic (Z/X)",
+            .modern => "Modern (Space)",
+            .ergonomic => "WASD + J/K",
+        };
+    }
+
+    pub fn step(self: Controls, increase: bool) Controls {
+        const vals = [_]Controls{ .classic, .modern, .ergonomic };
+        var idx: usize = 0;
+        for (vals, 0..) |v, i| if (v == self) {
+            idx = i;
+            break;
+        };
+        return if (increase) vals[(idx + 1) % vals.len] else vals[(idx + vals.len - 1) % vals.len];
+    }
+};
+
 pub const Value = struct {
     schema: []const u8 = "suikoden-settings/1",
     music: u8 = 8,
@@ -103,6 +127,7 @@ pub const Value = struct {
     scaling: Scaling = .integer,
     refresh_rate: RefreshRate = .hz60,
     shader: ShaderId = .{},
+    controls: Controls = .classic,
 
     pub fn validate(self: Value) !void {
         if (!std.mem.eql(u8, self.schema, "suikoden-settings/1")) return error.UnsupportedSettings;
@@ -132,6 +157,7 @@ pub const Value = struct {
                     (idx + builtin_shader_ids.len - 1) % builtin_shader_ids.len;
                 self.shader = ShaderId.fromSlice(builtin_shader_ids[next]);
             },
+            8 => self.controls = self.controls.step(increase),
             else => {},
         }
     }
@@ -153,6 +179,7 @@ const Wire = struct {
     scaling: Scaling = .integer,
     refresh_rate: RefreshRate = .hz60,
     shader: []const u8 = "none",
+    controls: Controls = .classic,
 };
 
 pub fn read(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !Value {
@@ -180,6 +207,7 @@ pub fn read(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !Va
         .scaling = wire.scaling,
         .refresh_rate = wire.refresh_rate,
         .shader = ShaderId.fromSlice(wire.shader),
+        .controls = wire.controls,
     };
     try value.validate();
     value.schema = "suikoden-settings/1";
@@ -198,6 +226,7 @@ pub fn write(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, va
         .scaling = value.scaling,
         .refresh_rate = value.refresh_rate,
         .shader = value.shader.slice(),
+        .controls = value.controls,
     };
     const bytes = try std.fmt.allocPrint(allocator, "{f}", .{std.zon.fmt(wire, .{})});
     defer allocator.free(bytes);

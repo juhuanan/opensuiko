@@ -68,12 +68,28 @@ pub const InputState = struct {
         const nav: @TypeOf(pad.navigation) = if (naming)
             if (pad.navigation == .up or rl.isKeyPressed(.up)) .up else if (pad.navigation == .down or rl.isKeyPressed(.down)) .down else if (pad.navigation == .left or rl.isKeyPressed(.left)) .left else if (pad.navigation == .right or rl.isKeyPressed(.right)) .right else null
         else if (pad.navigation == .up or raylib_app.anyKeyPressed(.up, .w)) .up else if (pad.navigation == .down or raylib_app.anyKeyPressed(.down, .s)) .down else if (pad.navigation == .left or raylib_app.anyKeyPressed(.left, .a)) .left else if (pad.navigation == .right or raylib_app.anyKeyPressed(.right, .d)) .right else null;
+        const scheme = state.menu.preferences.controls;
+        const alt_confirm = switch (scheme) {
+            .classic => state.mode == .field and rl.isKeyPressed(.space),
+            .modern => rl.isKeyPressed(.space) or rl.isKeyPressed(.e),
+            .ergonomic => rl.isKeyPressed(.j) or rl.isKeyPressed(.space),
+        };
+        const alt_cancel = switch (scheme) {
+            .classic => false,
+            .modern => rl.isKeyPressed(.backspace) or rl.isKeyPressed(.q),
+            .ergonomic => rl.isKeyPressed(.k),
+        };
+        const alt_menu = switch (scheme) {
+            .classic => false,
+            .modern => rl.isKeyPressed(.m),
+            .ergonomic => rl.isKeyPressed(.i),
+        };
         const raw = recovery_layer.Sample{
             .direction = raylib_app.heldDirection(field.Direction) orelse pad.direction,
             .navigation = nav,
-            .confirm = pad.confirm or (if (naming) rl.isKeyPressed(.enter) else raylib_app.anyKeyPressed(.z, .enter) or (state.mode == .field and rl.isKeyPressed(.space))),
-            .cancel = pad.cancel or (if (naming) rl.isKeyPressed(.escape) else raylib_app.anyKeyPressed(.x, .escape)),
-            .menu = pad.menu or (if (naming) false else raylib_app.anyKeyPressed(.tab, .escape)),
+            .confirm = pad.confirm or (if (naming) rl.isKeyPressed(.enter) else raylib_app.anyKeyPressed(.z, .enter) or alt_confirm),
+            .cancel = pad.cancel or (if (naming) rl.isKeyPressed(.escape) else raylib_app.anyKeyPressed(.x, .escape) or alt_cancel),
+            .menu = pad.menu or (if (naming) false else raylib_app.anyKeyPressed(.tab, .escape) or alt_menu),
             .physical_up = pad.physical_up,
         };
         const safe = self.recovery.frame(raw);

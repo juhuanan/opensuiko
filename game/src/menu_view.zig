@@ -300,11 +300,11 @@ fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
 
 fn drawSetup(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
-    menuText(context, "Setup", 174, 58, 20, .gold);
-    const base_names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect", "Scaling", "Refresh", "Shader" };
-    const start_y: i32 = if (menu.is_s2) 86 else 92;
-    const step_y: i32 = if (menu.is_s2) 22 else 28;
-    const font_sz: i32 = if (menu.is_s2) 14 else 16;
+    menuText(context, "Setup", 174, 56, 19, .gold);
+    const base_names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect", "Scaling", "Refresh", "Shader", "Controls" };
+    const start_y: i32 = if (menu.is_s2) 82 else 88;
+    const step_y: i32 = if (menu.is_s2) 20 else 26;
+    const font_sz: i32 = if (menu.is_s2) 13 else 15;
     const val_x: i32 = 342;
     for (base_names, 0..) |label, i| {
         const y: i32 = start_y + @as(i32, @intCast(i)) * step_y;
@@ -318,7 +318,8 @@ fn drawSetup(menu: pause.State, context: *const ui.Context) void {
                 4 => if (menu.preferences.widescreen) "16:9" else "4:3",
                 5 => menu.preferences.scaling.label(),
                 6 => menu.preferences.refresh_rate.label(),
-                else => menu.shaderLabel(),
+                7 => menu.shaderLabel(),
+                else => menu.preferences.controls.label(),
             };
             context.text(val, val_x, y, font_sz - 1, .sky_blue);
         }

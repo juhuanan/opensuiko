@@ -2,7 +2,7 @@
 const pause = @import("../pause_menu.zig");
 const nav = @import("navigation.zig");
 
-pub const base_row_count: usize = 8;
+pub const base_row_count: usize = 9;
 
 pub fn handle(state: *pause.State, input: pause.Input) pause.Effect {
     if (input.field.cancel or input.menu) {

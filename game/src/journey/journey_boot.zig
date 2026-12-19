@@ -32,6 +32,7 @@ pub const Boot = struct {
     hero_name_override: ?[]u8 = null,
     s2_opening_media: bool = false,
     s2_startup_logo: bool = false,
+    has_gallery_dir: bool = false,
     s1_clear_data: ?clear_data.ParsedClearData = null,
     members: []battle.Member,
     state: engine.State,
@@ -72,7 +73,7 @@ pub const Boot = struct {
     }
 
     pub fn s2StartupLogoRgba(self: *const Boot, io: std.Io) !?[]u8 {
-        if (!self.s2_startup_logo or !self.bundle.s2_retail_start_origin) return null;
+        if (!self.s2_startup_logo) return null;
         var directory = try std.Io.Dir.cwd().openDir(io, self.path, .{});
         defer directory.close(io);
         return try journey_content.loadS2StartupLogoRgba(self.allocator, io, directory);
@@ -111,6 +112,9 @@ pub const Boot = struct {
         state.awaiting_start = true;
         state.setNamingDefault(self.namingDefault());
         state.s2_name_keys = self.titleNameProfile();
+        if (self.has_gallery_dir) {
+            state.applyClearData(clear_data.GalleryUnlocks.allUnlocked(), .full_108_stars);
+        }
         if (self.s2_opening_media) {
             state.s2_opening_media = true;
             state.movie_stage = if (self.s2_startup_logo) .logo else .opening;
@@ -290,10 +294,18 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
     defer content_diagnostic.deinit();
     const path = try allocator.dupe(u8, dir_path);
     errdefer allocator.free(path);
-    _ = package_host.verifyPackage(allocator, init.io, path, check_journey_files, &content_diagnostic) catch |err| {
-        std.log.err("Content package ({s}): {s} -- {s}", .{ content_diagnostic.subject orelse "", content_diagnostic.message orelse @errorName(err), content_diagnostic.hint orelse "" });
-        return err;
-    };
+    const allow_modified = if (init.environ_map.get("OPENSUIKO_ALLOW_MODIFIED")) |v|
+        (v.len > 0 and !std.mem.eql(u8, v, "0"))
+    else
+        false;
+    if (!allow_modified) {
+        _ = package_host.verifyPackage(allocator, init.io, path, check_journey_files, &content_diagnostic) catch |err| {
+            std.log.err("Content package ({s}): {s} -- {s}", .{ content_diagnostic.subject orelse "", content_diagnostic.message orelse @errorName(err), content_diagnostic.hint orelse "" });
+            return err;
+        };
+    } else {
+        std.log.warn("OPENSUIKO_ALLOW_MODIFIED active: bypassing retail SHA-256 package pin (structural checks stay enabled).", .{});
+    }
     var directory = try std.Io.Dir.cwd().openDir(init.io, path, .{});
     defer directory.close(init.io);
     const pc_profile = isPcSeed(allocator, init.io, directory);
@@ -391,7 +403,12 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
     };
     errdefer if (save_path) |save| allocator.free(save);
     if (save_path == null) save_path = defaultSaveDirectory(allocator, init.environ_map, is_s2) catch null;
-    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .s2_startup_logo = s2_startup_logo, .members = members, .state = undefined };
+    const has_gallery_dir = if (directory.openDir(init.io, "gallery", .{})) |gd| blk_gal: {
+        var d = gd;
+        d.close(init.io);
+        break :blk_gal true;
+    } else |_| false;
+    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .s2_startup_logo = s2_startup_logo, .has_gallery_dir = has_gallery_dir, .members = members, .state = undefined };
     result.state = try result.newState();
     return result;
 }
