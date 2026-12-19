@@ -88,6 +88,7 @@ pub const Resources = struct {
     s2_actor_effect_atlas: ?rl.Texture2D = null,
     dice_atlas: ?rl.Texture2D = null,
     duel_atlas: ?rl.Texture2D = null,
+    s2_duel_sprites: ?rl.Texture2D = null,
     crossing_atlas: ?rl.Texture2D = null,
     crossing_view: ?*world_view.State = null,
     dice_portraits: ?rl.Texture2D = null,
@@ -186,6 +187,9 @@ pub const Resources = struct {
             null;
         errdefer if (duel_atlas) |texture| rl.unloadTexture(texture);
 
+        const s2_duel_sprites = raylib_app.loadPointTexture(allocator, path, "duel/duel_fighters_contact.png") catch null;
+        errdefer if (s2_duel_sprites) |texture| rl.unloadTexture(texture);
+
         const crossing_atlas = if (boot_state.bundle.crossing_art) |model|
             try raylib_app.loadPointTexture(allocator, path, model.atlas)
         else
@@ -271,6 +275,7 @@ pub const Resources = struct {
             .s2_actor_effect_atlas = s2_actor_effect_atlas,
             .dice_atlas = dice_atlas,
             .duel_atlas = duel_atlas,
+            .s2_duel_sprites = s2_duel_sprites,
             .crossing_atlas = crossing_atlas,
             .crossing_view = crossing_view,
             .dice_portraits = dice_portraits,
@@ -315,6 +320,7 @@ pub const Resources = struct {
         if (self.dice_portraits) |texture| rl.unloadTexture(texture);
         if (self.crossing_view) |view| self.allocator.destroy(view);
         if (self.crossing_atlas) |texture| rl.unloadTexture(texture);
+        if (self.s2_duel_sprites) |texture| rl.unloadTexture(texture);
         if (self.duel_atlas) |texture| rl.unloadTexture(texture);
         if (self.dice_atlas) |texture| rl.unloadTexture(texture);
         if (self.field_font) |texture| rl.unloadTexture(texture);

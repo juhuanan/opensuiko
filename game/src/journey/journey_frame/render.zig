@@ -646,13 +646,45 @@ fn drawDuelScene(self: *Presentation, context: *const ui.Context, boot_state: *c
     if (duel_scene) |scene| {
         drawDuelStage(context, scene, res.duel_atlas.?, active.state, state.elapsed_ticks);
     } else if (active.state.s2_program != null) {
-        if (!self.cached_duel_valid) {
-            self.cached_duel_left = findS2PortraitRect(state, left_name, true);
-            self.cached_duel_right = findS2PortraitRect(state, right_name, false);
-            self.cached_duel_valid = true;
+        if (res.s2_duel_sprites) |sheet| {
+            // Dramatic sky + ground duel arena with real decoded CDROM/260_IKKI/IDAT_*.BIN fighter sprites.
+            context.window(12, 48, 616, 154);
+            rl.drawRectangleGradientV(16, 52, 608, 102, .{ .r = 28, .g = 44, .b = 84, .a = 255 }, .{ .r = 126, .g = 86, .b = 62, .a = 255 });
+            rl.drawRectangle(16, 154, 608, 44, .{ .r = 56, .g = 50, .b = 44, .a = 255 });
+            rl.drawLine(16, 154, 624, 154, .{ .r = 204, .g = 172, .b = 110, .a = 200 });
+
+            const duel_col: usize = @as(usize, active.state.s2_program.?.selector) % 7;
+            const cell_w: f32 = 96;
+            const cell_h: f32 = 112;
+            const lunge: f32 = if (active.state.current_exchange != null) 34.0 else 0.0;
+            const bob: f32 = @as(f32, @floatFromInt(@as(i32, @intCast((state.elapsed_ticks / 16) % 2)))) * 2.0;
+
+            const left_src = rl.Rectangle{ .x = @as(f32, @floatFromInt(duel_col)) * cell_w, .y = 0, .width = cell_w, .height = cell_h };
+            const right_src = rl.Rectangle{ .x = @as(f32, @floatFromInt(duel_col)) * cell_w, .y = cell_h, .width = -cell_w, .height = cell_h };
+            rl.drawTexturePro(sheet, left_src, .{ .x = 132 + lunge, .y = 76 + bob, .width = 108, .height = 120 }, .{ .x = 0, .y = 0 }, 0, .white);
+            rl.drawTexturePro(sheet, right_src, .{ .x = 400 - lunge, .y = 76 - bob, .width = 108, .height = 120 }, .{ .x = 0, .y = 0 }, 0, .white);
+
+            // Fighter HP gauges
+            for (0..2) |side| {
+                const f = active.state.fighters[side];
+                const gx: i32 = if (side == 0) 26 else 414;
+                const nm = if (side == 0) left_name else right_name;
+                context.text(nm, gx, 58, 14, if (side == 0) .gold else .ray_white);
+                const max_hp = @max(f.maximum_hp, 1);
+                const fill: i32 = @intCast(@divTrunc(@max(f.hp, 0) * 196, max_hp));
+                rl.drawRectangle(gx, 76, 196, 10, .dark_gray);
+                rl.drawRectangle(gx, 76, fill, 10, if (side == 0) .sky_blue else .orange);
+                context.numberText("{d}/{d}", .{ @max(f.hp, 0), f.maximum_hp }, gx, 90, 12, .light_gray);
+            }
+        } else {
+            if (!self.cached_duel_valid) {
+                self.cached_duel_left = findS2PortraitRect(state, left_name, true);
+                self.cached_duel_right = findS2PortraitRect(state, right_name, false);
+                self.cached_duel_valid = true;
+            }
+            drawDuelFighterCard(context, 12, 48, 304, 154, left_name, active.state.fighters[0], res.atlas, self.cached_duel_left, true);
+            drawDuelFighterCard(context, 324, 48, 304, 154, right_name, active.state.fighters[1], res.atlas, self.cached_duel_right, false);
         }
-        drawDuelFighterCard(context, 12, 48, 304, 154, left_name, active.state.fighters[0], res.atlas, self.cached_duel_left, true);
-        drawDuelFighterCard(context, 324, 48, 304, 154, right_name, active.state.fighters[1], res.atlas, self.cached_duel_right, false);
     } else {
         const left_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "pahn_teo")) "portrait_006_pahn" else "portrait_008_hero";
         const right_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "shu_kwanda")) "portrait_025_kwanda" else "portrait_110_teo";
@@ -685,34 +717,68 @@ fn drawDuelScene(self: *Presentation, context: *const ui.Context, boot_state: *c
 
 fn drawS2WarScene(context: *const ui.Context, session: *const journey.war.s2.Session) void {
     context.window(12, 6, 616, 38);
-    context.numberText("S2 Tactical War #{d}   Turn {d}   Allies {d} vs Enemies {d}", .{
+    const phase_tag: []const u8 = switch (session.phase) {
+        .command => "Orders",
+        .unit_select => "Select Unit",
+        .unit_move => "Move Unit",
+        .unit_action => "Unit Action",
+        .result => "Result",
+    };
+    context.numberText("S2 Tactical War #{d}  Turn {d}  [{s}]  Allies {d} vs Enemies {d}", .{
         session.selector,
         session.turn,
+        phase_tag,
         session.activeCount(0),
         session.activeCount(1),
-    }, 24, 16, 15, .gold);
+    }, 22, 16, 14, .gold);
 
     context.window(12, 48, 616, 224);
-    for (0..12) |gy| {
-        for (0..15) |gx| {
+    for (0..journey.war.s2.Session.grid_h) |gy| {
+        for (0..journey.war.s2.Session.grid_w) |gx| {
             const tx = 30 + @as(i32, @intCast(gx)) * 38;
             const ty = 58 + @as(i32, @intCast(gy)) * 17;
-            const even = ((gx + gy) & 1) == 0;
-            rl.drawRectangle(tx, ty, 37, 16, if (even) .{ .r = 34, .g = 62, .b = 42, .a = 255 } else .{ .r = 38, .g = 68, .b = 46, .a = 255 });
-            rl.drawRectangleLines(tx, ty, 37, 16, .{ .r = 50, .g = 80, .b = 56, .a = 255 });
+            const ter = session.terrainAt(@intCast(gx), @intCast(gy));
+            const base_col: rl.Color = switch (ter) {
+                .plains => if (((gx + gy) & 1) == 0) .{ .r = 46, .g = 86, .b = 52, .a = 255 } else .{ .r = 52, .g = 92, .b = 58, .a = 255 },
+                .forest => .{ .r = 22, .g = 62, .b = 34, .a = 255 },
+                .hill => .{ .r = 112, .g = 92, .b = 56, .a = 255 },
+                .fortress => .{ .r = 92, .g = 96, .b = 110, .a = 255 },
+                .river => .{ .r = 32, .g = 76, .b = 138, .a = 255 },
+                .bridge => .{ .r = 128, .g = 92, .b = 54, .a = 255 },
+            };
+            rl.drawRectangle(tx, ty, 37, 16, base_col);
+            if (ter == .forest) {
+                rl.drawCircle(tx + 10, ty + 8, 4, .{ .r = 14, .g = 46, .b = 22, .a = 255 });
+                rl.drawCircle(tx + 26, ty + 7, 4, .{ .r = 16, .g = 50, .b = 24, .a = 255 });
+            } else if (ter == .fortress) {
+                rl.drawRectangleLines(tx + 3, ty + 2, 31, 12, .{ .r = 190, .g = 196, .b = 210, .a = 220 });
+            }
+            if (session.phase == .unit_move) {
+                if (session.selected_unit) |sel_idx| {
+                    if (session.canReachTile(sel_idx, @intCast(gx), @intCast(gy))) {
+                        rl.drawRectangle(tx + 1, ty + 1, 35, 14, .{ .r = 65, .g = 175, .b = 255, .a = 105 });
+                    }
+                }
+            }
+            rl.drawRectangleLines(tx, ty, 37, 16, .{ .r = 40, .g = 68, .b = 48, .a = 190 });
         }
     }
+
     for (0..2) |side| {
         for (session.units[side], 0..) |u, idx| {
             if (!u.active) continue;
             const px = 31 + @min(@as(i32, 14), @as(i32, u.x)) * 38;
             const py = 59 + @min(@as(i32, 11), @as(i32, u.y)) * 17;
-            const fill: rl.Color = if (side == 0) .{ .r = 45, .g = 110, .b = 210, .a = 255 } else .{ .r = 195, .g = 55, .b = 55, .a = 255 };
+            const fill: rl.Color = if (side == 0)
+                (if (u.acted) .{ .r = 46, .g = 68, .b = 110, .a = 255 } else .{ .r = 45, .g = 114, .b = 220, .a = 255 })
+            else
+                .{ .r = 195, .g = 55, .b = 55, .a = 255 };
             rl.drawRectangle(px, py, 35, 14, fill);
-            rl.drawRectangleLines(px, py, 35, 14, if (idx == 0) .gold else .light_gray);
+            const is_selected = side == 0 and session.selected_unit != null and session.selected_unit.? == idx;
+            rl.drawRectangleLines(px, py, 35, 14, if (is_selected or idx == 0) .gold else .light_gray);
             const raw_name = u.name();
-            const short_name = raw_name[0..@min(raw_name.len, 5)];
-            context.text(short_name, px + 2, py + 1, 9, .ray_white);
+            const short_name = raw_name[0..@min(raw_name.len, 4)];
+            context.numberText("{s}", .{short_name}, px + 2, py + 1, 9, .ray_white);
             const max_hp = @max(@as(i16, 1), u.max_hp);
             const bar_w: i32 = @intCast(@divTrunc(@max(@as(i32, 0), @as(i32, u.hp)) * 33, @as(i32, max_hp)));
             rl.drawRectangle(px + 1, py + 11, 33, 2, .dark_gray);
@@ -720,40 +786,69 @@ fn drawS2WarScene(context: *const ui.Context, session: *const journey.war.s2.Ses
         }
     }
 
+    // Golden tactical cursor reticle during grid selection/movement.
+    if (session.phase == .unit_select or session.phase == .unit_move or session.phase == .unit_action) {
+        const cx = 30 + @as(i32, session.cursor_x) * 38;
+        const cy = 58 + @as(i32, session.cursor_y) * 17;
+        rl.drawRectangleLines(cx - 1, cy - 1, 39, 18, .gold);
+        rl.drawRectangleLines(cx, cy, 37, 16, .ray_white);
+    }
+
     context.window(12, 278, 616, 52);
-    context.text(session.summary(), 24, 296, 15, .ray_white);
+    context.text(session.summary(), 24, 296, 14, .ray_white);
 
     context.window(12, 336, 616, 132);
-    const cmds = [_][]const u8{ "Advance", "Hold", "Charge", "Retreat" };
-    for (cmds, 0..) |label, idx| {
-        const selected = session.command_index == idx;
-        const row_y = 348 + @as(i32, @intCast(idx)) * 28;
-        if (selected) context.selection(22, row_y - 4, 210, 24);
-        context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, 30, row_y, 16, if (selected) .gold else .ray_white);
+    if (session.phase == .unit_action) {
+        const sel_u = if (session.selected_unit) |si| session.units[0][si] else journey.war.s2.Session.Unit{};
+        const act_cmds = [_][]const u8{ "Attack", sel_u.skill.label(), "Hold (+3 DEF)", "End Phase" };
+        for (act_cmds, 0..) |label, idx| {
+            const selected = session.unit_action_index == idx;
+            const row_y = 348 + @as(i32, @intCast(idx)) * 28;
+            if (selected) context.selection(22, row_y - 4, 210, 24);
+            context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, 30, row_y, 15, if (selected) .gold else .ray_white);
+        }
+    } else {
+        const cmds = [_][]const u8{ "Advance Army", "Tactical Grid", "War Skill Surge", "Retreat" };
+        for (cmds, 0..) |label, idx| {
+            const selected = session.phase == .command and session.command_index == idx;
+            const row_y = 348 + @as(i32, @intCast(idx)) * 28;
+            if (selected) context.selection(22, row_y - 4, 210, 24);
+            context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, 30, row_y, 15, if (selected) .gold else .ray_white);
+        }
     }
+
     if (session.phase == .result) {
         const won = session.outcome == .side0_victory;
         context.panel(290, 364, 320, 64);
         context.text(if (won) "War Battle Victory!\nPress Z or Enter to continue." else "War Battle Defeat.\nPress Z or Enter to continue.", 306, 380, 15, .gold);
     } else {
         context.panel(244, 344, 372, 116);
-        context.text("Allied", 254, 350, 12, .sky_blue);
-        context.text("Enemy", 434, 350, 12, .orange);
-        var a_row: usize = 0;
-        for (session.units[0]) |u| {
-            if (!u.active or a_row >= 4) continue;
-            const ry: i32 = 368 + @as(i32, @intCast(a_row)) * 22;
-            const nm = u.name();
-            context.numberText("{s} {d}/{d} A{d}", .{ nm[0..@min(nm.len, 8)], u.hp, u.max_hp, u.attack }, 254, ry, 11, .ray_white);
-            a_row += 1;
-        }
-        var e_row: usize = 0;
-        for (session.units[1]) |u| {
-            if (!u.active or e_row >= 4) continue;
-            const ry: i32 = 368 + @as(i32, @intCast(e_row)) * 22;
-            const nm = u.name();
-            context.numberText("{s} {d}/{d} A{d}", .{ nm[0..@min(nm.len, 8)], u.hp, u.max_hp, u.attack }, 434, ry, 11, .ray_white);
-            e_row += 1;
+        const hovered_ter = session.terrainAt(session.cursor_x, session.cursor_y);
+        context.numberText("Tile ({d},{d}): {s}", .{ session.cursor_x, session.cursor_y, hovered_ter.label() }, 254, 350, 12, .gold);
+        if (session.unitAt(0, session.cursor_x, session.cursor_y)) |ai| {
+            const u = session.units[0][ai];
+            context.numberText("Allied {s} [{s}] HP {d}/{d} ATK {d} DEF {d}", .{ u.name(), u.unit_class.shortTag(), u.hp, u.max_hp, u.attack, u.defense }, 254, 372, 12, .sky_blue);
+            context.numberText("Skill: {s} ({d} left)  MV:{d} RNG:{d}", .{ u.skill.label(), u.skill_uses, u.unit_class.moveRange(), u.unit_class.attackRange() }, 254, 392, 12, .ray_white);
+        } else if (session.unitAt(1, session.cursor_x, session.cursor_y)) |ei| {
+            const u = session.units[1][ei];
+            context.numberText("Enemy {s} [{s}] HP {d}/{d} ATK {d} DEF {d}", .{ u.name(), u.unit_class.shortTag(), u.hp, u.max_hp, u.attack, u.defense }, 254, 372, 12, .orange);
+            context.numberText("MV:{d} RNG:{d}  Skill: {s}", .{ u.unit_class.moveRange(), u.unit_class.attackRange(), u.skill.label() }, 254, 392, 12, .ray_white);
+        } else {
+            context.text("Left/Right: Grid   Z/Enter: Command   X: Back", 254, 374, 12, .light_gray);
+            var a_row: usize = 0;
+            for (session.units[0]) |u| {
+                if (!u.active or a_row >= 3) continue;
+                const ry: i32 = 396 + @as(i32, @intCast(a_row)) * 18;
+                context.numberText("{s}[{s}] {d}/{d}", .{ u.name()[0..@min(u.name().len, 7)], u.unit_class.shortTag(), u.hp, u.max_hp }, 254, ry, 11, .sky_blue);
+                a_row += 1;
+            }
+            var e_row: usize = 0;
+            for (session.units[1]) |u| {
+                if (!u.active or e_row >= 3) continue;
+                const ry: i32 = 396 + @as(i32, @intCast(e_row)) * 18;
+                context.numberText("{s}[{s}] {d}/{d}", .{ u.name()[0..@min(u.name().len, 7)], u.unit_class.shortTag(), u.hp, u.max_hp }, 440, ry, 11, .orange);
+                e_row += 1;
+            }
         }
     }
 }
