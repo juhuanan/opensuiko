@@ -395,6 +395,12 @@ pub const State = struct {
     };
 
     pub fn init(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, members: []battle.Member, start: Start) !State {
+        var out: State = undefined;
+        try out.initInPlace(package, data, content, rules, inn, members, start);
+        return out;
+    }
+
+    pub fn initInPlace(self: *State, package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, members: []battle.Member, start: Start) !void {
         if (members.len != battle.Party.roster_capacity) return error.InvalidParty;
         try package.validate();
         try data.validate(package, content);
@@ -416,7 +422,15 @@ pub const State = struct {
             },
         };
         var staged: [6]battle.Member = undefined;
-        var combat = try battle.State.init(initial, rules, staged[0..count], battle.trial_seed);
+        self.* = .{
+            .package = package,
+            .data = data,
+            .field_state = undefined,
+            .combat = try battle.State.init(initial, rules, staged[0..count], battle.trial_seed),
+            .route = initialRoute(package),
+            .episode_objectives = start == .episode,
+        };
+        const combat = &self.combat;
         switch (start) {
             .episode => {
                 if (data.recruitment) |definition| try definition.validate(combat.content.characterRules());
@@ -462,13 +476,13 @@ pub const State = struct {
                 }
             },
         }
-        var world = field.State.init(package, combat.progress);
-        if (package.roomIndex(inn.room) != null) try world.configureInn(package, inn);
-        world.item_rules = rules;
+        self.field_state = field.State.init(package, combat.progress);
+        if (package.roomIndex(inn.room) != null) try self.field_state.configureInn(package, inn);
+        self.field_state.item_rules = rules;
         @memcpy(members[0..count], staged[0..count]);
         combat.progress.party = .selectInitial(members, count);
-        world.progress = combat.progress;
-        return .{ .package = package, .data = data, .field_state = world, .combat = combat, .route = initialRoute(package), .episode_objectives = start == .episode, .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
+        self.field_state.progress = combat.progress;
+        self.field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, self.field_state.progress.story.scenario);
     }
 
     /// Combat owns persistent progress. Field state mirrors it between transactions.

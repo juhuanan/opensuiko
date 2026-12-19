@@ -753,17 +753,15 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
             };
             return .none;
         },
-        .dice => {
-            state.menu.notify("Tai Ho's Chinchirorin: roll 4-5-6 to win triple potch.");
-            return .none;
-        },
-        .cook_off, .dance, .fishing, .whack_a_mole, .rope_climb => {
+        .dice, .cook_off, .dance, .fishing, .whack_a_mole, .rope_climb, .richmond_detective => {
             const kind: journey.s2_minigames.Kind = switch (svc.kind) {
+                .dice => .chinchirorin,
                 .cook_off => .cook_off,
                 .dance => .dance,
                 .fishing => .fishing,
                 .whack_a_mole => .whack_a_mole,
                 .rope_climb => .rope_climb,
+                .richmond_detective => .richmond_detective,
                 else => unreachable,
             };
             const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)) ^ @as(u32, svc.id));

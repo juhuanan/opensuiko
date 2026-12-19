@@ -49,7 +49,7 @@ fn actionText(state: battle.State, member: usize, action: battle.Action, buffer:
     var target_buffer: [96]u8 = undefined;
     return switch (action) {
         .attack => |target| formatLabel(buffer, "Attack > {s}", .{fighterLabel(&state, target + state.partyCount(), &target_buffer)}, "Attack"),
-        .rune_attack => |target| formatLabel(buffer, "{s} > {s}", .{ if (state.rune(member)) |rune| rune.name else "Rune", fighterLabel(&state, target + state.partyCount(), &target_buffer) }, "Rune"),
+        .rune_attack => |target| formatLabel(buffer, "{s} > {s}", .{ if (state.primaryOrSlotRune(member)) |rune| rune.name else "Rune", fighterLabel(&state, target + state.partyCount(), &target_buffer) }, "Rune"),
         .defend => "Defend",
         .item => |item| formatLabel(buffer, "{s} > {s}", .{ item.id.name(), if (state.rules.consumable(item.id).?.partyWide()) "All allies" else state.name(item.target) }, item.id.name()),
         .spell => |cast| blk: {
@@ -84,7 +84,11 @@ pub fn draftActionText(state: battle.State, buffer: *[256]u8) []const u8 {
             break :blk formatLabel(buffer, "{s} - {d} uses", .{ selected.name(), selected.uses }, selected.name());
         },
         .item_target => actionText(state, state.actor, .{ .item = .{ .slot = state.item_slot, .target = state.selection, .id = state.progress.party.at(state.actor).inventory.slots[state.item_slot].?.id } }, buffer),
-        .spell => state.rune(state.actor).?.spell_names[state.selection],
+        .spell => blk: {
+            const smenu = state.spellMenu(state.actor);
+            if (smenu.len == 0) break :blk "Spell";
+            break :blk smenu.items[@min(state.selection, smenu.len - 1)].name;
+        },
         .spell_target => actionText(state, state.actor, .{ .spell = .{ .index = state.spell_slot, .target = state.selection } }, buffer),
         else => "",
     };
@@ -593,7 +597,7 @@ fn drawResolvingOverlay(context: *const ui.Context, state: battle.State) void {
         return;
     }
     switch (effect.kind) {
-        .attack => context.numberText("{s}: {s} > {s} - {d} HP", .{ state.name(effect.actor), if (effect.rune_attack) state.rune(effect.actor).?.name else if (effect.followup_from != null) "Double-beat" else if (effect.enemy_special and state.enemy(effect.actor - state.partyCount()).action_policy == .ant_double_strike) "Double strike" else if (effect.critical) "Critical" else "Attack", target, effect.amount }, 16, 462, 14, .ray_white),
+        .attack => context.numberText("{s}: {s} > {s} - {d} HP", .{ state.name(effect.actor), if (effect.rune_attack) (if (state.primaryOrSlotRune(effect.actor)) |r| r.name else "Rune") else if (effect.followup_from != null) "Double-beat" else if (effect.enemy_special and state.enemy(effect.actor - state.partyCount()).action_policy == .ant_double_strike) "Double strike" else if (effect.critical) "Critical" else "Attack", target, effect.amount }, 16, 462, 14, .ray_white),
         .miss => context.numberText("{s}'s attack on {s} missed.", .{ state.name(effect.actor), target }, 16, 462, 14, .ray_white),
         .defend => context.numberText("{s} defends.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
         .item => context.numberText("{s} uses {s} on {s}.", .{ state.name(effect.actor), effect.item_id.name(), state.name(effect.target) }, 16, 462, 14, .green),
@@ -725,7 +729,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             }
         },
         .target, .unite_target, .rune_target => {
-            const heading = if (state.phase == .unite_target) state.uniteName(state.actor) else if (state.phase == .rune_target) state.rune(state.actor).?.name else "Attack target";
+            const heading = if (state.phase == .unite_target) state.uniteName(state.actor) else if (state.phase == .rune_target) (if (state.primaryOrSlotRune(state.actor)) |r| r.name else "Rune") else "Attack target";
             drawTargetList(context, &state, heading);
             if (state.phase == .unite_target and state.integration != null) context.text("Left/right: Unite   Up/down: target", command_x, 454, 10, .light_gray);
         },
@@ -745,15 +749,29 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             break :blk drawTargetList(context, &state, context.label(.item, @tagName(chosen.id), chosen.name()));
         },
         .spell => {
-            const owned = state.rune(state.actor).?;
-            context.numberText("{s}  {s} {d}", .{ context.label(.rune, owned.id, owned.name), context.label(.menu, "MGC", "MGC"), state.stats(state.actor).magic }, command_x, 339, 15, .gold);
-            for (owned.spell_names, owned.spells, 0..) |name, slot, i| {
-                const color: rl.Color = if (slot == null or !state.canSelectSpell(slot.?)) .gray else if (state.selection == i) .gold else .ray_white;
-                context.numberText("{s}T{d} {s}  {d}/{d}", .{ if (state.selection == i) "> " else "  ", i + 1, name, state.progress.party.at(state.actor).rune_charges[i], state.progress.party.at(state.actor).max_rune_charges[i] }, command_x, 362 + @as(i32, @intCast(i)) * 20, 13, color);
+            const smenu = state.spellMenu(state.actor);
+            if (smenu.len == 0) {
+                context.text("No spells available.", command_x, 362, 13, .light_gray);
+            } else {
+                const sel = @min(state.selection, smenu.len - 1);
+                const heading_name = if (smenu.multi_slot) smenu.heading_rune_name else context.label(.rune, smenu.heading_rune_id, smenu.heading_rune_name);
+                context.numberText("{s}  {s} {d}", .{ heading_name, context.label(.menu, "MGC", "MGC"), state.stats(state.actor).magic }, command_x, 339, 15, .gold);
+                const page_start: usize = if (sel >= 4) sel - 3 else 0;
+                const page_end: usize = @min(smenu.len, page_start + 4);
+                for (smenu.items[page_start..page_end], page_start..) |entry, idx| {
+                    const row = idx - page_start;
+                    const color: rl.Color = if (entry.spell == null or !state.canSelectSpell(entry.spell.?)) .gray else if (sel == idx) .gold else .ray_white;
+                    const member = state.progress.party.at(state.actor);
+                    if (entry.slot_tag.len > 0) {
+                        context.numberText("{s}[{s}] T{d} {s} {d}/{d}", .{ if (sel == idx) "> " else "  ", entry.slot_tag, @as(u8, entry.tier) + 1, entry.name, member.rune_charges[entry.tier], member.max_rune_charges[entry.tier] }, command_x, 362 + @as(i32, @intCast(row)) * 20, 12, color);
+                    } else {
+                        context.numberText("{s}T{d} {s}  {d}/{d}", .{ if (sel == idx) "> " else "  ", @as(u8, entry.tier) + 1, entry.name, member.rune_charges[entry.tier], member.max_rune_charges[entry.tier] }, command_x, 362 + @as(i32, @intCast(row)) * 20, 13, color);
+                    }
+                }
+                if (smenu.items[sel].spell) |spell| {
+                    if (!state.canCast(state.actor, spell)) context.text("Spell unavailable.", command_x, 447, 12, .light_gray) else if (!state.canSelectSpell(spell)) context.text("No valid target.", command_x, 447, 12, .light_gray);
+                } else context.text("Spell unavailable.", command_x, 447, 12, .light_gray);
             }
-            if (owned.spells[state.selection]) |spell| {
-                if (!state.canCast(state.actor, spell)) context.text("Spell unavailable.", command_x, 447, 12, .light_gray) else if (!state.canSelectSpell(spell)) context.text("No valid target.", command_x, 447, 12, .light_gray);
-            } else context.text("Spell unavailable.", command_x, 447, 12, .light_gray);
         },
         .spell_target => {
             const spell = state.content.systems.?.spells[state.spell_slot];

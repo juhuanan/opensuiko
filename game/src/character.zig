@@ -148,7 +148,7 @@ pub const CharacterExtra = struct {
 
     pub fn matches(self: CharacterExtra, member_id: []const u8) bool {
         if (self.member_id.len != 0) return std.mem.eql(u8, self.member_id, member_id);
-        return self.weapon_element == .none and std.mem.allEqual(u8, &self.weapon_fragments, 0) and
+        return self.weapon_element == .none and self.s2_weapon_rune == .none and std.mem.allEqual(u8, &self.weapon_fragments, 0) and
             std.mem.allEqual(bool, &self.locked_equipment, false);
     }
 

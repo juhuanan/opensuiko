@@ -67,6 +67,140 @@ pub fn detachRune(self: *State, member: usize) !void {
     try rules.detachRune(&owned_member);
     self.setOwnedMember(member, owned_member);
 }
+pub const SpellMenuEntry = struct {
+    rune_id: []const u8,
+    rune_name: []const u8,
+    slot_tag: []const u8,
+    tier: u2,
+    name: []const u8,
+    spell: ?usize,
+};
+
+pub const SpellMenu = struct {
+    heading_rune_id: []const u8 = "",
+    heading_rune_name: []const u8 = "Rune",
+    multi_slot: bool = false,
+    items: [12]SpellMenuEntry = undefined,
+    len: usize = 0,
+
+    pub fn slice(self: *const SpellMenu) []const SpellMenuEntry {
+        return self.items[0..self.len];
+    }
+
+    pub fn findSpell(self: *const SpellMenu, spell_idx: usize) ?usize {
+        for (self.items[0..self.len], 0..) |entry, i| {
+            if (entry.spell != null and entry.spell.? == spell_idx) return i;
+        }
+        return null;
+    }
+};
+
+/// Returns the character's primary `.rune` or falls back to any equipped S2 rune
+/// slot (`.right_hand`, `.left_hand`, `.head`) so battle & field menus never
+/// panic when an S2 fighter holds a rune only in a secondary slot.
+pub fn primaryOrSlotRune(self: *const State, member: usize) ?systems.Rune {
+    if (member >= self.partyCount()) return null;
+    if (self.rune(member)) |owned| return owned;
+    const order = [_]@import("character").RuneSlot{ .right_hand, .left_hand, .head };
+    for (order) |slot| {
+        if (self.runeAtSlot(member, slot)) |owned| return owned;
+    }
+    return null;
+}
+
+/// Builds a unified spell list across primary + S2 3-slot runes (`.right_hand`,
+/// `.left_hand`, `.head`). Preserves the exact 4-row S1 layout when only one
+/// rune is equipped, and exposes all spells across multiple S2 slots cleanly.
+pub fn spellMenu(self: *const State, member: usize) SpellMenu {
+    var out: SpellMenu = .{};
+    const rules = self.content.systems orelse return out;
+    if (member >= self.partyCount()) return out;
+    const ch = self.characterAt(member);
+
+    const SlotSource = struct { idx: usize, rune: systems.Rune, tag: []const u8 };
+    var sources: [4]SlotSource = undefined;
+    var src_len: usize = 0;
+
+    if (ch.rune) |idx| {
+        if (self.rune(member)) |r| {
+            sources[src_len] = .{ .idx = idx, .rune = r, .tag = "RH" };
+            src_len += 1;
+        }
+    }
+    const slot_specs = [_]struct { slot: @import("character").RuneSlot, tag: []const u8 }{
+        .{ .slot = .right_hand, .tag = "RH" },
+        .{ .slot = .left_hand, .tag = "LH" },
+        .{ .slot = .head, .tag = "HD" },
+    };
+    for (slot_specs) |sp| {
+        const idx = ch.rune_slots.slot(sp.slot) orelse continue;
+        if (idx >= rules.runes.len) continue;
+        var dup = false;
+        for (sources[0..src_len]) |existing| {
+            if (existing.idx == idx) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        sources[src_len] = .{ .idx = idx, .rune = rules.runes[idx], .tag = sp.tag };
+        src_len += 1;
+    }
+    if (src_len == 0) return out;
+
+    if (src_len == 1) {
+        const only = sources[0].rune;
+        out.heading_rune_id = only.id;
+        out.heading_rune_name = only.name;
+        for (only.spell_names, only.spells, 0..) |sname, maybe_sp, tier| {
+            out.items[out.len] = .{
+                .rune_id = only.id,
+                .rune_name = only.name,
+                .slot_tag = "",
+                .tier = @intCast(tier),
+                .name = sname,
+                .spell = maybe_sp,
+            };
+            out.len += 1;
+        }
+        return out;
+    }
+
+    out.multi_slot = true;
+    out.heading_rune_id = sources[0].rune.id;
+    out.heading_rune_name = "Runes";
+    for (sources[0..src_len]) |src| {
+        for (src.rune.spell_names, src.rune.spells, 0..) |sname, maybe_sp, tier| {
+            if (maybe_sp == null) continue;
+            if (out.len >= out.items.len) break;
+            out.items[out.len] = .{
+                .rune_id = src.rune.id,
+                .rune_name = src.rune.name,
+                .slot_tag = src.tag,
+                .tier = @intCast(tier),
+                .name = sname,
+                .spell = maybe_sp,
+            };
+            out.len += 1;
+        }
+    }
+    if (out.len == 0) {
+        const first = sources[0].rune;
+        for (first.spell_names, first.spells, 0..) |sname, maybe_sp, tier| {
+            out.items[out.len] = .{
+                .rune_id = first.id,
+                .rune_name = first.name,
+                .slot_tag = sources[0].tag,
+                .tier = @intCast(tier),
+                .name = sname,
+                .spell = maybe_sp,
+            };
+            out.len += 1;
+        }
+    }
+    return out;
+}
+
 pub fn runeAtSlot(self: *const State, member: usize, slot: @import("character").RuneSlot) ?systems.Rune {
     const rules = self.content.systems orelse return null;
     if (member >= self.partyCount()) return null;
@@ -97,7 +231,11 @@ pub fn detachRuneSlot(self: *State, member: usize, slot: @import("character").Ru
 
 pub fn setS2WeaponRune(self: *State, member: usize, wr: @import("character").S2WeaponRune) void {
     if (member >= self.partyCount()) return;
-    self.characterMut(member).extra.s2_weapon_rune = wr;
+    const ch = self.characterMut(member);
+    if (ch.extra.member_id.len == 0 and wr != .none) {
+        ch.extra.member_id = self.progress.party.at(member).id;
+    }
+    ch.extra.s2_weapon_rune = wr;
 }
 
 pub fn hasS2WeaponRune(self: *const State, member: usize, wr: @import("character").S2WeaponRune) bool {

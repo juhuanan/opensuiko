@@ -3,6 +3,7 @@ const field = @import("field");
 const battle = @import("battle");
 const journey = @import("journey");
 const pause = @import("pause_menu");
+const zon = @import("zon_load");
 const allocator = std.testing.allocator;
 const equal = std.testing.expectEqual;
 const expect = std.testing.expect;
@@ -524,4 +525,85 @@ test "save counter persists with wrapping and rejects a forged older save" {
     try std.testing.expectError(error.UnsupportedSaveVersion, snapshot.validate(state));
     snapshot.story.scenario.?.save_counter = 0;
     try std.testing.expectError(error.UnsupportedSaveVersion, snapshot.validate(state));
+}
+
+test "S2 3-slot runes cast spells without primary rune panic and s2_weapon_rune persists in saves" {
+    const fixtures = try Fixtures.init();
+    defer fixtures.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try fixtures.session(&members);
+    state.bind();
+
+    // 1. Equip a castable spell-bearing rune ONLY on .head (primary character.rune == null),
+    //    plus a second rune on .left_hand to verify multi-slot S2 spell menus.
+    const rules = state.combat.content.systems orelse return error.SkipZigTest;
+    state.combat.progress.party.at(0).max_rune_charges = .{ 5, 4, 3, 2 };
+    state.combat.progress.party.at(0).rune_charges = .{ 5, 4, 3, 2 };
+    var spell_rune_idx: ?usize = null;
+    var second_rune_idx: ?usize = null;
+    for (rules.runes, 0..) |r, ri| {
+        for (r.spells) |maybe_sp| if (maybe_sp) |sp| {
+            const k = rules.spells[sp].kind;
+            if (spell_rune_idx == null and (k == .heal or k == .cure or k == .revive)) {
+                spell_rune_idx = ri;
+            } else if (second_rune_idx == null and spell_rune_idx != ri) {
+                second_rune_idx = ri;
+            }
+        };
+    }
+    const r_idx = spell_rune_idx orelse return error.SkipZigTest;
+    state.combat.characterMut(0).rune = null;
+    state.combat.characterMut(0).rune_slots = .{};
+    try state.combat.attachRuneSlot(0, .head, r_idx);
+    try expect(state.combat.rune(0) == null);
+    try expect(state.combat.primaryOrSlotRune(0) != null);
+    try expect(state.combat.hasMagic(0));
+    const smenu_single = state.combat.spellMenu(0);
+    try expect(smenu_single.len == 4);
+    if (second_rune_idx) |r2| {
+        try state.combat.attachRuneSlot(0, .left_hand, r2);
+        const smenu_multi = state.combat.spellMenu(0);
+        try expect(smenu_multi.multi_slot);
+        try expect(smenu_multi.len >= 2);
+    }
+
+    // Drive battle command -> Rune -> Spell menu -> confirm spell without null unwrap!
+    state.combat.encounter = 0;
+    state.combat.startEncounter();
+    state.combat.phase = .command;
+    state.combat.actor = 0;
+    state.combat.picker.selected = .rune;
+    state.combat.picker.enabled[@backingInt(@TypeOf(state.combat.picker.selected).rune)] = true;
+    state.combat.tick(.{ .confirm = true });
+    try equal(battle.Phase.spell, state.combat.phase);
+    state.combat.tick(.{ .confirm = true });
+    try expect(state.combat.phase == .spell_target or state.combat.actions[0] != null);
+
+    // 2. Persist & restore CharacterExtra.s2_weapon_rune and s2_rune_slots through S2 ZON wire,
+    //    while verifying S1 /43 wire omits all .s2_* fields.
+    state.mode = .field;
+    state.combat.refillMagic(0);
+    state.combat.setS2WeaponRune(0, .fury);
+    try expect(state.combat.hasS2WeaponRune(0, .fury));
+    var snap = try journey.Snapshot.capture(state);
+    // S1 /43 wire must remain strictly free of .s2_* fields.
+    const s1_encoded = try journey.encodeSnapshot(allocator, &snap);
+    defer allocator.free(s1_encoded);
+    try expect(std.mem.indexOf(u8, s1_encoded, ".s2_") == null);
+    // S2 /2 wire preserves both s2_weapon_rune and rune_slots.
+    snap.schema = "suikoden2-journey-save/2";
+    const s2_encoded = try journey.encodeSnapshot(allocator, &snap);
+    defer allocator.free(s2_encoded);
+    try expect(std.mem.indexOf(u8, s2_encoded, ".s2_weapon_rune = .fury") != null);
+    try expect(std.mem.indexOf(u8, s2_encoded, ".rune_slots") != null);
+    const parsed = try zon.parseFromSlice(journey.Snapshot, allocator, s2_encoded, .{ .log_errors = false });
+    defer parsed.deinit();
+    try equal(@TypeOf(parsed.value.extras[0].s2_weapon_rune).fury, parsed.value.extras[0].s2_weapon_rune);
+    try equal(@as(?usize, r_idx), parsed.value.rune_slots.?[0].head);
+    state.combat.setS2WeaponRune(0, .none);
+    try expect(!state.combat.hasS2WeaponRune(0, .fury));
+    var restored = parsed.value;
+    restored.schema = "suikoden-journey-save/43";
+    try restored.apply(&state);
+    try expect(state.combat.hasS2WeaponRune(0, .fury));
 }

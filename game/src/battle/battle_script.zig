@@ -253,9 +253,23 @@ pub const Runner = struct {
             },
             .swap_boss_wave => |cfg| {
                 self.boss_wave = cfg.wave_index;
-                for (0..state.partyCount()) |slot| {
+                const count = state.partyCount();
+                for (0..count) |slot| {
                     const m = state.progress.party.at(slot);
                     m.hp = m.max_hp;
+                    if (@hasField(@TypeOf(m.*), "rune_charges") and @hasField(@TypeOf(m.*), "max_rune_charges")) {
+                        m.rune_charges = m.max_rune_charges;
+                    }
+                    if (@hasField(@TypeOf(m.*), "status")) {
+                        m.status = .healthy;
+                    }
+                }
+                if (@hasField(@TypeOf(state.*), "formation") and count >= 2) {
+                    // Rotate front/back rows for the incoming wave's fresh vanguard.
+                    const half = @min(@as(usize, 3), count / 2);
+                    for (0..half) |i| {
+                        state.formation.swap(i, count - 1 - i);
+                    }
                 }
                 self.active_dialogue = .{ .speaker = cfg.speaker, .text = cfg.announcement };
                 return true;
@@ -313,10 +327,17 @@ pub fn attachS1BossScript(runner: *Runner, encounter_id: []const u8, has_star_dr
     }
 }
 
-/// Attach authentic Suikoden II boss/story battle scripts by room/boss context.
+fn isExactRoom(room_id: []const u8, candidates: []const []const u8) bool {
+    for (candidates) |cand| {
+        if (std.mem.eql(u8, room_id, cand)) return true;
+    }
+    return false;
+}
+
+/// Attach authentic Suikoden II boss/story battle scripts by exact boss room or boss name.
 pub fn attachS2BossScript(runner: *Runner, room_id: []const u8, boss_name: []const u8) void {
     runner.clear();
-    if (std.mem.startsWith(u8, room_id, "va01_")) {
+    if (isExactRoom(room_id, &.{ "va01_0", "va01_room_0" }) or std.mem.indexOf(u8, boss_name, "Rowd") != null) {
         // Opening Highland Camp ambush: Rowd + forced retreat to the cliff on round 2.
         _ = runner.addRule(.{
             .trigger = .battle_start,
@@ -330,7 +351,7 @@ pub fn attachS2BossScript(runner: *Runner, room_id: []const u8, boss_name: []con
             .trigger = .{ .round_start = 2 },
             .action = .{ .end_battle = .escaped },
         });
-    } else if (std.mem.indexOf(u8, boss_name, "Luca") != null or std.mem.startsWith(u8, room_id, "vg")) {
+    } else if (std.mem.indexOf(u8, boss_name, "Luca") != null or isExactRoom(room_id, &.{ "vg01_0", "vg05_0", "vg01_room_0" })) {
         // Iconic 3-Party Luca Blight battle relay (Flik's Squad -> Viktor's Squad -> Riou's Squad).
         _ = runner.addRule(.{
             .trigger = .battle_start,
@@ -352,7 +373,7 @@ pub fn attachS2BossScript(runner: *Runner, room_id: []const u8, boss_name: []con
                 .announcement = "It took hundreds to kill me, but I killed humans by the thousands! (Party 3: Riou's Squad)",
             } },
         });
-    } else if (std.mem.indexOf(u8, boss_name, "Neclord") != null) {
+    } else if (std.mem.indexOf(u8, boss_name, "Neclord") != null or isExactRoom(room_id, &.{ "vi05_0", "vi06_0", "vi05_room_0" })) {
         _ = runner.addRule(.{
             .trigger = .battle_start,
             .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Again you dare challenge the lord of the night?" } },
@@ -361,12 +382,12 @@ pub fn attachS2BossScript(runner: *Runner, room_id: []const u8, boss_name: []con
             .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 50 } },
             .action = .{ .dialogue = .{ .speaker = "Kahn", .text = "The Star Dragon Sword is breaking his barrier -- press the attack!" } },
         });
-    } else if (std.mem.indexOf(u8, boss_name, "Culgan") != null or std.mem.indexOf(u8, boss_name, "Seed") != null) {
+    } else if (std.mem.indexOf(u8, boss_name, "Culgan") != null or std.mem.indexOf(u8, boss_name, "Seed") != null or isExactRoom(room_id, &.{ "vc19_0", "vc19_1", "vc19_room_0" })) {
         _ = runner.addRule(.{
             .trigger = .battle_start,
             .action = .{ .dialogue = .{ .speaker = "Culgan & Seed", .text = "For Highland and His Majesty Jowy -- we will not yield!" } },
         });
-    } else if (std.mem.startsWith(u8, room_id, "vc20_") or std.mem.indexOf(u8, boss_name, "Beast") != null) {
+    } else if (isExactRoom(room_id, &.{ "vc20_0", "vc20_1", "vc20_room_0" }) or std.mem.indexOf(u8, boss_name, "Beast") != null) {
         // 4-Part Beast Rune final boss: Core (slot 3) is shielded until Head & both Legs fall.
         _ = runner.addRule(.{
             .trigger = .battle_start,
@@ -526,4 +547,16 @@ test "S2 3-party Luca Blight relay and 4-part Beast Rune core shield unlock clea
     beast_st.enemy_hp[2] = 0;
     try std.testing.expect(beast.tick(&beast_st, MockInput{}));
     try std.testing.expect(!beast.enemy_invincible[3]);
+
+    // 3. Ordinary rooms inside VG/VI/VA01 prefixes must NOT match Luca/Neclord/Rowd boss scripts.
+    var non_boss: Runner = .{};
+    attachS2BossScript(&non_boss, "vg02_0", "Highland Soldier");
+    try std.testing.expect(non_boss.tick(&luca_st, MockInput{}));
+    try std.testing.expectEqualStrings("Highland Soldier", non_boss.active_dialogue.?.speaker);
+    attachS2BossScript(&non_boss, "vi03_0", "Zombie");
+    try std.testing.expect(non_boss.tick(&luca_st, MockInput{}));
+    try std.testing.expectEqualStrings("Zombie", non_boss.active_dialogue.?.speaker);
+    attachS2BossScript(&non_boss, "va01_tent_2", "Scout");
+    try std.testing.expect(non_boss.tick(&luca_st, MockInput{}));
+    try std.testing.expectEqualStrings("Scout", non_boss.active_dialogue.?.speaker);
 }

@@ -396,9 +396,11 @@ fn tickCommandPicker(self: *State, input: Input) void {
                         self.phase = .rune_target;
                         return;
                     }
+                    const smenu = self.spellMenu(self.actor);
+                    if (smenu.len == 0) return;
                     self.selection = 0;
-                    for (self.rune(self.actor).?.spells, 0..) |slot, tier| if (slot) |spell| if (self.canSelectSpell(spell)) {
-                        self.selection = tier;
+                    for (smenu.slice(), 0..) |entry, idx| if (entry.spell) |spell| if (self.canSelectSpell(spell)) {
+                        self.selection = idx;
                         break;
                     };
                     self.phase = .spell;
@@ -466,11 +468,16 @@ fn tickSpellMenu(self: *State, input: Input) void {
         self.phase = .command;
         return;
     }
-    const owned = self.rune(self.actor) orelse return;
-    if (input.up) self.selection = (self.selection + 3) % 4;
-    if (input.down) self.selection = (self.selection + 1) % 4;
+    const smenu = self.spellMenu(self.actor);
+    if (smenu.len == 0) {
+        self.phase = .command;
+        return;
+    }
+    if (self.selection >= smenu.len) self.selection = 0;
+    if (input.up) self.selection = (self.selection + smenu.len - 1) % smenu.len;
+    if (input.down) self.selection = (self.selection + 1) % smenu.len;
     if (input.confirm) {
-        self.spell_slot = owned.spells[self.selection] orelse return;
+        self.spell_slot = smenu.items[self.selection].spell orelse return;
         const spell = self.content.systems.?.spells[self.spell_slot];
         if (!self.canCast(self.actor, self.spell_slot)) return;
         if (spell.group) self.queue(.{ .spell = .{ .index = self.spell_slot, .target = 0 } }) else {
@@ -485,7 +492,8 @@ fn tickSpellTarget(self: *State, input: Input) void {
     const selected = if (self.canSelectTarget(self.selection)) self.selection else firstSpellTarget(self, spell);
     if (input.cancel or selected == null) {
         self.phase = .spell;
-        self.selection = self.spellTier(self.actor, self.spell_slot) orelse 0;
+        const smenu = self.spellMenu(self.actor);
+        self.selection = smenu.findSpell(self.spell_slot) orelse 0;
         return;
     }
     if (self.selection != selected.?) {

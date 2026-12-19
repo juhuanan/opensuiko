@@ -297,7 +297,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         }
         const state = try std.testing.allocator.create(journey.State);
         defer std.testing.allocator.destroy(state);
-        state.* = try boot.newFixtureState(start);
+        try boot.initFixtureState(state, start);
         const initial_rng = state.combat.random;
         var room_actors: [64]journey.RoomActorDraw = undefined;
         if (outcome == .scene) {

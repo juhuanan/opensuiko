@@ -522,6 +522,7 @@ pub const ServiceKind = enum {
     fishing,
     whack_a_mole,
     rope_climb,
+    richmond_detective,
 };
 
 pub fn region13ServiceKind(selector: u8) ?ServiceKind {
@@ -540,6 +541,7 @@ pub fn region13ServiceKind(selector: u8) ?ServiceKind {
         15, 16, 19 => .inn,
         17 => .library,
         20 => .cook_off,
+        21 => .richmond_detective,
         24 => .bathhouse,
         25 => .music_player,
         31, 32 => .trading_post,
@@ -1023,6 +1025,7 @@ pub const Checkpoint = struct {
     castle_level: u8 = 0,
     weather_state: u8 = 0,
     played_movies_mask: u16 = 0,
+    convoy: [2]?u16 = .{ null, null },
     timers: [20]EventTimer = @splat(.{}),
 
     pub fn validateFollow(self: *const Checkpoint, width: i32, height: i32, x: i32, y: i32) !void {
@@ -1619,14 +1622,14 @@ pub const State = struct {
         for (&self.actors, &actors, 0..) |a, *out, slot| if (a.present and slot >= 8) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len, .hero_name_buf = self.hero_name_buf, .hero_name_len = self.hero_name_len, .castle_name_buf = self.castle_name_buf, .castle_name_len = self.castle_name_len, .army_name_buf = self.army_name_buf, .army_name_len = self.army_name_len, .alias_hero_buf = self.alias_hero_buf, .alias_hero_len = self.alias_hero_len, .alias_nanami_buf = self.alias_nanami_buf, .alias_nanami_len = self.alias_nanami_len, .script_number = self.script_number, .castle_level = self.castle_level, .weather_state = self.weather_state, .played_movies_mask = self.played_movies_mask, .timers = self.timers };
+        return .{ .direct_quiet = self.direct_quiet, .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice, .s1_imported = self.s1_imported, .s1_gremio_alive = self.s1_gremio_alive, .s1_hero_name_buf = self.s1_hero_name_buf, .s1_hero_name_len = self.s1_hero_name_len, .s1_castle_name_buf = self.s1_castle_name_buf, .s1_castle_name_len = self.s1_castle_name_len, .hero_name_buf = self.hero_name_buf, .hero_name_len = self.hero_name_len, .castle_name_buf = self.castle_name_buf, .castle_name_len = self.castle_name_len, .army_name_buf = self.army_name_buf, .army_name_len = self.army_name_len, .alias_hero_buf = self.alias_hero_buf, .alias_hero_len = self.alias_hero_len, .alias_nanami_buf = self.alias_nanami_buf, .alias_nanami_len = self.alias_nanami_len, .script_number = self.script_number, .castle_level = self.castle_level, .weather_state = self.weather_state, .played_movies_mask = self.played_movies_mask, .convoy = self.convoy, .timers = self.timers };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len, .hero_name_buf = saved.hero_name_buf, .hero_name_len = saved.hero_name_len, .castle_name_buf = saved.castle_name_buf, .castle_name_len = saved.castle_name_len, .army_name_buf = saved.army_name_buf, .army_name_len = saved.army_name_len, .alias_hero_buf = saved.alias_hero_buf, .alias_hero_len = saved.alias_hero_len, .alias_nanami_buf = saved.alias_nanami_buf, .alias_nanami_len = saved.alias_nanami_len, .script_number = saved.script_number, .castle_level = saved.castle_level, .weather_state = saved.weather_state, .played_movies_mask = saved.played_movies_mask, .timers = saved.timers };
+        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice, .s1_imported = saved.s1_imported, .s1_gremio_alive = saved.s1_gremio_alive, .s1_hero_name_buf = saved.s1_hero_name_buf, .s1_hero_name_len = saved.s1_hero_name_len, .s1_castle_name_buf = saved.s1_castle_name_buf, .s1_castle_name_len = saved.s1_castle_name_len, .hero_name_buf = saved.hero_name_buf, .hero_name_len = saved.hero_name_len, .castle_name_buf = saved.castle_name_buf, .castle_name_len = saved.castle_name_len, .army_name_buf = saved.army_name_buf, .army_name_len = saved.army_name_len, .alias_hero_buf = saved.alias_hero_buf, .alias_hero_len = saved.alias_hero_len, .alias_nanami_buf = saved.alias_nanami_buf, .alias_nanami_len = saved.alias_nanami_len, .script_number = saved.script_number, .castle_level = saved.castle_level, .weather_state = saved.weather_state, .played_movies_mask = saved.played_movies_mask, .convoy = saved.convoy, .timers = saved.timers };
         // The full State reset above also intentionally drops the live-only
         // physical occupancy witness even when restoring into the same room.
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
@@ -1843,8 +1846,10 @@ pub const State = struct {
 
     pub fn evaluatePredicate(self: *State, pred_hex: []const u8, input: TickInput) bool {
         const room = self.current_room orelse return false;
+        var pred_buf: [512]u8 = undefined;
+        const plen = decodeHexBuf(pred_hex, &pred_buf);
         var talker: u8 = 0;
-        return self.evalPredicate(room, pred_hex, input, &talker);
+        return self.evalPredicate(room, pred_buf[0..plen], input, &talker);
     }
 
     fn evalPredicate(self: *State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
@@ -4878,12 +4883,19 @@ test "SLUS_009.58 predicates (0x0E..0x28) and actions (0x0B/0x44/0x45/0x59/0x68/
     try t.expect(vm.timers[4].active);
     try t.expectEqual(@as(u16, 30), vm.timers[4].elapsed_sec);
 
-    // Checkpoint preserves castle_level, weather_state, and timers.
+    // Checkpoint preserves castle_level, weather_state, convoy, and timers.
+    vm.setConvoy(0, 14);
+    vm.setConvoy(1, 55);
+    try t.expect(vm.hasConvoyMember(14));
+    try t.expect(vm.hasConvoyMember(55));
+    try t.expect(vm.evaluatePredicate("00ff", .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down }));
+    try t.expect(!vm.evaluatePredicate("11ff", .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down }));
     const cp = try vm.checkpoint("vk01_room_0");
     var vm2 = State.init(&pkt);
     try vm2.restoreCheckpoint("vk01_room_0", &cp);
     try t.expectEqual(@as(u8, 2), vm2.castle_level);
     try t.expectEqual(@as(u8, 3), vm2.weather_state);
+    try t.expectEqual([2]?u16{ 14, 55 }, vm2.convoy);
     try t.expect(vm2.timers[4].active);
     try t.expectEqual(@as(u16, 30), vm2.timers[4].elapsed_sec);
 }

@@ -59,25 +59,32 @@ const S2BossTemplate = struct {
     row: battle.Row,
 };
 
+fn isExactBossRoom(room_id: []const u8, candidates: []const []const u8) bool {
+    for (candidates) |cand| {
+        if (std.mem.eql(u8, room_id, cand)) return true;
+    }
+    return false;
+}
+
 fn buildS2BossFormation(
     active: *journey.S2ActiveBattle,
     room_id: []const u8,
     template: battle.Profile,
     commander_template: battle.Profile,
 ) bool {
-    const specs: []const S2BossTemplate = if (std.mem.startsWith(u8, room_id, "vc20_")) &.{
+    const specs: []const S2BossTemplate = if (isExactBossRoom(room_id, &.{ "vc20_0", "vc20_1", "vc20_room_0" })) &.{
         .{ .name = "Beast Head", .max_hp = 5500, .level = 60, .atk = 210, .def = 135, .mag = 160, .spd = 130, .potch = 5000, .row = .front },
         .{ .name = "Right Leg", .max_hp = 3800, .level = 58, .atk = 185, .def = 120, .mag = 110, .spd = 115, .potch = 2500, .row = .front },
         .{ .name = "Left Leg", .max_hp = 3800, .level = 58, .atk = 185, .def = 120, .mag = 110, .spd = 115, .potch = 2500, .row = .front },
         .{ .name = "Beast Core", .max_hp = 7500, .level = 62, .atk = 230, .def = 150, .mag = 195, .spd = 140, .potch = 10000, .row = .back },
-    } else if (std.mem.startsWith(u8, room_id, "vg")) &.{
+    } else if (isExactBossRoom(room_id, &.{ "vg01_0", "vg05_0", "vg01_room_0" })) &.{
         .{ .name = "Luca Blight", .max_hp = 9000, .level = 54, .atk = 225, .def = 140, .mag = 110, .spd = 145, .potch = 15000, .row = .front },
-    } else if (std.mem.startsWith(u8, room_id, "vi") or std.mem.indexOf(u8, room_id, "tinto") != null) &.{
+    } else if (isExactBossRoom(room_id, &.{ "vi05_0", "vi06_0", "vi05_room_0" })) &.{
         .{ .name = "Neclord", .max_hp = 6500, .level = 46, .atk = 180, .def = 125, .mag = 165, .spd = 130, .potch = 8000, .row = .front },
-    } else if (std.mem.startsWith(u8, room_id, "vc19_")) &.{
+    } else if (isExactBossRoom(room_id, &.{ "vc19_0", "vc19_1", "vc19_room_0" })) &.{
         .{ .name = "Culgan", .max_hp = 4200, .level = 56, .atk = 195, .def = 130, .mag = 130, .spd = 145, .potch = 6000, .row = .front },
         .{ .name = "Seed", .max_hp = 4200, .level = 56, .atk = 205, .def = 125, .mag = 115, .spd = 140, .potch = 6000, .row = .front },
-    } else if (std.mem.startsWith(u8, room_id, "va01_")) &.{
+    } else if (isExactBossRoom(room_id, &.{ "va01_0", "va01_room_0" })) &.{
         .{ .name = "Captain Rowd", .max_hp = 260, .level = 8, .atk = 44, .def = 24, .mag = 14, .spd = 32, .potch = 300, .row = .back },
         .{ .name = "Highland Soldier", .max_hp = 65, .level = 4, .atk = 24, .def = 14, .mag = 8, .spd = 20, .potch = 80, .row = .front },
         .{ .name = "Highland Soldier", .max_hp = 65, .level = 4, .atk = 24, .def = 14, .mag = 8, .spd = 20, .potch = 80, .row = .front },
@@ -313,7 +320,7 @@ pub fn tickFieldEncounter(state: *journey.State, moved: bool) !bool {
         .scene = room.scene_index,
         .event = 0,
         .pc = 0,
-        .mode = 1,
+        .mode = 0,
         .selector = enc.selector,
     } };
     return try begin(state, vm, &req);

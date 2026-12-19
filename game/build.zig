@@ -164,26 +164,25 @@ const Registry = struct {
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const test_filter = b.option([]const u8, "test-filter", "Run matching headless tests only");
+    const test_file = b.option([]const u8, "test-file", "Use test to run only this test root, e.g. tests/root.zig or src/compiler/field.zig");
+    const war_disc = b.option(std.Build.LazyPath, "war-disc", "Build runtime war assets from this disc image");
+    const package_content = b.option(std.Build.LazyPath, "package-content", "Embed Journey rules and war resources from this native content package");
+    if (war_disc != null and package_content != null) @panic("Select one war content source");
     const raylib = try b.dependencyLazy("raylib_zig", .{ .target = target, .optimize = optimize });
+    if (b.graph.needed_lazy_dependencies.count() != 0) return error.LazyDependencyNeeded;
     const test_step = b.step("test", "Run headless behavior tests");
     var r = Registry{
         .b = b,
         .target = target,
         .optimize = optimize,
-        .test_filter = b.option([]const u8, "test-filter", "Run matching headless tests only"),
-        .test_file = b.option([]const u8, "test-file", "Use test to run only this test root, e.g. tests/root.zig or src/compiler/field.zig"),
+        .test_filter = test_filter,
+        .test_file = test_file,
         .test_step = test_step,
     };
     r.mods.put(b.allocator, "raylib", raylib.module("raylib")) catch @panic("OOM");
 
     r.addData("war_sound", b.path("src/war/war_sound.zig"));
-
-    // Opt in with an explicit build input so the disc bytes participate in
-    // the generator's cache key. No host compiler import points back at the
-    // runtime modules, and none of the generated assets modify the source tree.
-    const war_disc = b.option(std.Build.LazyPath, "war-disc", "Build runtime war assets from this disc image");
-    const package_content = b.option(std.Build.LazyPath, "package-content", "Embed Journey rules and war resources from this native content package");
-    if (war_disc != null and package_content != null) @panic("Select one war content source");
 
     const receipt = b.addWriteFiles();
     if (package_content) |content| {
@@ -963,7 +962,7 @@ pub fn build(b: *std.Build) !void {
 
     _ = r.addTest(s2_slice_tests, "tests/s2_scene_source_package.zig", &.{ "journey_content", "journey_boot", "s2_event_runtime", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_staged_route_package.zig", &.{ "s2_campaign_graph", "journey_content" }, true);
-    _ = r.addTest(s2_slice_tests, "tests/s2_actor_effect_package.zig", &.{ "journey_boot", "journey_content" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_actor_effect_package.zig", &.{ "journey_boot", "journey_content", "journey" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_motion_package.zig", &.{ "journey_boot", "journey_content", "journey" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_journey_module_stage.zig", &.{ "journey_boot", "journey_content", "journey" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_stage_program_package.zig", &.{ "s2_campaign_graph", "journey_content", "s2_event_runtime" }, true);

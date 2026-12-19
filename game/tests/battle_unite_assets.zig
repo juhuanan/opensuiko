@@ -312,13 +312,14 @@ test "Unite scoped graphic capacity retains schema bounds and pose validation" {
     const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     var content = parsed.value;
-    var labels: [303][16]u8 = undefined;
-    var graphics: [303]battle.UniteGraphic = undefined;
+    const limit = battle.Party.roster_capacity + 32 + 32 * 6;
+    var labels: [limit + 1][16]u8 = undefined;
+    var graphics: [limit + 1]battle.UniteGraphic = undefined;
     const poses = [_]battle.UniteGraphicPose{.{ .id = 0, .sprite = content.party[0].sprite }};
     for (&graphics, 0..) |*graphic, index| graphic.* = .{ .id = try std.fmt.bufPrint(&labels[index], "graphic_{d}", .{index}), .poses = &poses };
     for (content.party, 0..) |profile, index| graphics[index].id = profile.id;
     for (content.enemies, 0..) |profile, index| graphics[content.party.len + index].id = profile.id;
-    content.unite_graphics = graphics[0..302];
+    content.unite_graphics = graphics[0..limit];
     try content.validate();
     content.unite_graphics = &graphics;
     try std.testing.expectError(error.InvalidUniteGraphics, content.validate());

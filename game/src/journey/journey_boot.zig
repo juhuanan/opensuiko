@@ -84,20 +84,25 @@ pub const Boot = struct {
     }
 
     pub fn newStateNamed(self: *Boot, hero_name: ?[]const u8) !engine.State {
+        var out: engine.State = undefined;
+        try self.newStateNamedInto(&out, hero_name);
+        return out;
+    }
+
+    pub fn newStateNamedInto(self: *Boot, out: *engine.State, hero_name: ?[]const u8) !void {
         const seed = (self.seed orelse return error.MissingNewGameSeed).value;
         var hero = seed.hero;
         const name = if (hero_name) |custom| if (custom.len != 0) try self.allocator.dupe(u8, custom) else null else null;
         errdefer if (name) |owned| self.allocator.free(owned);
         if (name) |owned| hero.member.name = owned;
         try hero.validate();
-        const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } }, self.bundle.s2_retail_start_origin, name);
+        try self.initializeInPlace(out, .{ .opening = .{ .hero = hero, .money = seed.money } }, self.bundle.s2_retail_start_origin, name);
         switch (seed.story_defaults) {
-            .field_programs => if (state.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
+            .field_programs => if (out.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
             .none => if (!self.bundle.data.isSuikoden2() and !seed.isPcProfile()) return error.MissingNewGameStoryDefaults,
         }
         if (self.hero_name_override) |old| self.allocator.free(old);
         self.hero_name_override = name;
-        return state;
     }
 
     pub fn titleNameProfile(self: *const Boot) ?*const title_ui.native_names.Profile {
@@ -145,7 +150,7 @@ pub const Boot = struct {
             const text = try draft.toText();
             if (!std.mem.eql(u8, state.heroName(), text.slice())) return error.UnboundS2TitleName;
         }
-        self.state = try self.newStateNamed(state.heroName());
+        try self.newStateNamedInto(&self.state, state.heroName());
         if (state.s1_import_requested) {
             if (self.s1_clear_data) |*cd| {
                 applyS1ClearData(&self.state, cd.value);
@@ -160,11 +165,18 @@ pub const Boot = struct {
 
     pub fn newFixtureState(self: *Boot, start: engine.State.Start) !engine.State {
         if (!@import("builtin").is_test) @compileError("fixture starts are test-only");
-        return self.initialize(start, false, null);
+        var out: engine.State = undefined;
+        try self.initializeInPlace(&out, start, false, null);
+        return out;
     }
 
-    fn initialize(self: *Boot, start: engine.State.Start, retail_s2: bool, choice: ?[]const u8) !engine.State {
-        var state = try engine.State.init(self.bundle.package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, self.members, start);
+    pub fn initFixtureState(self: *Boot, out: *engine.State, start: engine.State.Start) !void {
+        if (!@import("builtin").is_test) @compileError("fixture starts are test-only");
+        try self.initializeInPlace(out, start, false, null);
+    }
+
+    fn initializeInPlace(self: *Boot, state: *engine.State, start: engine.State.Start, retail_s2: bool, choice: ?[]const u8) !void {
+        try state.initInPlace(self.bundle.package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, self.members, start);
         state.save_content_hashes = self.bundle.save_content_hashes;
         if (self.bundle.battle_host) |host| state.combat.integration = .{ .host = host };
         if (self.bundle.spell_scenes) |packet| try state.combat.attachSpellScenes(packet);
@@ -245,7 +257,6 @@ pub const Boot = struct {
                     state.s2_program_stage.?.party_source = .{ .seed = self.bundle.s2_initial_party.?, .identities = self.bundle.s2_roster orelse return error.UnboundS2PartyInIdentity };
             }
         }
-        return state;
     }
 
     pub fn deinit(self: *Boot) void {
@@ -409,7 +420,7 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
         break :blk_gal true;
     } else |_| false;
     var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .s2_startup_logo = s2_startup_logo, .has_gallery_dir = has_gallery_dir, .members = members, .state = undefined };
-    result.state = try result.newState();
+    try result.newStateNamedInto(&result.state, null);
     return result;
 }
 

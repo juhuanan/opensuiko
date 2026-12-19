@@ -143,19 +143,76 @@ pub const Snapshot = struct {
     boat_travel: ?travel.Boat = null,
     s1_story_flags: ?[256]u8 = null,
 
-    /// S1 /43 predates the S2 fields. Keep its original declarations, defaults,
-    /// order, and stringify options: older strict parsers reject unknown nulls.
-    pub const S1Wire = blk: {
+    pub const S1CharacterExtra = struct {
+        member_id: []const u8,
+        weapon_element: character.systems.WeaponRune = .none,
+        weapon_fragments: [5]u8 = @splat(0),
+        locked_equipment: [5]bool = @splat(false),
+    };
+    pub const S1ReserveExtras = [character.reserve_capacity]?S1CharacterExtra;
+
+    fn makeS1WireType(comptime include_s1_story: bool) type {
         const info = @typeInfo(Snapshot).@"struct";
         var start: usize = 0;
         while (start < info.field_names.len and std.mem.startsWith(u8, info.field_names[start], "s2_")) : (start += 1) {}
         for (info.field_names[start..]) |name| if (std.mem.startsWith(u8, name, "s2_")) @compileError("Keep S2-only save fields together");
-        break :blk @Struct(.auto, null, info.field_names[start..], info.field_types[start..], info.field_attrs[start..]);
-    };
+        var end: usize = info.field_names.len;
+        if (!include_s1_story and end > start and std.mem.eql(u8, info.field_names[end - 1], "s1_story_flags")) end -= 1;
+        const n = end - start;
+        var names: [n][]const u8 = undefined;
+        var types: [n]type = undefined;
+        const FieldAttr = std.meta.Elem(@TypeOf(info.field_attrs));
+        var attrs: [n]FieldAttr = undefined;
+        const default_s1_extras: [6]S1CharacterExtra = @splat(.{ .member_id = "" });
+        const default_s1_reserve_extras: ?S1ReserveExtras = null;
+        for (0..n) |i| {
+            const name = info.field_names[start + i];
+            names[i] = name;
+            types[i] = info.field_types[start + i];
+            attrs[i] = info.field_attrs[start + i];
+            if (std.mem.eql(u8, name, "extras")) {
+                types[i] = [6]S1CharacterExtra;
+                attrs[i].default_value_ptr = @ptrCast(&default_s1_extras);
+            } else if (std.mem.eql(u8, name, "reserve_extras")) {
+                types[i] = ?S1ReserveExtras;
+                attrs[i].default_value_ptr = @ptrCast(&default_s1_reserve_extras);
+            }
+        }
+        return @Struct(.auto, null, &names, &types, &attrs);
+    }
 
-    fn s1Wire(self: *const Snapshot) S1Wire {
-        var out: S1Wire = undefined;
-        inline for (@typeInfo(S1Wire).@"struct".field_names) |key| @field(out, key) = @field(self, key);
+    /// S1 /43 predates the S2 fields and optional S1 story flags. Keep its
+    /// original declarations, defaults, order, and stringify options: older
+    /// strict parsers reject unknown nulls.
+    pub const S1Wire = makeS1WireType(false);
+    pub const S1WireWithStory = makeS1WireType(true);
+
+    fn toS1Extra(e: character.CharacterExtra) S1CharacterExtra {
+        return .{
+            .member_id = e.member_id,
+            .weapon_element = e.weapon_element,
+            .weapon_fragments = e.weapon_fragments,
+            .locked_equipment = e.locked_equipment,
+        };
+    }
+
+    fn toS1Wire(self: *const Snapshot, comptime Wire: type) Wire {
+        var out: Wire = undefined;
+        inline for (@typeInfo(Wire).@"struct".field_names) |key| {
+            if (comptime std.mem.eql(u8, key, "extras")) {
+                for (&out.extras, self.extras) |*dst, src| dst.* = toS1Extra(src);
+            } else if (comptime std.mem.eql(u8, key, "reserve_extras")) {
+                out.reserve_extras = if (self.reserve_extras) |res| blk: {
+                    var conv: S1ReserveExtras = @splat(null);
+                    for (&conv, res) |*dst, maybe| if (maybe) |e| {
+                        dst.* = toS1Extra(e);
+                    };
+                    break :blk conv;
+                } else null;
+            } else {
+                @field(out, key) = @field(self, key);
+            }
+        }
         return out;
     }
 
@@ -601,7 +658,10 @@ pub const backup_filename = "journey-slot.zon.bak";
 const max_slot_bytes = 256 * 1024;
 pub const RestoreSource = enum { primary, backup };
 pub fn encodeSnapshot(allocator: std.mem.Allocator, snapshot: *const Snapshot) ![]u8 {
-    if (std.mem.eql(u8, snapshot.schema, save_schema)) return zon.stringifyAlloc(allocator, snapshot.s1Wire());
+    if (std.mem.eql(u8, snapshot.schema, save_schema)) {
+        if (snapshot.s1_story_flags != null) return zon.stringifyAlloc(allocator, snapshot.toS1Wire(Snapshot.S1WireWithStory));
+        return zon.stringifyAlloc(allocator, snapshot.toS1Wire(Snapshot.S1Wire));
+    }
     return zon.stringifyAlloc(allocator, snapshot.*);
 }
 fn atomicWrite(io: std.Io, directory: std.Io.Dir, name: []const u8, bytes: []const u8) !void {
