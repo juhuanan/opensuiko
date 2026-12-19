@@ -6,20 +6,15 @@ const art = battle.world_art;
 
 const SpellTint = struct { core: rl.Color, glow: rl.Color };
 
-fn spellTint(name: []const u8) SpellTint {
-    if (std.mem.indexOf(u8, name, "Flaming") != null or std.mem.indexOf(u8, name, "Fire") != null or std.mem.indexOf(u8, name, "Flame") != null or std.mem.indexOf(u8, name, "Explosion") != null)
-        return .{ .core = .{ .r = 255, .g = 180, .b = 40, .a = 255 }, .glow = .{ .r = 220, .g = 45, .b = 20, .a = 180 } };
-    if (std.mem.indexOf(u8, name, "Water") != null or std.mem.indexOf(u8, name, "Rain") != null or std.mem.indexOf(u8, name, "Ocean") != null or std.mem.indexOf(u8, name, "Kindness") != null or std.mem.indexOf(u8, name, "Fog") != null)
-        return .{ .core = .{ .r = 120, .g = 210, .b = 255, .a = 255 }, .glow = .{ .r = 30, .g = 90, .b = 220, .a = 180 } };
-    if (std.mem.indexOf(u8, name, "Healing") != null or std.mem.indexOf(u8, name, "Wind") != null or std.mem.indexOf(u8, name, "Shredding") != null)
-        return .{ .core = .{ .r = 160, .g = 255, .b = 170, .a = 255 }, .glow = .{ .r = 30, .g = 170, .b = 90, .a = 180 } };
-    if (std.mem.indexOf(u8, name, "Storm") != null or std.mem.indexOf(u8, name, "Thunder") != null or std.mem.indexOf(u8, name, "Lightning") != null)
-        return .{ .core = .{ .r = 255, .g = 255, .b = 170, .a = 255 }, .glow = .{ .r = 120, .g = 80, .b = 255, .a = 180 } };
-    if (std.mem.indexOf(u8, name, "Earth") != null or std.mem.indexOf(u8, name, "Clay") != null or std.mem.indexOf(u8, name, "Copper") != null or std.mem.indexOf(u8, name, "Guardian") != null)
-        return .{ .core = .{ .r = 230, .g = 190, .b = 90, .a = 255 }, .glow = .{ .r = 120, .g = 80, .b = 40, .a = 180 } };
-    if (std.mem.indexOf(u8, name, "Black") != null or std.mem.indexOf(u8, name, "Hell") != null or std.mem.indexOf(u8, name, "Judgment") != null or std.mem.indexOf(u8, name, "Deadly") != null)
-        return .{ .core = .{ .r = 210, .g = 110, .b = 255, .a = 255 }, .glow = .{ .r = 70, .g = 20, .b = 120, .a = 200 } };
-    return .{ .core = .{ .r = 255, .g = 230, .b = 120, .a = 255 }, .glow = .{ .r = 160, .g = 40, .b = 180, .a = 180 } };
+fn spellTint(style: anytype) SpellTint {
+    return switch (style) {
+        .fire => .{ .core = .{ .r = 255, .g = 180, .b = 40, .a = 255 }, .glow = .{ .r = 220, .g = 45, .b = 20, .a = 180 } },
+        .water => .{ .core = .{ .r = 120, .g = 210, .b = 255, .a = 255 }, .glow = .{ .r = 30, .g = 90, .b = 220, .a = 180 } },
+        .wind => .{ .core = .{ .r = 160, .g = 255, .b = 170, .a = 255 }, .glow = .{ .r = 30, .g = 170, .b = 90, .a = 180 } },
+        .lightning => .{ .core = .{ .r = 255, .g = 255, .b = 170, .a = 255 }, .glow = .{ .r = 120, .g = 80, .b = 255, .a = 180 } },
+        .earth => .{ .core = .{ .r = 230, .g = 190, .b = 90, .a = 255 }, .glow = .{ .r = 120, .g = 80, .b = 40, .a = 180 } },
+        .dark => .{ .core = .{ .r = 210, .g = 110, .b = 255, .a = 255 }, .glow = .{ .r = 70, .g = 20, .b = 120, .a = 200 } },
+    };
 }
 
 fn drawSpellVfx(state: battle.State, data: art.Data) void {
@@ -28,7 +23,7 @@ fn drawSpellVfx(state: battle.State, data: art.Data) void {
     if (effect.kind != .cast) return;
     const systems = state.content.systems orelse return;
     if (effect.spell >= systems.spells.len) return;
-    const tint = spellTint(systems.spells[effect.spell].name);
+    const tint = spellTint(systems.spells[effect.spell].vfxStyle());
     const caster = art.actorLayout(data, state, effect.actor).point;
     const target = art.actorLayout(data, state, effect.target).point;
     const tick = state.effectTicks();

@@ -302,41 +302,53 @@ fn spellComposition(state: battle.State) void {
     _ = state.effectFrame(state.effectTicks());
 }
 
-fn drawImpactShape(name: []const u8, cx: i32, cy: i32, tick: u16, core: rl.Color, glow: rl.Color) void {
-    if (std.mem.indexOf(u8, name, "Water") != null or std.mem.indexOf(u8, name, "Rain") != null or std.mem.indexOf(u8, name, "Ocean") != null or std.mem.indexOf(u8, name, "Kindness") != null) {
-        for (0..6) |i| {
-            const dx = @as(i32, @intCast(i)) * 11 - 27;
-            const h = 8 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 5 + tick, 20)));
-            rl.drawCircleV(.{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, 5, core);
-        }
-    } else if (std.mem.indexOf(u8, name, "Storm") != null or std.mem.indexOf(u8, name, "Thunder") != null or std.mem.indexOf(u8, name, "Lightning") != null) {
-        var y = cy - 40;
-        var x = cx - 20;
-        for (0..5) |i| {
-            const nx = cx + (if (i % 2 == 0) @as(i32, 18) else @as(i32, -18)) + @as(i32, @intCast(i)) * 3;
-            rl.drawLine(x, y, nx, y + 10, core);
-            x = nx;
-            y += 10;
-        }
-    } else if (std.mem.indexOf(u8, name, "Earth") != null or std.mem.indexOf(u8, name, "Clay") != null or std.mem.indexOf(u8, name, "Copper") != null or std.mem.indexOf(u8, name, "Guardian") != null) {
-        for (0..5) |i| {
-            const dx = @as(i32, @intCast(i)) * 12 - 24;
-            const h = 10 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 9 + tick, 12)));
-            rl.drawRectangle(cx + dx - 6, cy - h, 12, h, core);
-        }
-    } else if (std.mem.indexOf(u8, name, "Black") != null or std.mem.indexOf(u8, name, "Hell") != null or std.mem.indexOf(u8, name, "Judgment") != null or std.mem.indexOf(u8, name, "Deadly") != null) {
-        for (0..5) |i| {
-            const dx = @as(i32, @intCast(i)) * 13 - 26;
-            const h = 10 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 7 + tick, 22)));
-            rl.drawCircleV(.{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, 8, glow);
-            rl.drawCircleV(.{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, 4, core);
-        }
-    } else {
-        for (0..5) |i| {
-            const dx = @as(i32, @intCast(i)) * 9 - 18;
-            const h = 18 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 7 + tick, 15)));
-            rl.drawTriangle(.{ .x = @floatFromInt(cx + dx - 7), .y = @floatFromInt(cy) }, .{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, .{ .x = @floatFromInt(cx + dx + 7), .y = @floatFromInt(cy) }, core);
-        }
+fn drawImpactShape(style: anytype, cx: i32, cy: i32, tick: u16, core: rl.Color, glow: rl.Color) void {
+    switch (style) {
+        .water => {
+            for (0..6) |i| {
+                const dx = @as(i32, @intCast(i)) * 11 - 27;
+                const h = 8 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 5 + tick, 20)));
+                rl.drawCircleV(.{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, 5, core);
+            }
+        },
+        .lightning => {
+            var y = cy - 40;
+            var x = cx - 20;
+            for (0..5) |i| {
+                const nx = cx + (if (i % 2 == 0) @as(i32, 18) else @as(i32, -18)) + @as(i32, @intCast(i)) * 3;
+                rl.drawLine(x, y, nx, y + 10, core);
+                x = nx;
+                y += 10;
+            }
+        },
+        .earth => {
+            for (0..5) |i| {
+                const dx = @as(i32, @intCast(i)) * 12 - 24;
+                const h = 10 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 9 + tick, 12)));
+                rl.drawRectangle(cx + dx - 6, cy - h, 12, h, core);
+            }
+        },
+        .dark => {
+            for (0..5) |i| {
+                const dx = @as(i32, @intCast(i)) * 13 - 26;
+                const h = 10 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 7 + tick, 22)));
+                rl.drawCircleV(.{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, 8, glow);
+                rl.drawCircleV(.{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, 4, core);
+            }
+        },
+        .wind => {
+            for (0..6) |i| {
+                const angle = @as(f32, @floatFromInt(i)) * std.math.pi / 3.0 + @as(f32, @floatFromInt(tick)) * 0.2;
+                rl.drawCircleV(.{ .x = @as(f32, @floatFromInt(cx)) + @cos(angle) * 20.0, .y = @as(f32, @floatFromInt(cy - 12)) + @sin(angle) * 14.0 }, 4, core);
+            }
+        },
+        .fire => {
+            for (0..5) |i| {
+                const dx = @as(i32, @intCast(i)) * 9 - 18;
+                const h = 18 + @as(i32, @intCast(@mod(@as(i32, @intCast(i)) * 7 + tick, 15)));
+                rl.drawTriangle(.{ .x = @floatFromInt(cx + dx - 7), .y = @floatFromInt(cy) }, .{ .x = @floatFromInt(cx + dx), .y = @floatFromInt(cy - h) }, .{ .x = @floatFromInt(cx + dx + 7), .y = @floatFromInt(cy) }, core);
+            }
+        },
     }
     rl.drawCircleV(.{ .x = @floatFromInt(cx), .y = @floatFromInt(cy) }, 30, glow);
 }
@@ -364,7 +376,7 @@ fn drawCastVfx(state: battle.State) void {
     const systems = state.content.systems orelse return;
     if (effect.spell >= systems.spells.len) return;
     const spell = systems.spells[effect.spell];
-    const name = spell.name;
+    const style = spell.vfxStyle();
     const support = spell.allies;
     const damaging = spell.kind == .damage;
     const caster_layout = actorLayout(state, effect.actor);
@@ -374,7 +386,7 @@ fn drawCastVfx(state: battle.State) void {
     const tick = state.effectTicks();
     const impact = state.impactTick();
     const projectile_start = impact -| 8;
-    const palette = effect_palette.forSpell(name);
+    const palette = effect_palette.forStyle(style);
     const core = palette[8];
     var glow = palette[12];
     glow.a = 220;
@@ -432,7 +444,7 @@ fn drawCastVfx(state: battle.State) void {
     } else {
         const cx = @as(i32, @intFromFloat(target.x));
         const cy = @as(i32, @intFromFloat(target.y - 30));
-        drawImpactShape(name, cx, cy, tick, core, glow);
+        drawImpactShape(style, cx, cy, tick, core, glow);
         const burst = @as(i32, @intCast(tick - impact));
         if (burst < 8) rl.drawCircleLines(cx, cy, @floatFromInt(26 + burst * 5), core);
     }

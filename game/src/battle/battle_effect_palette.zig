@@ -119,6 +119,17 @@ pub const neutral: Palette = .{
     .{ .r = 255, .g = 255, .b = 255, .a = 255 },
 };
 
+pub fn forStyle(style: anytype) Palette {
+    return switch (style) {
+        .dark => dark,
+        .lightning => lightning,
+        .earth => neutral,
+        .water => water,
+        .wind => wind,
+        .fire => fire,
+    };
+}
+
 pub fn forSpell(name: []const u8) Palette {
     if (std.mem.indexOf(u8, name, "Black") != null or std.mem.indexOf(u8, name, "Hell") != null or std.mem.indexOf(u8, name, "Judgment") != null or std.mem.indexOf(u8, name, "Deadly") != null or std.mem.indexOf(u8, name, "Soul") != null) return dark;
     if (std.mem.indexOf(u8, name, "Storm") != null or std.mem.indexOf(u8, name, "Thunder") != null or std.mem.indexOf(u8, name, "Lightning") != null) return lightning;

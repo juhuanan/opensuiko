@@ -66,7 +66,52 @@ pub const Affinities = struct {
         };
     }
 };
-pub const Spell = struct { id: []const u8, name: []const u8, kind: enum { damage, heal, revive, cure, sleep, skill_bonus_scale, defense_bonus_scale, protection, source_rule }, allies: bool, group: bool, power: u16, field_use: bool = true, element: ?Element = null, full_heal: bool = false, clear_status: bool = false, sleep_failure_percent: ?u8 = null };
+pub const VfxStyle = enum { fire, water, wind, earth, lightning, dark };
+pub const Spell = struct {
+    id: []const u8,
+    name: []const u8,
+    kind: enum { damage, heal, revive, cure, sleep, skill_bonus_scale, defense_bonus_scale, protection, source_rule },
+    allies: bool,
+    group: bool,
+    power: u16,
+    field_use: bool = true,
+    element: ?Element = null,
+    full_heal: bool = false,
+    clear_status: bool = false,
+    sleep_failure_percent: ?u8 = null,
+
+    /// Language-independent visual element classifier: uses typed `element`,
+    /// then canonical `s2_magi_<n>` ID ranges, falling back to name keywords
+    /// only for untyped legacy entries.
+    pub fn vfxStyle(self: Spell) VfxStyle {
+        if (self.element) |el| return switch (el) {
+            .fire => .fire,
+            .water => .water,
+            .wind => .wind,
+            .earth => .earth,
+            .lightning => .lightning,
+        };
+        if (std.mem.startsWith(u8, self.id, "s2_magi_")) {
+            if (std.fmt.parseInt(u16, self.id["s2_magi_".len..], 10)) |mid| {
+                if (mid >= 1 and mid <= 5) return .fire;
+                if (mid >= 6 and mid <= 10) return .water;
+                if (mid >= 11 and mid <= 15) return .wind;
+                if (mid >= 16 and mid <= 20) return .earth;
+                if (mid >= 21 and mid <= 25) return .lightning;
+                if (mid >= 26 and mid <= 29) return .dark;
+                if (mid >= 30 and mid <= 37) return .water;
+                if (mid >= 38 and mid <= 48) return .dark;
+            } else |_| {}
+        }
+        if (self.kind == .heal or self.kind == .cure or self.kind == .revive) return .water;
+        if (std.mem.indexOf(u8, self.name, "Black") != null or std.mem.indexOf(u8, self.name, "Hell") != null or std.mem.indexOf(u8, self.name, "Judgment") != null or std.mem.indexOf(u8, self.name, "Deadly") != null or std.mem.indexOf(u8, self.name, "Soul") != null) return .dark;
+        if (std.mem.indexOf(u8, self.name, "Storm") != null or std.mem.indexOf(u8, self.name, "Thunder") != null or std.mem.indexOf(u8, self.name, "Lightning") != null) return .lightning;
+        if (std.mem.indexOf(u8, self.name, "Earth") != null or std.mem.indexOf(u8, self.name, "Clay") != null or std.mem.indexOf(u8, self.name, "Copper") != null or std.mem.indexOf(u8, self.name, "Guardian") != null) return .earth;
+        if (std.mem.indexOf(u8, self.name, "Water") != null or std.mem.indexOf(u8, self.name, "Rain") != null or std.mem.indexOf(u8, self.name, "Ocean") != null or std.mem.indexOf(u8, self.name, "Kindness") != null or std.mem.indexOf(u8, self.name, "Fog") != null) return .water;
+        if (std.mem.indexOf(u8, self.name, "Wind") != null or std.mem.indexOf(u8, self.name, "Healing") != null or std.mem.indexOf(u8, self.name, "Shredding") != null) return .wind;
+        return .fire;
+    }
+};
 pub const PhysicalRune = struct { power: u8, recovery_rounds: u8 };
 pub const Rune = struct {
     physical: ?PhysicalRune = null,

@@ -555,16 +555,184 @@ fn drawTeleportOverlay(context: *const ui.Context, session: anytype) void {
 }
 
 fn drawS2MinigameOverlay(context: *const ui.Context, session: *const journey.s2_minigames.Session) void {
-    context.panel(70, 110, 500, 230);
-    context.text(session.title(), 96, 132, 22, .gold);
-    context.text(session.statusText(), 96, 178, 16, .ray_white);
-    context.numberText("Score: {d}", .{session.score}, 96, 224, 18, .sky_blue);
+    const mg = journey.s2_minigames;
+    context.window(28, 28, 584, 424);
+    context.text(session.title(), 48, 44, 22, .gold);
+    context.numberText("Score: {d}", .{session.score}, 468, 48, 17, .sky_blue);
+
+    // Visual stage viewport (x=48..592, y=80..326)
+    const sx: i32 = 48;
+    const sy: i32 = 80;
+    const sw: i32 = 544;
+    const sh: i32 = 246;
+    rl.drawRectangle(sx, sy, sw, sh, .{ .r = 16, .g = 24, .b = 40, .a = 255 });
+    rl.drawRectangleLines(sx, sy, sw, sh, .{ .r = 168, .g = 140, .b = 76, .a = 220 });
+
+    switch (session.kind) {
+        .cook_off => {
+            // Kitchen hall & 4 judge podiums with taste preferences + scorecards
+            rl.drawRectangleGradientV(sx + 1, sy + 1, sw - 2, 86, .{ .r = 64, .g = 38, .b = 24, .a = 255 }, .{ .r = 40, .g = 24, .b = 18, .a = 255 });
+            for (mg.cook_judges, 0..) |j, ji| {
+                const jx = sx + 14 + @as(i32, @intCast(ji)) * 132;
+                rl.drawRectangle(jx, sy + 10, 120, 68, .{ .r = 26, .g = 34, .b = 58, .a = 240 });
+                rl.drawRectangleLines(jx, sy + 10, 120, 68, .gold);
+                context.text(j.name, jx + 8, sy + 16, 13, .gold);
+                context.text(j.taste_label, jx + 8, sy + 34, 10, .light_gray);
+                if (session.phase == .result) {
+                    context.numberText("Score: {d}/15", .{session.judge_scores[ji]}, jx + 8, sy + 54, 12, .sky_blue);
+                }
+            }
+            const course_lbl: []const u8 = switch (session.stage) {
+                0 => "Course 1/3: Appetizer",
+                1 => "Course 2/3: Main Dish",
+                else => "Course 3/3: Dessert",
+            };
+            context.text(course_lbl, sx + 16, sy + 96, 15, .gold);
+            const list = session.currentCookList();
+            for (list, 0..) |dish, di| {
+                const col: i32 = @intCast(di / 4);
+                const row: i32 = @intCast(di % 4);
+                const dx = sx + 18 + col * 260;
+                const dy = sy + 122 + row * 24;
+                const sel = (session.cursor % list.len) == di and session.phase == .active;
+                if (sel) rl.drawRectangle(dx - 4, dy - 2, 246, 20, .{ .r = 48, .g = 72, .b = 124, .a = 200 });
+                context.numberText("{s}{s}", .{ if (sel) "> " else "  ", dish.name }, dx, dy, 13, if (sel) .gold else .ray_white);
+            }
+            context.numberText("Seasoning (Left/Right): < {s} >", .{mg.seasonings[session.seasoning_cursor % 4]}, sx + 16, sy + 222, 13, .sky_blue);
+        },
+        .fishing => {
+            // River water + shore + animated bobber + progress & tension meters
+            rl.drawRectangleGradientV(sx + 1, sy + 1, sw - 2, 70, .{ .r = 66, .g = 112, .b = 176, .a = 255 }, .{ .r = 128, .g = 174, .b = 212, .a = 255 });
+            rl.drawRectangleGradientV(sx + 1, sy + 71, sw - 2, sh - 72, .{ .r = 22, .g = 86, .b = 148, .a = 255 }, .{ .r = 12, .g = 42, .b = 88, .a = 255 });
+            const bob_x = sx + 272;
+            const bob_y: i32 = sy + 132 + (if (session.fish_stage == .biting) @as(i32, 12) else @as(i32, @intCast((session.ticks / 10) % 4)));
+            rl.drawLine(sx + 60, sy + 54, bob_x, bob_y, .light_gray);
+            rl.drawCircle(bob_x, bob_y, 7, if (session.fish_stage == .biting) .red else .orange);
+            if (session.fish_stage == .biting or session.fish_stage == .reeling) {
+                rl.drawCircleLines(bob_x, bob_y, 16 + @as(f32, @floatFromInt(session.ticks % 16)), .sky_blue);
+            }
+            // Catch Progress & Line Tension bars
+            context.text("Reel Progress", sx + 20, sy + 186, 12, .ray_white);
+            rl.drawRectangle(sx + 120, sy + 186, 200, 14, .dark_gray);
+            rl.drawRectangle(sx + 120, sy + 186, @as(i32, @min(session.fish_progress, 100)) * 2, 14, .sky_blue);
+            context.text("Line Tension", sx + 20, sy + 210, 12, .ray_white);
+            rl.drawRectangle(sx + 120, sy + 210, 200, 14, .dark_gray);
+            rl.drawRectangle(sx + 120, sy + 210, @as(i32, @min(session.fish_tension, 100)) * 2, 14, if (session.fish_tension > 70) .red else .orange);
+        },
+        .dance => {
+            // Theater spotlight stage + visual directional prompt track
+            rl.drawRectangleGradientV(sx + 1, sy + 1, sw - 2, sh - 2, .{ .r = 46, .g = 22, .b = 64, .a = 255 }, .{ .r = 18, .g = 12, .b = 30, .a = 255 });
+            rl.drawEllipse(sx + 272, sy + 190, 180, 32, .{ .r = 212, .g = 175, .b = 76, .a = 64 });
+            context.numberText("Stage {d} / 3", .{@min(session.stage + 1, 3)}, sx + 224, sy + 18, 18, .gold);
+            const total: usize = @max(@as(usize, 1), session.dance_len);
+            const step_w: i32 = 60;
+            const start_x: i32 = sx + @divTrunc(sw - @as(i32, @intCast(total)) * step_w, 2);
+            for (0..total) |i| {
+                const bx = start_x + @as(i32, @intCast(i)) * step_w;
+                const by = sy + 92;
+                const done = i < session.dance_pos;
+                const current = i == session.dance_pos and session.phase == .active;
+                const bg: rl.Color = if (done) .{ .r = 36, .g = 132, .b = 76, .a = 255 } else if (current) .{ .r = 196, .g = 152, .b = 36, .a = 255 } else .{ .r = 42, .g = 48, .b = 72, .a = 255 };
+                rl.drawRectangle(bx, by, 50, 50, bg);
+                rl.drawRectangleLines(bx, by, 50, 50, if (current) .ray_white else .gold);
+                const glyph: []const u8 = switch (session.dance_seq[i]) {
+                    .up => "UP",
+                    .down => "DN",
+                    .left => "LT",
+                    .right => "RT",
+                };
+                context.text(glyph, bx + 13, by + 17, 16, .ray_white);
+            }
+        },
+        .whack_a_mole => {
+            // 4-hole dirt meadow + active mole + countdown timer bar
+            rl.drawRectangle(sx + 1, sy + 1, sw - 2, sh - 2, .{ .r = 42, .g = 76, .b = 42, .a = 255 });
+            const holes = [4]struct { x: i32, y: i32, lbl: []const u8 }{
+                .{ .x = sx + 272, .y = sy + 64, .lbl = "UP" },
+                .{ .x = sx + 272, .y = sy + 176, .lbl = "DOWN" },
+                .{ .x = sx + 148, .y = sy + 120, .lbl = "LEFT" },
+                .{ .x = sx + 396, .y = sy + 120, .lbl = "RIGHT" },
+            };
+            for (holes, 0..) |h, hi| {
+                rl.drawEllipse(h.x, h.y, 44, 20, .{ .r = 34, .g = 24, .b = 18, .a = 255 });
+                if (session.phase == .active and session.mole_hole == hi) {
+                    rl.drawCircle(h.x, h.y - 12, 18, .{ .r = 166, .g = 112, .b = 64, .a = 255 });
+                    rl.drawCircle(h.x - 5, h.y - 16, 2, .black);
+                    rl.drawCircle(h.x + 5, h.y - 16, 2, .black);
+                    rl.drawCircle(h.x, h.y - 10, 4, .orange);
+                }
+                context.text(h.lbl, h.x - 18, h.y + 22, 11, .gold);
+            }
+            const t_w: i32 = @intCast(@divTrunc(@as(u32, session.mole_remaining_ticks) * 480, 360));
+            rl.drawRectangle(sx + 32, sy + 224, 480, 10, .dark_gray);
+            rl.drawRectangle(sx + 32, sy + 224, t_w, 10, .gold);
+        },
+        .rope_climb => {
+            // Twin climbing ropes + golden summit bell + climbers
+            rl.drawRectangleGradientV(sx + 1, sy + 1, sw - 2, sh - 2, .{ .r = 26, .g = 46, .b = 84, .a = 255 }, .{ .r = 44, .g = 34, .b = 28, .a = 255 });
+            rl.drawRectangle(sx + 130, sy + 18, 284, 14, .{ .r = 128, .g = 96, .b = 48, .a = 255 });
+            rl.drawCircle(sx + 272, sy + 24, 10, .gold);
+            const rx_hero = sx + 196;
+            const rx_rival = sx + 348;
+            rl.drawRectangle(rx_hero - 2, sy + 32, 5, 196, .{ .r = 196, .g = 166, .b = 108, .a = 255 });
+            rl.drawRectangle(rx_rival - 2, sy + 32, 5, 196, .{ .r = 196, .g = 166, .b = 108, .a = 255 });
+            const hy = sy + 216 - @divTrunc(@as(i32, @min(session.climb_height, 100)) * 176, 100);
+            const ry = sy + 216 - @divTrunc(@as(i32, @min(session.rival_height, 100)) * 176, 100);
+            rl.drawCircle(rx_hero, hy, 12, .sky_blue);
+            context.text("YOU", rx_hero - 14, hy - 26, 11, .gold);
+            rl.drawCircle(rx_rival, ry, 12, .orange);
+            context.text("RIVAL", rx_rival - 18, ry - 26, 11, .orange);
+        },
+        .chinchirorin => {
+            // Wooden dice bowl + 3 player dice vs 3 banker dice
+            rl.drawEllipse(sx + 272, sy + 124, 170, 88, .{ .r = 96, .g = 58, .b = 30, .a = 255 });
+            rl.drawEllipseLines(sx + 272, sy + 124, 170, 88, .gold);
+            context.numberText("Wager: {d} potch", .{session.dice_wager}, sx + 20, sy + 14, 15, .gold);
+            for (0..3) |di| {
+                const px = sx + 178 + @as(i32, @intCast(di)) * 72;
+                rl.drawRectangle(px, sy + 72, 44, 44, .ray_white);
+                rl.drawRectangleLines(px, sy + 72, 44, 44, .black);
+                context.numberText("{d}", .{session.dice_player[di]}, px + 16, sy + 84, 20, .black);
+
+                rl.drawRectangle(px, sy + 136, 44, 44, .{ .r = 240, .g = 212, .b = 176, .a = 255 });
+                rl.drawRectangleLines(px, sy + 136, 44, 44, .black);
+                context.numberText("{d}", .{session.dice_banker[di]}, px + 16, sy + 148, 20, .red);
+            }
+            context.text("YOU", sx + 122, sy + 88, 13, .sky_blue);
+            context.text("TAI HO", sx + 112, sy + 150, 13, .orange);
+        },
+        .trading_post => {
+            context.numberText("Regional Market   Net Profit: {d} potch", .{session.trade_profit}, sx + 16, sy + 12, 15, .gold);
+            for (mg.trade_goods, 0..) |g, gi| {
+                const ry = sy + 42 + @as(i32, @intCast(gi)) * 24;
+                const sel = (session.cursor % mg.trade_goods.len) == gi;
+                if (sel) rl.drawRectangle(sx + 10, ry - 2, sw - 20, 20, .{ .r = 46, .g = 68, .b = 116, .a = 200 });
+                const price = session.trade_prices[gi];
+                const col: rl.Color = if (price < g.base_price) .green else if (price > (g.base_price * 125) / 100) .gold else .ray_white;
+                context.numberText("{s}{s}", .{ if (sel) "> " else "  ", g.name }, sx + 16, ry, 13, if (sel) .gold else .ray_white);
+                context.numberText("{d} potch (base {d})", .{ price, g.base_price }, sx + 210, ry, 13, col);
+                context.numberText("Held: {d}", .{session.trade_owned[gi]}, sx + 448, ry, 13, .sky_blue);
+            }
+        },
+        .richmond_detective => {
+            context.text("Richmond's Confidential Star Dossiers", sx + 16, sy + 12, 15, .gold);
+            for (mg.richmond_cases, 0..) |c, ci| {
+                const ry = sy + 44 + @as(i32, @intCast(ci)) * 28;
+                const sel = (session.cursor % mg.richmond_cases.len) == ci;
+                if (sel) rl.drawRectangle(sx + 10, ry - 2, sw - 20, 24, .{ .r = 46, .g = 68, .b = 116, .a = 200 });
+                context.numberText("{s}{s}   ({d} potch)", .{ if (sel) "> " else "  ", c.star_name, c.cost }, sx + 16, ry + 2, 14, if (sel) .gold else .ray_white);
+            }
+        },
+    }
+
+    context.panel(48, 336, 544, 60);
+    context.text(session.statusText(), 60, 350, 14, .ray_white);
     const hint: []const u8 = switch (session.phase) {
         .intro => "Confirm: Start   Cancel: Leave",
         .active => "Arrows/WASD + Confirm: Play   Cancel: Quit",
         .result => "Confirm / Cancel: Return to field",
     };
-    context.text(hint, 96, 294, 14, .light_gray);
+    context.text(hint, 60, 412, 14, .light_gray);
 }
 
 fn drawS2NamingOverlay(context: *const ui.Context, prompt: journey.S2NamingPrompt) void {
@@ -853,37 +1021,77 @@ fn drawS2WarScene(context: *const ui.Context, session: *const journey.war.s2.Ses
     }
 }
 
-fn drawEndingScene(context: *const ui.Context, state: *const journey.State) void {
+fn drawEndingScene(context: *const ui.Context, state: *const journey.State, res: *resources_mod.Resources) void {
     const active = &(state.active_ending orelse return);
     const asset = active.parsed.value;
     const total_phases = asset.bounded_ending.main_ending_phases;
-    context.window(12, 10, 616, 460);
-    context.numberText("Suikoden - Ending ({s})", .{if (active.phase_index < total_phases) "Finale" else "108 Stars of Destiny"}, 28, 26, 20, .gold);
+
+    // Starlit twilight backdrop across the full 640x480 stage.
+    rl.drawRectangleGradientV(0, 0, 640, 480, .{ .r = 10, .g = 16, .b = 38, .a = 255 }, .{ .r = 42, .g = 24, .b = 54, .a = 255 });
+    for (0..36) |si| {
+        const sx: i32 = @intCast((si * 97 + 19) % 624 + 8);
+        const sy: i32 = @intCast((si * 53 + 11) % 440 + 16);
+        const twinkle: u8 = if (((state.elapsed_ticks / 12) + si) % 3 == 0) 245 else 130;
+        rl.drawCircle(sx, sy, if ((si % 5) == 0) 2 else 1, .{ .r = 255, .g = 238, .b = 186, .a = twinkle });
+    }
+
+    context.window(12, 10, 616, 72);
+    const title_str: []const u8 = if (state.data.isSuikoden2()) "Suikoden II - 108 Stars Epilogue" else "Suikoden - 108 Stars Epilogue";
+    context.numberText("{s} ({s})", .{ title_str, if (active.phase_index < total_phases) "Finale" else "Epilogue Roll" }, 26, 20, 18, .gold);
     const alive_count = active.census.recruited + active.census.recruited_alternate;
     const lost_count = active.census.lost + active.census.lost_alternate;
-    context.numberText("Recruited: {d}   Fallen: {d}   Unrecruited: {d}", .{ alive_count, lost_count, active.census.absent }, 28, 56, 15, .light_gray);
+    context.numberText("Stars Gathered: {d}/108   Fallen: {d}   Unrecruited: {d}", .{ alive_count, lost_count, active.census.absent }, 26, 46, 13, .sky_blue);
+    // 108-Star Destiny progress gauge
+    const gauge_w: i32 = @intCast(@min(@as(usize, 180), (alive_count * 180) / 108));
+    rl.drawRectangle(430, 48, 180, 10, .dark_gray);
+    rl.drawRectangle(430, 48, gauge_w, 10, if (alive_count >= 108) .gold else .sky_blue);
+
     if (active.phase_index < total_phases) {
-        context.panel(28, 92, 584, 292);
-        context.numberText("Ending Sequence Phase {d} of {d}", .{ active.phase_index + 1, total_phases }, 44, 114, 17, .gold);
-        context.multilineText(asset.bounded_ending.text, 44, 160, 24, 16, .ray_white);
-        context.text("Press Z/Enter to advance.", 28, 412, 16, .gold);
+        context.window(24, 94, 592, 304);
+        context.numberText("Finale Scene {d} of {d}", .{ active.phase_index + 1, total_phases }, 44, 112, 17, .gold);
+        context.multilineText(asset.bounded_ending.text, 44, 152, 24, 16, .ray_white);
+        context.text("Thank you for playing OpenSuiko.", 44, 344, 15, .sky_blue);
+        context.text("Press Z / Enter to advance to the 108 Stars Epilogue.", 44, 418, 15, .gold);
     } else {
-        context.panel(28, 92, 584, 304);
+        context.window(24, 94, 592, 312);
         const start: usize = active.entry_cursor;
-        const end = @min(start + 8, asset.entries.len);
+        const end = @min(start + 4, asset.entries.len);
         for (asset.entries[start..end], 0..) |entry, row| {
             const result = endings.plan(asset, start + row, &active.recruit_flags) catch null;
-            const status_label: []const u8 = if (result) |res| switch (res.variant) {
-                .recruited => "Joined",
-                .recruited_alternate => "Joined (Alt)",
-                .lost => "Fallen",
-                .lost_alternate => "Fallen (Alt)",
-                .absent => "Absent",
-            } else "?";
-            const row_y: i32 = 108 + @as(i32, @intCast(row)) * 34;
-            context.numberText("{d}. {s} - {s}", .{ start + row + 1, entry.display_name, status_label }, 44, row_y, 15, .ray_white);
+            const status_label: []const u8 = if (result) |r| switch (r.variant) {
+                .recruited => "Joined the Liberation",
+                .recruited_alternate => "Joined (Special Fate)",
+                .lost => "Fallen in Battle",
+                .lost_alternate => "Fallen (Special Fate)",
+                .absent => "Never Met",
+            } else "Unknown";
+            const badge_col: rl.Color = if (result) |r| switch (r.variant) {
+                .recruited, .recruited_alternate => .gold,
+                .lost, .lost_alternate => .orange,
+                .absent => .light_gray,
+            } else .light_gray;
+
+            const card_y: i32 = 104 + @as(i32, @intCast(row)) * 72;
+            rl.drawRectangle(36, card_y, 568, 64, .{ .r = 18, .g = 26, .b = 48, .a = 220 });
+            rl.drawRectangleLines(36, card_y, 568, 64, .{ .r = 132, .g = 112, .b = 68, .a = 200 });
+
+            // Portrait frame sampled from the package atlas when available
+            const p_rect: ?field.Rect = if (state.data.isSuikoden2())
+                findS2PortraitRect(state, entry.display_name, entry.character_id == 1)
+            else
+                findPortraitRect(state.room_battles, entry.member_id);
+            rl.drawRectangle(44, card_y + 4, 56, 56, .{ .r = 10, .g = 14, .b = 26, .a = 255 });
+            if (p_rect) |rect| {
+                rl.drawTexturePro(res.atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = 44, .y = @floatFromInt(card_y + 4), .width = 56, .height = 56 }, .{ .x = 0, .y = 0 }, 0, .white);
+            } else {
+                context.numberText("#{d}", .{start + row + 1}, 56, card_y + 22, 16, badge_col);
+            }
+            rl.drawRectangleLines(44, card_y + 4, 56, 56, badge_col);
+
+            context.numberText("Star #{d}: {s}", .{ start + row + 1, entry.display_name }, 114, card_y + 12, 17, .ray_white);
+            context.text(status_label, 114, card_y + 38, 14, badge_col);
         }
-        context.text("Up/Down: Scroll Stars   |   Z/Enter: Continue", 28, 418, 15, .gold);
+        context.text("Up/Down: Browse 108 Stars Epilogue   |   Z/Enter: Finish & Unlock Gallery", 28, 422, 14, .gold);
     }
 }
 
@@ -968,7 +1176,7 @@ fn drawActiveScene(
                 );
             }
         },
-        .ending => drawEndingScene(context, state),
+        .ending => drawEndingScene(context, state, res),
         .battle => drawBattleScene(context, state, res),
     }
 }
