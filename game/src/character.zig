@@ -93,12 +93,58 @@ pub const OwnedCharacter = struct {
 };
 pub const WeaponAugment = struct { element: systems.WeaponRune = .none, fragments: [5]u8 = @splat(0) };
 
+/// Authentic Suikoden II Weapon Rune slot (embedded on a character's weapon
+/// independently of Head / Right Hand / Left Hand body rune slots).
+pub const S2WeaponRune = enum(u8) {
+    none = 0,
+    fury,
+    fire_lizard,
+    double_beat,
+    killer,
+    drain,
+    kindness,
+    water,
+    counter,
+    gale,
+    warrior,
+    wizard,
+
+    pub fn label(self: S2WeaponRune) []const u8 {
+        return switch (self) {
+            .none => "None",
+            .fury => "Fury",
+            .fire_lizard => "Fire Lizard",
+            .double_beat => "Double-Beat",
+            .killer => "Killer",
+            .drain => "Drain",
+            .kindness => "Kindness",
+            .water => "Water",
+            .counter => "Counter",
+            .gale => "Gale",
+            .warrior => "Warrior",
+            .wizard => "Wizard",
+        };
+    }
+
+    pub fn passiveId(self: S2WeaponRune) ?[]const u8 {
+        return switch (self) {
+            .double_beat => "double-beat",
+            .killer => "killer",
+            .counter => "counter",
+            .gale => "gale",
+            .water => "sunbeam",
+            else => null,
+        };
+    }
+};
+
 pub const CharacterExtra = struct {
     member_id: []const u8,
     weapon_element: systems.WeaponRune = .none,
     // Fire, water, wind, thunder, earth, in source order.
     weapon_fragments: [5]u8 = @splat(0),
     locked_equipment: [5]bool = @splat(false),
+    s2_weapon_rune: S2WeaponRune = .none,
 
     pub fn matches(self: CharacterExtra, member_id: []const u8) bool {
         if (self.member_id.len != 0) return std.mem.eql(u8, self.member_id, member_id);

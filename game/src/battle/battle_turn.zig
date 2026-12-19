@@ -145,7 +145,22 @@ fn applyActiveImpact(state: anytype) bool {
                     const target = state.progress.party.at(damage_target);
                     target.hp = @intCast(@as(u32, target.hp) -| effect.amount);
                     state.markPartyKnockout(damage_target);
-                } else state.enemy_hp[damage_target - state.partyCount()] = @intCast(@as(u32, state.enemy_hp[damage_target - state.partyCount()]) -| effect.amount);
+                } else {
+                    state.enemy_hp[damage_target - state.partyCount()] = @intCast(@as(u32, state.enemy_hp[damage_target - state.partyCount()]) -| effect.amount);
+                    if (effect.actor < state.partyCount() and effect.amount > 0) {
+                        const striker = state.progress.party.at(effect.actor);
+                        if (striker.hp > 0) {
+                            if (state.hasS2WeaponRune(effect.actor, .drain)) {
+                                const heal: u16 = @intCast(@max(@as(u32, 1), effect.amount / 4));
+                                striker.hp = @min(striker.max_hp, striker.hp +| heal);
+                            }
+                            if (state.hasS2WeaponRune(effect.actor, .fire_lizard)) {
+                                const burn: u16 = @max(@as(u16, 1), striker.max_hp / 20);
+                                striker.hp = if (striker.hp > burn) striker.hp - burn else 1;
+                            }
+                        }
+                    }
+                }
             }
         },
         .item => {

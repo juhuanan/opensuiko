@@ -1037,6 +1037,8 @@ pub const State = struct {
     pending_sfx: ?u16 = null,
     pending_battle: ?PendingBattle = null,
     pending_party_change: ?PartyChangeRequest = null,
+    /// Suikoden II 2-slot non-combat entourage/convoy (e.g. Apple, Richmond, Sierra).
+    convoy: [2]?u16 = .{ null, null },
     pending_service: ?ServiceRequest = null,
     pending_level_scale: ?PendingLevelScale = null,
     castle_level: u8 = 0,
@@ -1371,6 +1373,18 @@ pub const State = struct {
         for (&self.timers) |*timer| {
             if (timer.active) timer.elapsed_sec +|= seconds;
         }
+    }
+
+    pub fn setConvoy(self: *State, slot: u1, char_id: ?u16) void {
+        self.convoy[slot] = char_id;
+    }
+
+    pub fn hasConvoyMember(self: *const State, char_id: u16) bool {
+        return self.convoy[0] == char_id or self.convoy[1] == char_id;
+    }
+
+    pub fn clearConvoy(self: *State) void {
+        self.convoy = .{ null, null };
     }
 
     pub fn hasActiveModal(self: *const State) bool {

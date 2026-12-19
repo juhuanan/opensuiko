@@ -67,9 +67,59 @@ pub fn detachRune(self: *State, member: usize) !void {
     try rules.detachRune(&owned_member);
     self.setOwnedMember(member, owned_member);
 }
+pub fn runeAtSlot(self: *const State, member: usize, slot: @import("character").RuneSlot) ?systems.Rune {
+    const rules = self.content.systems orelse return null;
+    if (member >= self.partyCount()) return null;
+    const idx = self.characterAt(member).rune_slots.slot(slot) orelse return null;
+    if (idx >= rules.runes.len) return null;
+    return rules.runes[idx];
+}
+
+pub fn attachRuneSlot(self: *State, member: usize, slot: @import("character").RuneSlot, rune_index: usize) !void {
+    const rules = self.content.systems orelse return error.InvalidRune;
+    if (member >= self.partyCount() or rune_index >= rules.runes.len) return error.InvalidRune;
+    self.characterMut(member).rune_slots.setSlot(slot, rune_index);
+    if (slot == .right_hand and self.characterAt(member).rune == null) {
+        self.characterMut(member).rune = rune_index;
+    }
+}
+
+pub fn detachRuneSlot(self: *State, member: usize, slot: @import("character").RuneSlot) !void {
+    if (member >= self.partyCount()) return error.InvalidRune;
+    const removed = self.characterAt(member).rune_slots.slot(slot);
+    self.characterMut(member).rune_slots.setSlot(slot, null);
+    if (removed != null and self.characterAt(member).rune == removed) {
+        self.characterMut(member).rune = self.characterAt(member).rune_slots.right_hand orelse
+            self.characterAt(member).rune_slots.left_hand orelse
+            self.characterAt(member).rune_slots.head;
+    }
+}
+
+pub fn setS2WeaponRune(self: *State, member: usize, wr: @import("character").S2WeaponRune) void {
+    if (member >= self.partyCount()) return;
+    self.characterMut(member).extra.s2_weapon_rune = wr;
+}
+
+pub fn hasS2WeaponRune(self: *const State, member: usize, wr: @import("character").S2WeaponRune) bool {
+    if (member >= self.partyCount()) return false;
+    return self.characterAt(member).extra.s2_weapon_rune == wr;
+}
+
 pub fn hasRune(self: *const State, member: usize, id: []const u8) bool {
-    const owned = self.rune(member) orelse return false;
-    return std.mem.eql(u8, owned.id, id);
+    if (member >= self.partyCount()) return false;
+    if (self.rune(member)) |owned| {
+        if (std.mem.eql(u8, owned.id, id)) return true;
+    }
+    const ch_slots = [_]@import("character").RuneSlot{ .head, .right_hand, .left_hand };
+    for (ch_slots) |slot| {
+        if (self.runeAtSlot(member, slot)) |owned| {
+            if (std.mem.eql(u8, owned.id, id)) return true;
+        }
+    }
+    if (self.characterAt(member).extra.s2_weapon_rune.passiveId()) |pid| {
+        if (std.mem.eql(u8, pid, id)) return true;
+    }
+    return false;
 }
 pub fn runeHint(self: *const State, member: usize) []const u8 {
     if (self.rune_blocked[member]) return "Runes are blocked by a status condition.";
@@ -91,8 +141,15 @@ pub fn runeHint(self: *const State, member: usize) []const u8 {
     return "This rune's effect is unavailable.";
 }
 pub fn spellTier(self: *const State, member: usize, spell: usize) ?u2 {
-    const owned = self.rune(member) orelse return null;
-    for (owned.spells, 0..) |slot, tier| if (slot != null and slot.? == spell) return @intCast(tier);
+    if (self.rune(member)) |owned| {
+        for (owned.spells, 0..) |slot, tier| if (slot != null and slot.? == spell) return @intCast(tier);
+    }
+    const ch_slots = [_]@import("character").RuneSlot{ .head, .right_hand, .left_hand };
+    for (ch_slots) |rslot| {
+        if (self.runeAtSlot(member, rslot)) |owned| {
+            for (owned.spells, 0..) |slot, tier| if (slot != null and slot.? == spell) return @intCast(tier);
+        }
+    }
     return null;
 }
 pub fn canCast(self: *const State, member: usize, spell: usize) bool {
@@ -139,8 +196,15 @@ pub fn canUseRune(self: *const State, member: usize) bool {
     return self.canPhysicalRune(member) or self.hasMagic(member);
 }
 pub fn hasMagic(self: *const State, member: usize) bool {
-    const owned = self.rune(member) orelse return false;
-    for (owned.spells) |slot| if (slot) |spell| if (self.canCast(member, spell)) return true;
+    if (self.rune(member)) |owned| {
+        for (owned.spells) |slot| if (slot) |spell| if (self.canCast(member, spell)) return true;
+    }
+    const ch_slots = [_]@import("character").RuneSlot{ .head, .right_hand, .left_hand };
+    for (ch_slots) |rslot| {
+        if (self.runeAtSlot(member, rslot)) |owned| {
+            for (owned.spells) |slot| if (slot) |spell| if (self.canCast(member, spell)) return true;
+        }
+    }
     return false;
 }
 pub fn refillMagic(self: *State, member: usize) void {

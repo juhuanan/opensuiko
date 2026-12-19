@@ -18,7 +18,15 @@ pub fn resolvePhysicalDamage(self: *const State, attacker: usize, target: usize,
     const element = systems.weaponElement(weapon, augment.rune);
     const profile = if (target < self.partyCount()) self.partyProfile(target) else self.enemy(target - self.partyCount());
     const weak = if (element) |value| (if (profile.affinities) |affinities| affinities.get(value) else if (value == .fire) profile.fire_affinity else .neutral) == .weak else false;
-    return systems.physicalWeaponDamage(base, weak, augment);
+    var dmg = systems.physicalWeaponDamage(base, weak, augment);
+    // Authentic S2 Weapon Runes: Fury (perpetual Berserk), Fire Lizard (+50% fire strike), Warrior (+50% attack).
+    if (self.hasS2WeaponRune(attacker, .fury) or
+        self.hasS2WeaponRune(attacker, .fire_lizard) or
+        self.hasS2WeaponRune(attacker, .warrior))
+    {
+        dmg = (dmg * 3) / 2;
+    }
+    return dmg;
 }
 
 pub fn impactTick(self: *const State) u16 {

@@ -30,6 +30,8 @@ pub const Trigger = union(enum) {
         slot: ?usize = null,
         percent: u8,
     },
+    /// Fires once all enemy slots other than `protected_slot` are defeated (e.g. Beast Rune legs/head down).
+    other_enemies_down: usize,
     flag_set: u8,
 };
 
@@ -50,6 +52,12 @@ pub const Action = union(enum) {
         amount: u16,
         non_lethal: bool = true,
     },
+    /// Multi-party boss relay (e.g. 3-party Luca Blight battle): restores party wave & announces next squad.
+    swap_boss_wave: struct {
+        wave_index: u8,
+        speaker: []const u8,
+        announcement: []const u8,
+    },
     set_flag: u8,
 };
 
@@ -67,6 +75,7 @@ pub const Runner = struct {
     flags: u32 = 0,
     enemy_invincible: [6]bool = @splat(false),
     active_dialogue: ?Dialogue = null,
+    boss_wave: u8 = 1,
     started: bool = false,
 
     pub fn clear(self: *Runner) void {
@@ -79,6 +88,7 @@ pub const Runner = struct {
         self.flags = 0;
         self.enemy_invincible = @splat(false);
         self.active_dialogue = null;
+        self.boss_wave = 1;
         self.started = false;
     }
 
@@ -177,6 +187,15 @@ pub const Runner = struct {
                 }
                 break :blk max_total > 0 and cur * 100 <= max_total * cond.percent;
             },
+            .other_enemies_down => |protected_slot| blk: {
+                const count = state.enemyCount();
+                if (count <= 1 or protected_slot >= count) break :blk false;
+                for (0..count) |slot| {
+                    if (slot == protected_slot) continue;
+                    if (state.enemy_hp[slot] > 0) break :blk false;
+                }
+                break :blk true;
+            },
             .flag_set => |bit| self.hasFlag(bit),
         };
     }
@@ -231,6 +250,15 @@ pub const Runner = struct {
                     }
                 }
                 return false;
+            },
+            .swap_boss_wave => |cfg| {
+                self.boss_wave = cfg.wave_index;
+                for (0..state.partyCount()) |slot| {
+                    const m = state.progress.party.at(slot);
+                    m.hp = m.max_hp;
+                }
+                self.active_dialogue = .{ .speaker = cfg.speaker, .text = cfg.announcement };
+                return true;
             },
             .set_flag => |bit| {
                 self.setFlag(bit);
@@ -303,26 +331,66 @@ pub fn attachS2BossScript(runner: *Runner, room_id: []const u8, boss_name: []con
             .action = .{ .end_battle = .escaped },
         });
     } else if (std.mem.indexOf(u8, boss_name, "Luca") != null or std.mem.startsWith(u8, room_id, "vg")) {
+        // Iconic 3-Party Luca Blight battle relay (Flik's Squad -> Viktor's Squad -> Riou's Squad).
         _ = runner.addRule(.{
             .trigger = .battle_start,
-            .action = .{ .dialogue = .{ .speaker = "Luca Blight", .text = "Die, pig!!" } },
+            .action = .{ .dialogue = .{ .speaker = "Luca Blight", .text = "Die, pig!! (Party 1: Flik's Vanguard)" } },
         });
         _ = runner.addRule(.{
-            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 50 } },
-            .action = .{ .dialogue = .{ .speaker = "Luca Blight", .text = "It took hundreds to kill me, but I killed humans by the thousands!" } },
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 66 } },
+            .action = .{ .swap_boss_wave = .{
+                .wave_index = 2,
+                .speaker = "Viktor",
+                .announcement = "Fall back Flik! My squad takes the Mad Prince now! (Party 2: Viktor's Squad)",
+            } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 33 } },
+            .action = .{ .swap_boss_wave = .{
+                .wave_index = 3,
+                .speaker = "Luca Blight",
+                .announcement = "It took hundreds to kill me, but I killed humans by the thousands! (Party 3: Riou's Squad)",
+            } },
         });
     } else if (std.mem.indexOf(u8, boss_name, "Neclord") != null) {
         _ = runner.addRule(.{
             .trigger = .battle_start,
             .action = .{ .dialogue = .{ .speaker = "Neclord", .text = "Again you dare challenge the lord of the night?" } },
         });
-    } else if (std.mem.startsWith(u8, room_id, "vc20_")) {
+        _ = runner.addRule(.{
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 50 } },
+            .action = .{ .dialogue = .{ .speaker = "Kahn", .text = "The Star Dragon Sword is breaking his barrier -- press the attack!" } },
+        });
+    } else if (std.mem.indexOf(u8, boss_name, "Culgan") != null or std.mem.indexOf(u8, boss_name, "Seed") != null) {
         _ = runner.addRule(.{
             .trigger = .battle_start,
-            .action = .{ .dialogue = .{ .speaker = "Beast Rune", .text = "The Silver Wolf awakens in L'Renouille!" } },
+            .action = .{ .dialogue = .{ .speaker = "Culgan & Seed", .text = "For Highland and His Majesty Jowy -- we will not yield!" } },
+        });
+    } else if (std.mem.startsWith(u8, room_id, "vc20_") or std.mem.indexOf(u8, boss_name, "Beast") != null) {
+        // 4-Part Beast Rune final boss: Core (slot 3) is shielded until Head & both Legs fall.
+        _ = runner.addRule(.{
+            .trigger = .battle_start,
+            .action = .{ .set_enemy_invincible = .{ .slot = 3, .invincible = true } },
         });
         _ = runner.addRule(.{
-            .trigger = .{ .enemy_hp_at_most = .{ .slot = 0, .percent = 40 } },
+            .trigger = .battle_start,
+            .action = .{ .dialogue = .{ .speaker = "Beast Rune", .text = "The Silver Wolf awakens in L'Renouille! Destroy its head and limbs to expose the Rune Core!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .other_enemies_down = 3 },
+            .action = .{ .set_enemy_invincible = .{ .slot = 3, .invincible = false } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .other_enemies_down = 3 },
+            .action = .{ .set_flag = 1 },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .other_enemies_down = 3 },
+            .action = .{ .dialogue = .{ .speaker = "Beast Rune", .text = "The Beast's shield shatters -- the Beast Core is exposed!" } },
+        });
+        _ = runner.addRule(.{
+            .trigger = .{ .enemy_hp_at_most = .{ .slot = 3, .percent = 40 } },
+            .requires_flag = 1,
             .action = .{ .dialogue = .{ .speaker = "Beast Rune", .text = "The Beast Rune unleashes its final wrath!" } },
         });
     } else {
@@ -391,4 +459,71 @@ test "battle script triggers dialogue, invincibility, HP threshold, and forced r
     // Next tick hits <=50% threshold and forces scripted escape
     try std.testing.expect(runner.tick(&st, MockInput{}));
     try std.testing.expectEqual(@TypeOf(st.phase).escaped, st.phase);
+}
+
+test "S2 3-party Luca Blight relay and 4-part Beast Rune core shield unlock cleanly" {
+    const MockMember = struct { hp: u16, max_hp: u16 };
+    const MockEnemy = struct { max_hp: u16 };
+    const MockParty = struct {
+        members: [2]MockMember,
+        pub fn at(self: *@This(), idx: usize) *MockMember {
+            return &self.members[idx];
+        }
+    };
+    const MockState = struct {
+        phase: enum { entering, battle_menu, command, resolving, victory, defeat, escaped } = .battle_menu,
+        round: u32 = 1,
+        enemy_hp: [6]u16 = .{ 9000, 0, 0, 0, 0, 0 },
+        enemies: [4]MockEnemy = .{ .{ .max_hp = 9000 }, .{ .max_hp = 3800 }, .{ .max_hp = 3800 }, .{ .max_hp = 7500 } },
+        enemy_len: usize = 1,
+        progress: struct { party: MockParty } = .{ .party = .{ .members = .{ .{ .hp = 12, .max_hp = 200 }, .{ .hp = 5, .max_hp = 180 } } } },
+
+        pub fn enemyCount(self: *const @This()) usize {
+            return self.enemy_len;
+        }
+        pub fn enemy(self: *const @This(), idx: usize) MockEnemy {
+            return self.enemies[idx];
+        }
+        pub fn partyCount(self: *const @This()) usize {
+            return self.progress.party.members.len;
+        }
+    };
+    const MockInput = struct { confirm: bool = false, cancel: bool = false };
+
+    // 1. 3-Party Luca Blight wave relay restores party HP on wave 2 and wave 3.
+    var luca_st: MockState = .{};
+    var luca: Runner = .{};
+    attachS2BossScript(&luca, "vg01_0", "Luca Blight");
+    try std.testing.expect(luca.tick(&luca_st, MockInput{}));
+    try std.testing.expectEqual(@as(u8, 1), luca.boss_wave);
+    _ = luca.tick(&luca_st, MockInput{ .confirm = true });
+    luca_st.enemy_hp[0] = 5800; // <= 66% -> Wave 2 (Viktor's Squad)
+    try std.testing.expect(luca.tick(&luca_st, MockInput{}));
+    try std.testing.expectEqual(@as(u8, 2), luca.boss_wave);
+    try std.testing.expectEqual(@as(u16, 200), luca_st.progress.party.members[0].hp);
+    _ = luca.tick(&luca_st, MockInput{ .confirm = true });
+    luca_st.enemy_hp[0] = 2800; // <= 33% -> Wave 3 (Riou's Squad)
+    try std.testing.expect(luca.tick(&luca_st, MockInput{}));
+    try std.testing.expectEqual(@as(u8, 3), luca.boss_wave);
+
+    // 2. 4-Part Beast Rune keeps Core (slot 3) shielded until Head & Legs fall.
+    var beast_st: MockState = .{
+        .enemy_len = 4,
+        .enemy_hp = .{ 5500, 3800, 3800, 7500, 0, 0 },
+        .enemies = .{ .{ .max_hp = 5500 }, .{ .max_hp = 3800 }, .{ .max_hp = 3800 }, .{ .max_hp = 7500 } },
+    };
+    var beast: Runner = .{};
+    attachS2BossScript(&beast, "vc20_0", "Beast Head");
+    try std.testing.expect(beast.tick(&beast_st, MockInput{}));
+    try std.testing.expect(beast.enemy_invincible[3]);
+    _ = beast.tick(&beast_st, MockInput{ .confirm = true });
+    beast_st.enemy_hp[3] = 0;
+    _ = beast.tick(&beast_st, MockInput{});
+    try std.testing.expectEqual(@as(u16, 1), beast_st.enemy_hp[3]); // Core stays protected!
+    // Defeat Head + Right Leg + Left Leg -> Core unlocks!
+    beast_st.enemy_hp[0] = 0;
+    beast_st.enemy_hp[1] = 0;
+    beast_st.enemy_hp[2] = 0;
+    try std.testing.expect(beast.tick(&beast_st, MockInput{}));
+    try std.testing.expect(!beast.enemy_invincible[3]);
 }

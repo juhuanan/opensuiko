@@ -107,7 +107,8 @@ pub fn applyRoundBoundaryStatuses(state: *battle.State) void {
     for (&state.protection) |*rounds| rounds.* -|= 1;
     if (state.content.systems != null) for (state.progress.party.items(), 0..) |member, index| {
         if (state.participates(index) and state.protection[index] == 0) {
-            const regeneration: i32 = if (state.hasRune(index, "sunbeam")) 5 else 0;
+            const regeneration: i32 = (if (state.hasRune(index, "sunbeam")) @as(i32, 5) else 0) +
+                (if (state.hasS2WeaponRune(index, .kindness) or state.hasS2WeaponRune(index, .water)) @as(i32, 10) else 0);
             const poison: i32 = if (member.status == .poisoned) systems.battlePoison(member.max_hp) else 0;
             member.hp = @intCast(std.math.clamp(@as(i32, member.hp) + regeneration - poison, 0, member.max_hp));
             state.markPartyKnockout(index);

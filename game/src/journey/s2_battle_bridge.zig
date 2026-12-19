@@ -47,6 +47,76 @@ fn resolveEnemyVisualProfile(saved_enemies: []const battle.Profile, src: anytype
     return fallback;
 }
 
+const S2BossTemplate = struct {
+    name: []const u8,
+    max_hp: u16,
+    level: u8,
+    atk: u16,
+    def: u16,
+    mag: u16,
+    spd: u16,
+    potch: u32,
+    row: battle.Row,
+};
+
+fn buildS2BossFormation(
+    active: *journey.S2ActiveBattle,
+    room_id: []const u8,
+    template: battle.Profile,
+    commander_template: battle.Profile,
+) bool {
+    const specs: []const S2BossTemplate = if (std.mem.startsWith(u8, room_id, "vc20_")) &.{
+        .{ .name = "Beast Head", .max_hp = 5500, .level = 60, .atk = 210, .def = 135, .mag = 160, .spd = 130, .potch = 5000, .row = .front },
+        .{ .name = "Right Leg", .max_hp = 3800, .level = 58, .atk = 185, .def = 120, .mag = 110, .spd = 115, .potch = 2500, .row = .front },
+        .{ .name = "Left Leg", .max_hp = 3800, .level = 58, .atk = 185, .def = 120, .mag = 110, .spd = 115, .potch = 2500, .row = .front },
+        .{ .name = "Beast Core", .max_hp = 7500, .level = 62, .atk = 230, .def = 150, .mag = 195, .spd = 140, .potch = 10000, .row = .back },
+    } else if (std.mem.startsWith(u8, room_id, "vg")) &.{
+        .{ .name = "Luca Blight", .max_hp = 9000, .level = 54, .atk = 225, .def = 140, .mag = 110, .spd = 145, .potch = 15000, .row = .front },
+    } else if (std.mem.startsWith(u8, room_id, "vi") or std.mem.indexOf(u8, room_id, "tinto") != null) &.{
+        .{ .name = "Neclord", .max_hp = 6500, .level = 46, .atk = 180, .def = 125, .mag = 165, .spd = 130, .potch = 8000, .row = .front },
+    } else if (std.mem.startsWith(u8, room_id, "vc19_")) &.{
+        .{ .name = "Culgan", .max_hp = 4200, .level = 56, .atk = 195, .def = 130, .mag = 130, .spd = 145, .potch = 6000, .row = .front },
+        .{ .name = "Seed", .max_hp = 4200, .level = 56, .atk = 205, .def = 125, .mag = 115, .spd = 140, .potch = 6000, .row = .front },
+    } else if (std.mem.startsWith(u8, room_id, "va01_")) &.{
+        .{ .name = "Captain Rowd", .max_hp = 260, .level = 8, .atk = 44, .def = 24, .mag = 14, .spd = 32, .potch = 300, .row = .back },
+        .{ .name = "Highland Soldier", .max_hp = 65, .level = 4, .atk = 24, .def = 14, .mag = 8, .spd = 20, .potch = 80, .row = .front },
+        .{ .name = "Highland Soldier", .max_hp = 65, .level = 4, .atk = 24, .def = 14, .mag = 8, .spd = 20, .potch = 80, .row = .front },
+    } else return false;
+
+    var count: usize = 0;
+    for (specs, 0..) |sp, i| {
+        if (count >= 6) break;
+        const vis = if (i == 0) commander_template else template;
+        active.enemy_ids[count] = foe_ids[count];
+        active.enemy_positions[count] = default_positions[if (sp.row == .front) count % 3 else 3 + (count % 3)];
+        active.enemy_rows[count] = sp.row;
+        active.enemies[count] = .{
+            .id = foe_ids[count],
+            .name = sp.name,
+            .max_hp = sp.max_hp,
+            .level = sp.level,
+            .stats = .{
+                .attack = sp.atk,
+                .magic = sp.mag,
+                .skill = @max(@as(u16, 20), sp.atk / 2),
+                .defense = sp.def,
+                .magic_defense = sp.def,
+                .speed = sp.spd,
+                .luck = 20,
+            },
+            .sprite = vis.sprite,
+            .attack = vis.attack,
+            .motion = template.motion,
+            .money = sp.potch,
+        };
+        count += 1;
+    }
+    if (count == 0) return false;
+    active.enemy_count = count;
+    active.fallback_only = false;
+    return true;
+}
+
 pub fn begin(
     state: *journey.State,
     vm: *s2_event_runtime.State,
@@ -132,6 +202,14 @@ pub fn begin(
                     built_from_catalog = true;
                 }
             }
+        }
+    }
+
+    if (!built_from_catalog and site.mode == 1) {
+        const room_id = state.package.rooms[state.field_state.room].id;
+        const cmd_tmpl = if (saved_enemies.len > 1) saved_enemies[1] else template;
+        if (buildS2BossFormation(&active, room_id, template, cmd_tmpl)) {
+            built_from_catalog = true;
         }
     }
 

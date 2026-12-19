@@ -339,6 +339,93 @@ pub fn exportSpellVfx(
         });
     }
 
+    // Also decode S2 Unite VFX (`CDROM/170_UNIT/`) & Monster Special Effects (`CDROM/190_MEFE/`)
+    // when present on disc, packing bounded representative animation pieces into the shared atlas.
+    const ExtraDir = struct { prefix: []const u8, id_prefix: []const u8, wash: [3]u8, limit: usize };
+    const extra_dirs = [_]ExtraDir{
+        .{ .prefix = "CDROM/170_UNIT/", .id_prefix = "s2_unit_", .wash = .{ 112, 92, 40 }, .limit = 16 },
+        .{ .prefix = "CDROM/190_MEFE/", .id_prefix = "s2_mefe_", .wash = .{ 96, 42, 88 }, .limit = 16 },
+    };
+    for (extra_dirs) |ed| {
+        var added: usize = 0;
+        for (entries) |e| {
+            if (added >= ed.limit) break;
+            if (e.dir or !std.mem.startsWith(u8, e.path, ed.prefix) or !std.mem.endsWith(u8, e.path, ".BIN")) continue;
+            if (e.size == 0 or e.size > 512 * 1024) continue;
+            var ov_arena = std.heap.ArenaAllocator.init(gpa);
+            defer ov_arena.deinit();
+            const oa = ov_arena.allocator();
+            const raw = image.extract(io, oa, e.lba, e.size) catch continue;
+            const sec_offs = s2_duels.findSectionOffsets(oa, raw, overlay_base) catch continue;
+            if (sec_offs.len == 0) continue;
+
+            var pieces_buf: std.ArrayList(u16) = .empty;
+            for (sec_offs) |so| {
+                if (pieces_buf.items.len >= 4) break;
+                var sec = s2_duels.parseRelocatedSection(oa, raw, overlay_base, so) catch continue;
+                defer sec.deinit(oa);
+                if (sec.pieces.len == 0) continue;
+                const stride: usize = @max(@as(usize, 1), sec.pieces.len / 4);
+                var pi: usize = 0;
+                while (pi < sec.pieces.len and pieces_buf.items.len < 4) : (pi += stride) {
+                    const img = (sec.renderPieceRgba(oa, pi) catch null) orelse continue;
+                    if (img.width == 0 or img.height == 0 or !hasVisiblePixels(img.pixels)) continue;
+                    const rect = try atlas.place(gpa, img.pixels, img.width, img.height);
+                    const eidx: u16 = @intCast(entry_list.items.len);
+                    try entry_list.append(arena, rect);
+                    const pidx: u16 = @intCast(piece_list.items.len);
+                    try piece_list.append(arena, try arena.dupe(u16, &.{eidx}));
+                    try pieces_buf.append(arena, pidx);
+                }
+            }
+            if (pieces_buf.items.len == 0) continue;
+            overlays_decoded += 1;
+            added += 1;
+
+            const base_name = std.fs.path.basename(e.path);
+            const stem = base_name[0 .. base_name.len - 4];
+            const duration: u16 = 36;
+            const impact: u16 = 18;
+            const samples = try arena.alloc(SampleZon, duration);
+            const washes = try arena.alloc(RgbZon, duration);
+            for (0..duration) |t| {
+                const fi = (t * pieces_buf.items.len) / duration;
+                const pidx = pieces_buf.items[@min(fi, pieces_buf.items.len - 1)];
+                const dist: u32 = if (t <= impact) @intCast(impact - t) else @intCast(t - impact);
+                const intensity: u32 = if (dist >= impact) 0 else (impact - dist);
+                const scale_q12: i32 = 3072 + @as(i32, @intCast((intensity * 2048) / impact));
+                const tv: u8 = @intCast(@min(@as(u32, 127), 48 + (intensity * 79) / impact));
+                samples[t] = .{
+                    .visible = true,
+                    .piece = pidx,
+                    .position = .{ 0, 0, -@as(i32, @intCast((t * 12) / duration)) },
+                    .scale = .{ scale_q12, scale_q12, 4096 },
+                    .size = scale_q12,
+                    .tint = .{ tv, tv, tv },
+                };
+                washes[t] = .{
+                    @intCast((@as(u32, ed.wash[0]) * intensity) / impact),
+                    @intCast((@as(u32, ed.wash[1]) * intensity) / impact),
+                    @intCast((@as(u32, ed.wash[2]) * intensity) / impact),
+                };
+            }
+            try spell_list.append(arena, .{
+                .id = try std.fmt.allocPrint(arena, "{s}{s}", .{ ed.id_prefix, stem }),
+                .name = try arena.dupe(u8, stem),
+                .program = .{
+                    .group = true,
+                    .impact = impact,
+                    .duration = duration,
+                    .initial_draws = 0,
+                    .tracks = try arena.dupe([]const SampleZon, &.{samples}),
+                    .objects = try arena.dupe(ObjectZon, &.{.{ .anchor = .target, .track = 0, .start = 0, .blend = .additive }}),
+                    .wash = washes,
+                    .wash_blend = .additive,
+                },
+            });
+        }
+    }
+
     if (spell_list.items.len == 0 or entry_list.items.len == 0) return .{};
 
     const atlas_h = atlas.finalHeight();
