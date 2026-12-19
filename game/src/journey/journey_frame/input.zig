@@ -14,6 +14,8 @@ pub const FrameInput = struct {
     safe: recovery_layer.Sample,
     erase_key: bool,
     title_text: []const u8,
+    cycle_shader: bool = false,
+    reload_shaders: bool = false,
 };
 
 pub const InputState = struct {
@@ -73,7 +75,13 @@ pub const InputState = struct {
         };
         const safe = self.recovery.frame(raw);
         const title_text = if (title_phase == .hero_name) self.typed[0..self.typed_len] else &.{};
-        return .{ .safe = safe, .erase_key = erase_key, .title_text = title_text };
+        return .{
+            .safe = safe,
+            .erase_key = erase_key,
+            .title_text = title_text,
+            .cycle_shader = !naming and rl.isKeyPressed(.f8),
+            .reload_shaders = !naming and rl.isKeyPressed(.f9),
+        };
     }
 
     pub fn accumulateGameplay(self: *InputState, safe: recovery_layer.Sample) void {

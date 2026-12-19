@@ -300,22 +300,27 @@ fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
 
 fn drawSetup(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
-    menuText(context, "Setup", 174, 65, 22, .gold);
-    const base_names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect" };
-    const start_y: i32 = if (menu.is_s2) 102 else 112;
-    const step_y: i32 = if (menu.is_s2) 27 else 38;
+    menuText(context, "Setup", 174, 58, 20, .gold);
+    const base_names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect", "Scaling", "Refresh", "Shader" };
+    const start_y: i32 = if (menu.is_s2) 86 else 92;
+    const step_y: i32 = if (menu.is_s2) 22 else 28;
+    const font_sz: i32 = if (menu.is_s2) 14 else 16;
+    const val_x: i32 = 342;
     for (base_names, 0..) |label, i| {
         const y: i32 = start_y + @as(i32, @intCast(i)) * step_y;
-        context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", context.label(.menu, label, label) }, 174, y, 17, .ray_white);
+        context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", context.label(.menu, label, label) }, 170, y, font_sz, .ray_white);
         if (i < 2) {
-            context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 17, .sky_blue);
+            context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, val_x, y, font_sz, .sky_blue);
         } else {
             const val: []const u8 = switch (i) {
                 2 => if (menu.preferences.fullscreen) "Full screen" else "Windowed",
                 3 => if (menu.preferences.vsync) "On" else "Off",
-                else => if (menu.preferences.widescreen) "16:9" else "4:3",
+                4 => if (menu.preferences.widescreen) "16:9" else "4:3",
+                5 => menu.preferences.scaling.label(),
+                6 => menu.preferences.refresh_rate.label(),
+                else => menu.shaderLabel(),
             };
-            context.text(val, 366, y, 16, .sky_blue);
+            context.text(val, val_x, y, font_sz - 1, .sky_blue);
         }
     }
     if (menu.is_s2) {
@@ -325,14 +330,14 @@ fn drawSetup(menu: pause.State, context: *const ui.Context) void {
             .{ .label = "108 Stars", .action = "View" },
         };
         for (s2_rows, 0..) |row, offset| {
-            const idx = 5 + offset;
+            const idx = base_names.len + offset;
             const y: i32 = start_y + @as(i32, @intCast(idx)) * step_y;
-            context.numberText("{s}{s}", .{ if (menu.setup_row == idx) "> " else "  ", row.label }, 174, y, 17, .ray_white);
-            context.text(row.action, 366, y, 16, .gold);
+            context.numberText("{s}{s}", .{ if (menu.setup_row == idx) "> " else "  ", row.label }, 170, y, font_sz, .ray_white);
+            context.text(row.action, val_x, y, font_sz - 1, .gold);
         }
     }
-    menuText(context, "Left / right: change", 174, 326, 15, .ray_white);
-    menuText(context, "Changes save separately from your journey.", 174, 350, 12, .light_gray);
+    menuText(context, "Left/Right: change   F8: shader  F9: reload", 170, 336, 12, .ray_white);
+    menuText(context, "Changes save separately from your journey.", 170, 355, 12, .light_gray);
 }
 
 fn drawFormation(menu: pause.State, game: field.State, context: *const ui.Context) void {

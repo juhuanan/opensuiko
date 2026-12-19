@@ -22,6 +22,7 @@ const world_view = @import("world_view");
 const world = @import("world");
 const war_view = @import("war_view");
 const endings = @import("endings");
+const post_shader_mod = @import("post_shader");
 const resources_mod = @import("resources.zig");
 const dialogue_presentation = journey.field_dialogue_view.presentation;
 
@@ -905,6 +906,13 @@ pub const Presentation = struct {
     fade: recovery_layer.display.ModeFade = .{},
     presented_mode: ?journey.Mode = null,
     has_battle_field_frame: bool = false,
+    has_rendered_canvas: bool = false,
+    last_collision: bool = false,
+    last_menu_phase: pause.Phase = .closed,
+    last_use_wide: bool = false,
+    shader_time: f32 = 0.0,
+    frame_counter: i32 = 0,
+    subframe_index: i32 = 0,
 
     pub fn present(
         self: *Presentation,
@@ -915,79 +923,148 @@ pub const Presentation = struct {
         recovery: *recovery_layer.Recovery,
         gameplay_ticks: u8,
         collision: bool,
+        frame_seconds: f32,
+        effective_hz: i32,
     ) !void {
         const scene = resolveScene(state, title);
-        const context: ui.Context = .{
-            .source = if (boot_state.bundle.ui) |*font| .{ .font = font, .atlas = res.atlas } else null,
-            .utf8_font = res.utf8_font,
-            .language_atlas = res.field_font,
-            .appearance = if (scene != .title)
-                (if (state.field_state.progress.story.scenario) |story| story.window_appearance else .{})
-            else
-                .{},
-        };
-        try res.syncPartyBackground(scene == .party_selection);
-        try prepareSubRenderers(&context, boot_state, state, res, scene, collision);
-
-        const frame_source: rl.Rectangle = .{ .x = 0, .y = 0, .width = 640, .height = -480 };
-        const next_mode: ?journey.Mode = if (scene != .title)
-            (if (state.mode == .defeat) .battle else state.mode)
-        else
-            null;
-        self.fade.advance(gameplay_ticks);
-        if (next_mode == null) {
-            self.fade = .{};
-            self.has_battle_field_frame = false;
-        } else if (self.presented_mode != null and next_mode != self.presented_mode) {
-            self.has_battle_field_frame = self.presented_mode == .field and next_mode == .battle and state.combat.phase == .entering;
-            if (self.has_battle_field_frame or !self.fade.showsOutgoing()) {
-                rl.beginTextureMode(res.outgoing_canvas);
-                defer rl.endTextureMode();
-                rl.clearBackground(.black);
-                rl.drawTextureRec(res.canvas.gpu.texture, frame_source, .{ .x = 0, .y = 0 }, .white);
-            }
-            if (self.has_battle_field_frame) self.fade = .{} else self.fade.begin();
-        }
-        self.presented_mode = next_mode;
-        {
-            // Commit the actual scene target only after every draw succeeds.
-            // This is the port canvas, not an S2 resident's native draw page.
-            const pass = try res.canvas.begin(null, if (scene == .battle) .{ .shared_battle = &state.combat } else .{ .journey_scene = state });
-            errdefer res.canvas.abort(pass);
-            rl.clearBackground(.black);
-            try drawActiveScene(&context, boot_state, state, title, res, scene);
-            if (self.has_battle_field_frame and scene == .battle and state.combat.phase == .entering) {
-                if (battle_entrance.wipeRadius(state.combat.camera_ticks)) |radius| drawBattleWipe(res.outgoing_canvas.texture, radius);
-            }
-            _ = try res.canvas.finish(pass);
-        }
-
-        // Keep the last valid layout through unsupported transient window sizes.
         const screen_w = rl.getScreenWidth();
         const screen_h = rl.getScreenHeight();
         const use_wide = state.menu.preferences.widescreen and screen_w >= 852 and screen_h >= 480;
-        const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;
-        if (use_wide) {
-            const vp_frame = pause.viewport.CameraFrame.compute(.widescreen_16_9, 320, 240, 160, 120);
-            const offset_x: f32 = @floatFromInt(vp_frame.worldToScreenX(0) * 2);
-            const offset_y: f32 = @floatFromInt(vp_frame.worldToScreenY(0) * 2);
-            rl.beginTextureMode(res.wide_canvas);
-            defer rl.endTextureMode();
-            rl.clearBackground(.black);
-            rl.drawTextureRec(frame, frame_source, .{ .x = offset_x, .y = offset_y }, .white);
+        const frame_source: rl.Rectangle = .{ .x = 0, .y = 0, .width = 640, .height = -480 };
+
+        const scene_dirty = !self.has_rendered_canvas or
+            gameplay_ticks > 0 or
+            scene == .title or
+            collision != self.last_collision or
+            state.menu.phase != self.last_menu_phase or
+            use_wide != self.last_use_wide;
+
+        if (scene_dirty) {
+            const context: ui.Context = .{
+                .source = if (boot_state.bundle.ui) |*font| .{ .font = font, .atlas = res.atlas } else null,
+                .utf8_font = res.utf8_font,
+                .language_atlas = res.field_font,
+                .appearance = if (scene != .title)
+                    (if (state.field_state.progress.story.scenario) |story| story.window_appearance else .{})
+                else
+                    .{},
+            };
+            try res.syncPartyBackground(scene == .party_selection);
+            try prepareSubRenderers(&context, boot_state, state, res, scene, collision);
+
+            const next_mode: ?journey.Mode = if (scene != .title)
+                (if (state.mode == .defeat) .battle else state.mode)
+            else
+                null;
+            self.fade.advance(gameplay_ticks);
+            if (next_mode == null) {
+                self.fade = .{};
+                self.has_battle_field_frame = false;
+            } else if (self.presented_mode != null and next_mode != self.presented_mode) {
+                self.has_battle_field_frame = self.presented_mode == .field and next_mode == .battle and state.combat.phase == .entering;
+                if (self.has_battle_field_frame or !self.fade.showsOutgoing()) {
+                    rl.beginTextureMode(res.outgoing_canvas);
+                    defer rl.endTextureMode();
+                    rl.clearBackground(.black);
+                    rl.drawTextureRec(res.canvas.gpu.texture, frame_source, .{ .x = 0, .y = 0 }, .white);
+                }
+                if (self.has_battle_field_frame) self.fade = .{} else self.fade.begin();
+            }
+            self.presented_mode = next_mode;
+            {
+                // Commit the actual scene target only after every draw succeeds.
+                // This is the port canvas, not an S2 resident's native draw page.
+                const pass = try res.canvas.begin(null, if (scene == .battle) .{ .shared_battle = &state.combat } else .{ .journey_scene = state });
+                errdefer res.canvas.abort(pass);
+                rl.clearBackground(.black);
+                try drawActiveScene(&context, boot_state, state, title, res, scene);
+                if (self.has_battle_field_frame and scene == .battle and state.combat.phase == .entering) {
+                    if (battle_entrance.wipeRadius(state.combat.camera_ticks)) |radius| drawBattleWipe(res.outgoing_canvas.texture, radius);
+                }
+                _ = try res.canvas.finish(pass);
+            }
+
+            const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;
+            if (use_wide) {
+                const vp_frame = pause.viewport.CameraFrame.compute(.widescreen_16_9, 320, 240, 160, 120);
+                const offset_x: f32 = @floatFromInt(vp_frame.worldToScreenX(0) * 2);
+                const offset_y: f32 = @floatFromInt(vp_frame.worldToScreenY(0) * 2);
+                rl.beginTextureMode(res.wide_canvas);
+                defer rl.endTextureMode();
+                rl.clearBackground(.black);
+                rl.drawTextureRec(frame, frame_source, .{ .x = offset_x, .y = offset_y }, .white);
+            }
+            self.has_rendered_canvas = true;
+            self.last_collision = collision;
+            self.last_menu_phase = state.menu.phase;
+            self.last_use_wide = use_wide;
         }
 
-        const layout = recovery.layout(if (use_wide) .journey_widescreen else .journey, .{ .width = screen_w, .height = screen_h });
+        const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;
+        const fit_screen = state.menu.preferences.scaling == .fit;
+        const layout = recovery.layoutScaled(if (use_wide) .journey_widescreen else .journey, .{ .width = screen_w, .height = screen_h }, fit_screen);
         const present_tex = if (use_wide) res.wide_canvas.texture else frame;
         const present_src: rl.Rectangle = if (use_wide) .{ .x = 0, .y = 0, .width = 852, .height = -480 } else frame_source;
-        rl.beginDrawing();
-        defer rl.endDrawing();
-        rl.clearBackground(.black);
-        rl.drawTexturePro(present_tex, present_src, .{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .width = @floatFromInt(layout.width), .height = @floatFromInt(layout.height) }, .{ .x = 0, .y = 0 }, 0, .white);
-        const opacity = self.fade.alpha();
-        if (opacity != 0) {
-            rl.drawRectangle(layout.x, layout.y, layout.width, layout.height, .{ .r = 0, .g = 0, .b = 0, .a = opacity });
+
+        const render_w = rl.getRenderWidth();
+        const render_h = rl.getRenderHeight();
+        const scale_x: f32 = if (screen_w > 0) @as(f32, @floatFromInt(render_w)) / @as(f32, @floatFromInt(screen_w)) else 1.0;
+        const scale_y: f32 = if (screen_h > 0) @as(f32, @floatFromInt(render_h)) / @as(f32, @floatFromInt(screen_h)) else 1.0;
+
+        self.shader_time += @min(@max(frame_seconds, 0.0), 0.1);
+        self.frame_counter +%= 1;
+        const subframe_count: i32 = @max(1, @min(4, @divTrunc(effective_hz + 30, 60)));
+        if (gameplay_ticks > 0 or subframe_count <= 1) {
+            self.subframe_index = 0;
+        } else {
+            self.subframe_index = @mod(self.subframe_index + 1, subframe_count);
         }
+
+        const opacity = self.fade.alpha();
+        const bright: u8 = 255 - opacity;
+        const post_params: post_shader_mod.PresentParams = .{
+            .source_tex = present_tex,
+            .source_rect = present_src,
+            .dest_rect = rl.Rectangle{
+                .x = @floatFromInt(layout.x),
+                .y = @floatFromInt(layout.y),
+                .width = @floatFromInt(layout.width),
+                .height = @floatFromInt(layout.height),
+            },
+            .logical_w = if (use_wide) @as(f32, 426.0) else @as(f32, 320.0),
+            .logical_h = @as(f32, 240.0),
+            .render_scale_x = scale_x,
+            .render_scale_y = scale_y,
+            .time_seconds = self.shader_time,
+            .frame_index = self.frame_counter,
+            .subframe_index = self.subframe_index,
+            .subframe_count = subframe_count,
+            .source_dirty = scene_dirty,
+            .tint = rl.Color{ .r = bright, .g = bright, .b = bright, .a = 255 },
+        };
+
+        res.post_shader.preparePasses(post_params);
+
+        {
+            rl.beginDrawing();
+            defer rl.endDrawing();
+            rl.clearBackground(.black);
+            res.post_shader.drawFinal(post_params);
+
+            if (res.post_shader.tickStatus(frame_seconds)) |toast| {
+                var zbuf: [132]u8 = @splat(0);
+                const n = @min(toast.len, 128);
+                @memcpy(zbuf[0..n], toast[0..n]);
+                const text_w = rl.measureText(zbuf[0..n :0], 16);
+                const tx = layout.x + 14;
+                const ty = layout.y + 12;
+                rl.drawRectangle(tx - 8, ty - 5, text_w + 16, 26, .{ .r = 10, .g = 14, .b = 26, .a = 210 });
+                rl.drawRectangleLines(tx - 8, ty - 5, text_w + 16, 26, .{ .r = 212, .g = 175, .b = 76, .a = 220 });
+                rl.drawText(zbuf[0..n :0], tx, ty, 16, .ray_white);
+            }
+        }
+
+        res.post_shader.recordPreviousFrame(post_params);
     }
 };
 

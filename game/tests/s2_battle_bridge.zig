@@ -2585,9 +2585,9 @@ test "s2_battle_bridge: Setup menu exposes S2 Castle Name, Army Name, and 108 St
     const vm = &s.s2_vm.?;
     try std.testing.expect(s.menu.is_s2);
 
-    // Row 5 -> Castle Name
+    // Row 8 -> Castle Name
     s.menu.phase = .setup;
-    s.menu.setup_row = 5;
+    s.menu.setup_row = 8;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
     try std.testing.expect(s.s2_naming != null);
     try std.testing.expectEqual(@as(journey.S2NamingKind, .castle), s.s2_naming.?.kind);
@@ -2597,9 +2597,9 @@ test "s2_battle_bridge: Setup menu exposes S2 Castle Name, Army Name, and 108 St
     try std.testing.expect(s.s2_naming == null);
     try std.testing.expectEqualStrings("Toran", vm.castleName());
 
-    // Row 6 -> Army Name
+    // Row 9 -> Army Name
     s.menu.phase = .setup;
-    s.menu.setup_row = 6;
+    s.menu.setup_row = 9;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
     try std.testing.expect(s.s2_naming != null);
     try std.testing.expectEqual(@as(journey.S2NamingKind, .army), s.s2_naming.?.kind);
@@ -2609,10 +2609,10 @@ test "s2_battle_bridge: Setup menu exposes S2 Castle Name, Army Name, and 108 St
     try std.testing.expect(s.s2_naming == null);
     try std.testing.expectEqualStrings("Shinobi", vm.armyName());
 
-    // Row 7 -> 108 Stars Tablet (with recruited count synced from VM, without spuriously setting index 0)
+    // Row 10 -> 108 Stars Tablet (with recruited count synced from VM, without spuriously setting index 0)
     vm.setStarRecruited(12, true);
     s.menu.phase = .setup;
-    s.menu.setup_row = 7;
+    s.menu.setup_row = 10;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
     try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .tablet), s.menu.phase);
     try std.testing.expect(s.menu.tablet_view != null);

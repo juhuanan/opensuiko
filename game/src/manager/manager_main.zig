@@ -15,6 +15,7 @@ const playground_view = @import("playground_view.zig");
 const raylib_app = @import("raylib_app");
 const rl = @import("raylib");
 const runner = @import("manager_runner");
+const shader_plugins = @import("shader_plugins");
 
 const Tab = manager_state.Tab;
 const AssetCategory = manager_state.AssetCategory;
@@ -357,6 +358,32 @@ const App = struct {
         _ = self.job.startOwnedArgv("Installing campaign package...", argv, false) catch {};
     }
 
+    fn openShadersFolder(self: *App) void {
+        const dir_path = shader_plugins.ensureUserShadersDir(self.io, self.gpa, self.init_ctx.environ_map) orelse {
+            self.setStatus("Could not resolve user shaders folder.");
+            return;
+        };
+        defer self.gpa.free(dir_path);
+        const os_tag = @import("builtin").os.tag;
+        const opener: []const u8 = switch (os_tag) {
+            .macos => "open",
+            .windows => "explorer.exe",
+            else => "xdg-open",
+        };
+        const argv = self.gpa.alloc([]u8, 2) catch return;
+        argv[0] = self.gpa.dupe(u8, opener) catch {
+            self.gpa.free(argv);
+            return;
+        };
+        argv[1] = self.gpa.dupe(u8, dir_path) catch {
+            self.gpa.free(argv[0]);
+            self.gpa.free(argv);
+            return;
+        };
+        _ = self.job.startOwnedArgv("Opening custom shaders folder...", argv, false) catch {};
+        self.setStatus("Opened custom shaders folder (drop shader.zon + .fs packs here; F8/F9 in-game).");
+    }
+
     fn chooseLibraryFolder(self: *App) void {
         const os_tag = @import("builtin").os.tag;
         const argv: []const []const u8 = switch (os_tag) {
@@ -650,7 +677,10 @@ const App = struct {
             tx += bw + 6;
         }
 
-        // Top-right active package + validate + launch buttons
+        // Top-right active package + shaders + validate + launch buttons
+        if (gui.button(.{ .x = w - 318, .y = 8, .w = 90, .h = 30 }, "Shaders", true)) {
+            self.openShadersFolder();
+        }
         if (gui.button(.{ .x = w - 220, .y = 8, .w = 100, .h = 30 }, "Validate", self.active_pkg_path != null)) {
             self.startValidateActive();
         }

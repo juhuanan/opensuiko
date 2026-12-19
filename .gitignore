@@ -166,6 +166,9 @@ game/zig-out
 !/kit/data/curated/**/*.lua
 /game/assets/**/*.json
 /game/assets/**/*.zon
+!/game/assets/shaders/
+!/game/assets/shaders/**/
+!/game/assets/shaders/**/*.zon
 /game/tests/fixtures/**
 !/game/tests/fixtures/simulation/
 !/game/tests/fixtures/simulation/*.zon

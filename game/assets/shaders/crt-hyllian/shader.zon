@@ -1,0 +1,27 @@
+.{
+    .schema = "opensuiko-shader/1",
+    .id = "crt-hyllian",
+    .name = "CRT Hyllian (Community)",
+    .author = "Hyllian / hunterk (MIT)",
+    .passes = .{
+        .{
+            .fragment = "crt_hyllian.fs",
+            .scale = .viewport,
+            .filter = .bilinear,
+        },
+    },
+    .params = .{
+        .{ .uniform = "BEAM_PROFILE", .label = "Beam Profile", .default = 1.0, .min = 0.0, .max = 2.0, .step = 1.0 },
+        .{ .uniform = "HFILTER_PROFILE", .label = "Horizontal Filter", .default = 1.0, .min = 0.0, .max = 1.0, .step = 1.0 },
+        .{ .uniform = "BEAM_MIN_WIDTH", .label = "Min Beam Width", .default = 0.95, .min = 0.1, .max = 1.5, .step = 0.05 },
+        .{ .uniform = "BEAM_MAX_WIDTH", .label = "Max Beam Width", .default = 1.30, .min = 0.1, .max = 1.5, .step = 0.05 },
+        .{ .uniform = "SCANLINES_STRENGTH", .label = "Scanlines Strength", .default = 0.72, .min = 0.0, .max = 1.0, .step = 0.05 },
+        .{ .uniform = "COLOR_BOOST", .label = "Color Boost", .default = 1.40, .min = 1.0, .max = 2.5, .step = 0.05 },
+        .{ .uniform = "SHARPNESS_HACK", .label = "Sharpness Hack", .default = 1.0, .min = 1.0, .max = 4.0, .step = 1.0 },
+        .{ .uniform = "PHOSPHOR_LAYOUT", .label = "Phosphor Layout", .default = 2.0, .min = 0.0, .max = 17.0, .step = 1.0 },
+        .{ .uniform = "MASK_INTENSITY", .label = "Mask Intensity", .default = 0.35, .min = 0.0, .max = 1.0, .step = 0.05 },
+        .{ .uniform = "CRT_ANTI_RINGING", .label = "Anti-Ringing", .default = 1.0, .min = 0.0, .max = 1.0, .step = 0.2 },
+        .{ .uniform = "INPUT_GAMMA", .label = "Input Gamma", .default = 2.4, .min = 1.0, .max = 5.0, .step = 0.1 },
+        .{ .uniform = "OUTPUT_GAMMA", .label = "Output Gamma", .default = 2.2, .min = 1.0, .max = 5.0, .step = 0.1 },
+    },
+}

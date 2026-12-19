@@ -29,6 +29,7 @@ pub const WindowConfig = struct {
     target_fps: ?i32 = 60,
     resizable: bool = false,
     vsync: bool = false,
+    high_dpi: bool = false,
     hidden: bool = false,
     disable_exit_key: bool = true,
     trace_log_level: ?rl.TraceLogLevel = null,
@@ -36,10 +37,11 @@ pub const WindowConfig = struct {
 
 pub fn initWindow(config: WindowConfig) !void {
     if (config.trace_log_level) |level| rl.setTraceLogLevel(level);
-    if (config.resizable or config.vsync or config.hidden) {
+    if (config.resizable or config.vsync or config.high_dpi or config.hidden) {
         rl.setConfigFlags(.{
             .window_resizable = config.resizable,
             .vsync_hint = config.vsync,
+            .window_highdpi = config.high_dpi,
             .window_hidden = config.hidden,
         });
     }

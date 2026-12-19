@@ -179,9 +179,17 @@ const App = struct {
             .title = boot_state.prepareTitle(),
         };
         app.state.s2_live_battles = true;
+        app.syncShaderChoices();
         _ = app.input.recovery.begin(.title);
         inspectTitleSaves(init_ctx, boot_state, &app.state, &app.title);
         return app;
+    }
+
+    fn syncShaderChoices(self: *App) void {
+        self.state.menu.clearShaderChoices();
+        for (self.resources.post_shader.catalog.plugins) |plugin| {
+            self.state.menu.addShaderChoice(plugin.id, plugin.name);
+        }
     }
 
     fn deinit(self: *App) void {
@@ -198,6 +206,7 @@ const App = struct {
         self.state.s2_live_battles = true;
         self.state.bind();
         self.state.menu.preferences = preferences;
+        self.syncShaderChoices();
         self.simulation_clock = .{};
         self.title_clock = .{};
         self.input.resetForGameplay(clear_edges);
@@ -288,6 +297,7 @@ const App = struct {
                 self.state.menu.notify("Settings could not be saved. Current choices apply until exit.");
             };
             self.resources.syncAudioVolumes(self.state.menu.preferences);
+            _ = self.resources.post_shader.select(self.state.menu.preferences.shader.slice(), true);
         } else if (effect == .new_game) {
             self.resetSession(try self.boot_state.newState(), true);
         } else if (effect != .none) {
@@ -382,6 +392,15 @@ const App = struct {
         self.input.recovery.focus(focused);
         if (focused) {
             const frame_input = self.input.pollFocused(self.title.phase, &self.state, frame_seconds);
+            if (frame_input.reload_shaders) {
+                self.resources.post_shader.reload();
+                self.syncShaderChoices();
+            }
+            if (frame_input.cycle_shader) {
+                self.state.menu.stepShaderChoice(true);
+                _ = self.resources.post_shader.select(self.state.menu.preferences.shader.slice(), true);
+                settings_platform.save(self.init_ctx, self.boot_state.save_path, self.state.menu.preferences) catch {};
+            }
             if (self.title.phase != .playing) {
                 if (!try self.stepTitle(frame_input, frame_seconds)) return .{ .running = false, .gameplay_ticks = 0 };
             } else {
@@ -414,6 +433,7 @@ pub fn run(init: std.process.Init, boot_state: *boot.Boot) !void {
         .min_height = 480,
         .resizable = true,
         .vsync = initial_state.menu.preferences.vsync,
+        .high_dpi = true,
     });
     defer rl.closeWindow();
     settings_platform.apply(initial_state.menu.preferences);
@@ -421,9 +441,11 @@ pub fn run(init: std.process.Init, boot_state: *boot.Boot) !void {
     defer app.deinit();
     app.state.bind();
     while (!rl.windowShouldClose()) {
-        const step = try app.update(rl.getFrameTime());
+        const frame_seconds = rl.getFrameTime();
+        const step = try app.update(frame_seconds);
         if (!step.running) break;
-        try app.presentation.present(boot_state, &app.state, app.title, &app.resources, &app.input.recovery, step.gameplay_ticks, app.input.collision);
+        const effective_hz = settings_platform.effectiveRefreshHz(app.state.menu.preferences);
+        try app.presentation.present(boot_state, &app.state, app.title, &app.resources, &app.input.recovery, step.gameplay_ticks, app.input.collision, frame_seconds, effective_hz);
         if (app.resources.movie_player.has_video_frame) {
             if (app.resources.movie_player.loaded_frame) |id| _ = app.title.finishS2OpeningPresentation(id);
         }

@@ -1,0 +1,28 @@
+.{
+    .schema = "opensuiko-shader/1",
+    .id = "crt-lottes",
+    .name = "CRT Lottes (Community)",
+    .author = "Timothy Lottes (Public Domain)",
+    .passes = .{
+        .{
+            .fragment = "crt_lottes.fs",
+            .scale = .viewport,
+            .filter = .bilinear,
+        },
+    },
+    .params = .{
+        .{ .uniform = "hardScan", .label = "Scanline Hardness", .default = -8.0, .min = -20.0, .max = 0.0, .step = 1.0 },
+        .{ .uniform = "hardPix", .label = "Pixel Hardness", .default = -3.0, .min = -20.0, .max = 0.0, .step = 1.0 },
+        .{ .uniform = "warpX", .label = "Curvature X", .default = 0.031, .min = 0.0, .max = 0.125, .step = 0.01 },
+        .{ .uniform = "warpY", .label = "Curvature Y", .default = 0.041, .min = 0.0, .max = 0.125, .step = 0.01 },
+        .{ .uniform = "maskDark", .label = "Mask Dark", .default = 0.55, .min = 0.0, .max = 2.0, .step = 0.05 },
+        .{ .uniform = "maskLight", .label = "Mask Light", .default = 1.45, .min = 0.0, .max = 2.0, .step = 0.05 },
+        .{ .uniform = "scaleInLinearGamma", .label = "Linear Gamma", .default = 1.0, .min = 0.0, .max = 1.0, .step = 1.0 },
+        .{ .uniform = "shadowMask", .label = "Shadow Mask", .default = 3.0, .min = 0.0, .max = 4.0, .step = 1.0 },
+        .{ .uniform = "brightBoost", .label = "Brightness Boost", .default = 1.05, .min = 0.0, .max = 2.0, .step = 0.05 },
+        .{ .uniform = "hardBloomPix", .label = "Bloom X Soft", .default = -1.5, .min = -2.0, .max = -0.5, .step = 0.1 },
+        .{ .uniform = "hardBloomScan", .label = "Bloom Y Soft", .default = -2.0, .min = -4.0, .max = -1.0, .step = 0.1 },
+        .{ .uniform = "bloomAmount", .label = "Bloom Amount", .default = 0.15, .min = 0.0, .max = 1.0, .step = 0.05 },
+        .{ .uniform = "shape", .label = "Kernel Shape", .default = 2.0, .min = 0.0, .max = 10.0, .step = 0.05 },
+    },
+}

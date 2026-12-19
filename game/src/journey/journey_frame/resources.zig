@@ -19,6 +19,7 @@ const war_content = @import("war_content");
 const war_view = @import("war_view");
 const war_view_platform = @import("war_view_platform");
 const war_manifest_data = @import("war_manifest_data");
+const post_shader_mod = @import("post_shader");
 const dialogue_presentation = journey.field_dialogue_view.presentation;
 
 pub const WarRenderer = struct {
@@ -107,6 +108,7 @@ pub const Resources = struct {
     party_background: ?party_view.Background = null,
     wheel_shadow_shader: ?rl.Shader = null,
     field_effect_half_shader: ?rl.Shader = null,
+    post_shader: post_shader_mod.Pipeline,
 
     pub fn init(init_ctx: std.process.Init, boot_state: *boot.Boot, state: *const journey.State) !Resources {
         const allocator = init_ctx.gpa;
@@ -248,6 +250,8 @@ pub const Resources = struct {
 
         const war_renderer = try WarRenderer.init(path);
         const utf8_font = if (boot_state.bundle.ui) |ui_meta| (if (ui_meta.isUtf8()) loadUtf8Font(allocator, path, boot_state) else null) else null;
+        var post_shader = try post_shader_mod.Pipeline.init(init_ctx.io, allocator, init_ctx.environ_map, state.menu.preferences.shader.slice());
+        errdefer post_shader.deinit();
 
         return .{
             .allocator = allocator,
@@ -275,10 +279,12 @@ pub const Resources = struct {
             .field_canvas = field_canvas,
             .war_renderer = war_renderer,
             .utf8_font = utf8_font,
+            .post_shader = post_shader,
         };
     }
 
     pub fn deinit(self: *Resources) void {
+        self.post_shader.deinit();
         if (self.utf8_font) |font| rl.unloadFont(font);
         if (self.field_effect_half_shader) |shader| rl.unloadShader(shader);
         if (self.wheel_shadow_shader) |shader| rl.unloadShader(shader);

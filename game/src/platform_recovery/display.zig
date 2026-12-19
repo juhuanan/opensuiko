@@ -110,6 +110,37 @@ pub fn resolve(canvas: Canvas, window: Window) Error!Layout {
     };
 }
 
+/// Aspect-preserving fit-to-window layout (fills full height or width cleanly
+/// on 1080p / 1440p / 4K monitors — ideal for CRT and sharp-bilinear shaders).
+pub fn resolveFitted(canvas: Canvas, window: Window) Error!Layout {
+    const s = spec(canvas);
+    if (window.width <= 0 or window.height <= 0 or window.width > window_limit or window.height > window_limit) {
+        return error.InvalidWindowSize;
+    }
+    if (window.height <= s.top or window.width < s.min_width or window.height < s.min_height) {
+        return error.UnsupportedWindowSize;
+    }
+    const available_height = window.height - s.top;
+    const lhs: i64 = @as(i64, window.width) * @as(i64, s.height);
+    const rhs: i64 = @as(i64, available_height) * @as(i64, s.width);
+    const width: i32 = if (lhs >= rhs)
+        @intCast(@divTrunc(rhs, s.height))
+    else
+        window.width;
+    const height: i32 = if (lhs >= rhs)
+        available_height
+    else
+        @intCast(@divTrunc(lhs, s.width));
+    return .{
+        .canvas = canvas,
+        .scale = @max(1, @divTrunc(height, s.height)),
+        .x = @divTrunc(window.width - width, 2),
+        .y = s.top + @divTrunc(available_height - height, 2),
+        .width = width,
+        .height = height,
+    };
+}
+
 /// Remembers the last valid layout.  An unsupported resize (including the
 /// transient size some platforms report while a fullscreen change settles)
 /// keeps the last valid layout instead of producing a clipped frame.
@@ -119,7 +150,11 @@ pub const Policy = struct {
     last_error: ?diagnostic.Diagnostic = null,
 
     pub fn layout(self: *Policy, canvas: Canvas, window: Window) Layout {
-        const next = resolve(canvas, window) catch |err| {
+        return self.layoutScaled(canvas, window, false);
+    }
+
+    pub fn layoutScaled(self: *Policy, canvas: Canvas, window: Window, fit_screen: bool) Layout {
+        const next = (if (fit_screen) resolveFitted(canvas, window) else resolve(canvas, window)) catch |err| {
             self.invalid_frames +|= 1;
             self.last_error = diagnostic.describe(err);
             if (self.last) |value| return value;
@@ -176,6 +211,19 @@ pub fn applyPreferences(current: settings.Value, next: settings.Value, sink: Pre
 test "unsupported window is a typed error, not a clamped 1x overflow" {
     try std.testing.expectError(error.UnsupportedWindowSize, resolve(.field, .{ .width = 500, .height = 432 }));
     try std.testing.expectError(error.InvalidWindowSize, resolve(.field, .{ .width = 0, .height = 0 }));
+}
+
+test "resolveFitted preserves 4:3 and 16:9 aspect while filling 1080p and 4K heights" {
+    const f1080 = try resolveFitted(.journey, .{ .width = 1920, .height = 1080 });
+    try std.testing.expectEqual(@as(i32, 1440), f1080.width);
+    try std.testing.expectEqual(@as(i32, 1080), f1080.height);
+    try std.testing.expectEqual(@as(i32, 240), f1080.x);
+    try std.testing.expectEqual(@as(i32, 0), f1080.y);
+
+    const f4k = try resolveFitted(.journey, .{ .width = 3840, .height = 2160 });
+    try std.testing.expectEqual(@as(i32, 2880), f4k.width);
+    try std.testing.expectEqual(@as(i32, 2160), f4k.height);
+    try std.testing.expectEqual(@as(i32, 480), f4k.x);
 }
 
 test "journey_widescreen resolves 16:9 integer layouts cleanly" {

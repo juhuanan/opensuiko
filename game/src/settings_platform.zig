@@ -12,9 +12,27 @@ pub fn load(init: std.process.Init, path: ?[]const u8) settings.Value {
         return .{};
     };
 }
+pub fn effectiveRefreshHz(value: settings.Value) i32 {
+    const mon = rl.getCurrentMonitor();
+    const mon_hz = rl.getMonitorRefreshRate(mon);
+    return switch (value.refresh_rate) {
+        .hz60 => 60,
+        .display => if (mon_hz >= 60) mon_hz else 60,
+        .hz120 => 120,
+        .hz240 => 240,
+    };
+}
+
 pub fn apply(value: settings.Value) void {
     if (rl.isWindowFullscreen() != value.fullscreen) rl.toggleFullscreen();
     if (value.vsync) rl.setWindowState(.{ .vsync_hint = true }) else rl.clearWindowState(.{ .vsync_hint = true });
+    const target_fps: i32 = switch (value.refresh_rate) {
+        .hz60 => 60,
+        .display => if (value.vsync) 0 else effectiveRefreshHz(value),
+        .hz120 => 120,
+        .hz240 => 240,
+    };
+    rl.setTargetFPS(target_fps);
 }
 pub fn save(init: std.process.Init, path: ?[]const u8, value: settings.Value) !void {
     apply(value);

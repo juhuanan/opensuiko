@@ -55,6 +55,7 @@ jobs:
           zig build test -Dtest-file=src/battle/battle_script.zig
           zig build test -Dtest-file=src/s1_story_runtime.zig
           zig build test -Dtest-file=src/s2_event_runtime.zig
+          zig build test -Dtest-file=src/shader_plugins.zig
 
       - name: Package macOS OpenSuiko.app
         if: matrix.os == 'macos-14'

@@ -105,7 +105,11 @@ pub const Recovery = struct {
 
     /// Keep the last valid layout on an unsupported transient window size.
     pub fn layout(self: *Recovery, canvas: Canvas, window: Window) Layout {
-        const value = self.display.layout(canvas, window);
+        return self.layoutScaled(canvas, window, false);
+    }
+
+    pub fn layoutScaled(self: *Recovery, canvas: Canvas, window: Window, fit_screen: bool) Layout {
+        const value = self.display.layoutScaled(canvas, window, fit_screen);
         self.last = self.display.last_error;
         return value;
     }

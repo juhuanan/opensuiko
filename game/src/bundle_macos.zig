@@ -44,6 +44,11 @@ const notice =
     \\Do not redistribute this package. Extraction provenance is in the content.
     \\The pinned raylib and raylib-zig source archives retain their notices.
     \\
+    \\Bundled community shader attributions:
+    \\- crt-lottes: Public Domain CRT Styled Scan-Line Shader by Timothy Lottes.
+    \\- crt-hyllian: MIT License, Copyright (C) 2011-2021 Hyllian (sergiogdb@gmail.com) & DOSBox Staging / Tyrells; CRT mask_weights by hunterk (Public Domain).
+    \\- crt-blurbusters: MIT License, Copyright (C) 2024 Mark Rejhon (@BlurBusters) & Timothy Lottes (@NOTimothyLottes).
+    \\
 ;
 
 fn join(a: Allocator, parts: []const []const u8) ![]const u8 {
@@ -204,7 +209,13 @@ fn bundleUniversal(init: std.process.Init, a: Allocator, io: Io, cwd: Dir, out_a
     defer asset_walker.deinit();
     while (try asset_walker.next(io)) |entry| {
         if (entry.kind != .file) continue;
-        if (!std.mem.endsWith(u8, entry.path, ".zon")) continue;
+        const is_zon = std.mem.endsWith(u8, entry.path, ".zon");
+        const is_shader_asset = std.mem.startsWith(u8, entry.path, "shaders/") and
+            (std.mem.endsWith(u8, entry.path, ".fs") or
+                std.mem.endsWith(u8, entry.path, ".vs") or
+                std.mem.endsWith(u8, entry.path, ".glsl") or
+                std.mem.endsWith(u8, entry.path, ".png"));
+        if (!is_zon and !is_shader_asset) continue;
         try assets_src.copyFile(entry.path, assets_dst, entry.path, io, .{ .make_path = true });
     }
 

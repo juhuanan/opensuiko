@@ -1,0 +1,24 @@
+.{
+    .schema = "opensuiko-shader/1",
+    .id = "crt-glow",
+    .name = "CRT Glow (2-Pass)",
+    .author = "OpenSuiko",
+    .passes = .{
+        .{
+            .fragment = "bloom_extract.fs",
+            .scale = .source,
+            .filter = .bilinear,
+        },
+        .{
+            .fragment = "crt_glow_final.fs",
+            .scale = .viewport,
+            .filter = .bilinear,
+        },
+    },
+    .params = .{
+        .{ .uniform = "u_bloom_strength", .label = "Phosphor Glow", .default = 0.32, .min = 0.0, .max = 0.85, .step = 0.04 },
+        .{ .uniform = "u_curvature", .label = "Curvature", .default = 0.09, .min = 0.0, .max = 0.25, .step = 0.015 },
+        .{ .uniform = "u_scanline_strength", .label = "Scanlines", .default = 0.45, .min = 0.0, .max = 0.85, .step = 0.05 },
+        .{ .uniform = "u_mask_strength", .label = "Shadow Mask", .default = 0.24, .min = 0.0, .max = 0.6, .step = 0.04 },
+    },
+}

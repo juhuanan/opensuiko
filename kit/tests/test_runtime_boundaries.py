@@ -18,7 +18,7 @@ RAYLIB_FILES = frozenset("""
     journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
     journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_main.zig
     manager/gui.zig manager/manager_main.zig manager/playground_view.zig
-    menu_view.zig movie_player.zig party_view.zig platform_views.zig raylib_app.zig settings_platform.zig
+    menu_view.zig movie_player.zig party_view.zig platform_views.zig post_shader.zig raylib_app.zig settings_platform.zig
     side_game_view.zig title_view.zig ui.zig war/war_audio_platform.zig
     war/war_mode.zig war/war_view_platform.zig
 """.split())

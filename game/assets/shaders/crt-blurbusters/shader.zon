@@ -1,0 +1,18 @@
+.{
+    .schema = "opensuiko-shader/1",
+    .id = "crt-blurbusters",
+    .name = "CRT Blur Busters (120Hz+)",
+    .author = "Mark Rejhon & Timothy Lottes (MIT)",
+    .passes = .{
+        .{
+            .fragment = "crt_blurbusters.fs",
+            .scale = .viewport,
+            .filter = .bilinear,
+        },
+    },
+    .params = .{
+        .{ .uniform = "u_gain_vs_blur", .label = "Brightness vs Clarity", .default = 0.70, .min = 0.25, .max = 1.0, .step = 0.05 },
+        .{ .uniform = "u_gamma", .label = "Display Gamma", .default = 2.4, .min = 1.8, .max = 2.8, .step = 0.1 },
+        .{ .uniform = "u_scanlines", .label = "240p Scanlines", .default = 0.20, .min = 0.0, .max = 0.7, .step = 0.05 },
+    },
+}

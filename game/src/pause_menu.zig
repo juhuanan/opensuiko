@@ -45,6 +45,24 @@ pub const TickResult = struct {
 
 pub const Effect = enum { none, save, load, inspect_saves, settings_changed, party_give, party_discard, party_equip, weapon_piece, blinking_mirror, new_game, s2_rename_castle, s2_rename_army, s2_open_tablet };
 pub const S2ShopOffer = struct { category: u8 = 0, index: u8 = 0, name: []const u8 = "", price: u32 = 0 };
+pub const ShaderChoice = struct {
+    id: settings.ShaderId = .{},
+    name_buf: [48]u8 = @splat(0),
+    name_len: u8 = 0,
+
+    pub fn from(id: []const u8, name: []const u8) ShaderChoice {
+        var out: ShaderChoice = .{ .id = settings.ShaderId.fromSlice(id) };
+        const n = @min(name.len, out.name_buf.len);
+        @memcpy(out.name_buf[0..n], name[0..n]);
+        out.name_len = @intCast(n);
+        return out;
+    }
+
+    pub fn nameSlice(self: *const ShaderChoice) []const u8 {
+        return if (self.name_len == 0) self.id.slice() else self.name_buf[0..self.name_len];
+    }
+};
+pub const max_shader_choices = 32;
 pub const Input = struct { field: field.Input = .{}, menu: bool = false, left: bool = false, right: bool = false, text: []const u8 = "", erase: bool = false, party_transactions: bool = false, weapon_pieces: bool = false, has_shared_items: bool = false, travel_tools: bool = false };
 
 pub fn enabled(command: Command) bool {
@@ -61,6 +79,8 @@ pub const State = struct {
     live_world_context: bool = false,
     preferences: settings.Value = .{},
     setup_row: usize = 0,
+    shader_choices: [max_shader_choices]ShaderChoice = @splat(.{}),
+    shader_choice_len: u8 = 0,
     save_slot: usize = 0,
     save_label: save_slots.Label = save_slots.defaultLabel(0),
     summaries: [save_slots.count]save_slots.Summary = save_slots.emptySummaries(),
@@ -106,6 +126,50 @@ pub const State = struct {
     character_page: Phase = .equipment,
     equipment_slot: battle.systems.EquipmentSlot = .head,
     message: []const u8 = "",
+
+    pub fn clearShaderChoices(self: *State) void {
+        self.shader_choice_len = 0;
+    }
+
+    pub fn addShaderChoice(self: *State, id: []const u8, name: []const u8) void {
+        if (self.shader_choice_len >= max_shader_choices) return;
+        self.shader_choices[self.shader_choice_len] = ShaderChoice.from(id, name);
+        self.shader_choice_len += 1;
+    }
+
+    pub fn shaderLabel(self: *const State) []const u8 {
+        const cur = self.preferences.shader.slice();
+        if (cur.len == 0 or std.mem.eql(u8, cur, "none")) return "None";
+        for (self.shader_choices[0..self.shader_choice_len]) |*choice| {
+            if (std.mem.eql(u8, choice.id.slice(), cur)) return choice.nameSlice();
+        }
+        return settings.defaultShaderLabel(cur);
+    }
+
+    pub fn stepShaderChoice(self: *State, forward: bool) void {
+        if (self.shader_choice_len == 0) {
+            self.preferences.adjust(7, forward);
+            return;
+        }
+        const total: usize = @as(usize, self.shader_choice_len) + 1;
+        const cur = self.preferences.shader.slice();
+        var idx: usize = 0;
+        for (self.shader_choices[0..self.shader_choice_len], 0..) |*choice, i| {
+            if (std.mem.eql(u8, choice.id.slice(), cur)) {
+                idx = i + 1;
+                break;
+            }
+        }
+        const next_idx: usize = if (forward)
+            (idx + 1) % total
+        else
+            (idx + total - 1) % total;
+        if (next_idx == 0) {
+            self.preferences.shader = settings.ShaderId.fromSlice("none");
+        } else {
+            self.preferences.shader = self.shader_choices[next_idx - 1].id;
+        }
+    }
 
     pub fn isEnabled(self: State, command: Command) bool {
         if (self.travel_context and (command == .storage or command == .appraisal or command == .back)) return false;

@@ -418,8 +418,11 @@ pub fn build(b: *std.Build) !void {
         .{ "journey_boot", "src/journey/journey_boot.zig", &.{ "clear_data", "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey/journey_persistence.zig", &.{ "engine", "pause_menu" } },
         .{ "dice_view", "src/dice/dice_view.zig", &.{ "raylib", "raylib_app", "journey" } },
+        .{ "builtin_shaders", "assets/shaders/builtin.zig", &.{} },
+        .{ "shader_plugins", "src/shader_plugins.zig", &.{"builtin_shaders"} },
+        .{ "post_shader", "src/post_shader.zig", &.{ "raylib", "shader_plugins" } },
         .{ "platform_views", "src/platform_views.zig", &.{ "raylib", "raylib_app", "field", "battle", "pause_menu", "journey", "journey_boot", "journey_content", "ui", "menu_layout", "battle_camera", "world_view", "world", "audio_route", "war_audio_platform", "game", "endings", "zon_load" } },
-        .{ "journey_frame", "src/journey/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_audio_platform", "settings_platform", "war_manifest_data", "endings", "zon_load", "dice_view", "platform_views" } },
+        .{ "journey_frame", "src/journey/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_audio_platform", "settings_platform", "war_manifest_data", "endings", "zon_load", "dice_view", "platform_views", "post_shader" } },
         .{ "campaign", "tests/support/campaign/root.zig", &.{ "zon_load", "campaign_content_zon", "opening_ledger", "middle_assets", "journey" } },
     };
     for (top_modules) |spec| r.add(spec[0], spec[1], spec[2]);
@@ -432,7 +435,7 @@ pub fn build(b: *std.Build) !void {
     r.add("manager_state", "src/manager/state.zig", &.{ "battle", "field", "journey_boot", "manager_bgr555" });
     r.add("manager_playground", "src/manager/playground.zig", &.{ "battle", "duel", "journey", "journey_boot", "journey_content", "pause_menu", "s2_event_runtime", "war", "war_scenarios_data", "war_session" });
 
-    const manager_deps: []const []const u8 = &.{ "battle", "duel", "field", "journey", "journey_boot", "journey_content", "manager_bgr555", "manager_library", "manager_runner", "manager_state", "manager_playground", "pause_menu", "platform_views", "raylib", "raylib_app", "ui", "war_content", "war_manifest_data", "war_view", "war_view_platform" };
+    const manager_deps: []const []const u8 = &.{ "battle", "duel", "field", "journey", "journey_boot", "journey_content", "manager_bgr555", "manager_library", "manager_runner", "manager_state", "manager_playground", "pause_menu", "platform_views", "raylib", "raylib_app", "shader_plugins", "ui", "war_content", "war_manifest_data", "war_view", "war_view_platform" };
     const manager_exe = r.addRayExe("suikoden-manager", "src/manager/manager_main.zig", raylib, manager_deps);
     manager_exe.stack_size = 64 * 1024 * 1024;
     const install_manager = b.addInstallArtifact(manager_exe, .{});
@@ -462,6 +465,7 @@ pub fn build(b: *std.Build) !void {
     const party_package_exe = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "character_ids", "field", "party_content", "character_content", "item_tables_content", "preparation_content" });
     _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
     _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
+    _ = r.addTest(test_step, "src/shader_plugins.zig", &.{"builtin_shaders"}, false);
 
     const replay_deps = &.{ "engine", "journey", "battle", "field", "field_events", "zon_load" };
     _ = r.addTest(test_step, "tests/simulation_replay.zig", replay_deps, false);
