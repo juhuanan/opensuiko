@@ -336,7 +336,7 @@ fn drawSetup(menu: pause.State, context: *const ui.Context) void {
             context.text(row.action, val_x, y, font_sz - 1, .gold);
         }
     }
-    menuText(context, "Left/Right: change   F8: shader  F9: reload", 170, 336, 12, .ray_white);
+    menuText(context, "Left/Right: change  F8: shader  F9: reload  F10: tune", 164, 336, 11, .ray_white);
     menuText(context, "Changes save separately from your journey.", 170, 355, 12, .light_gray);
 }
 

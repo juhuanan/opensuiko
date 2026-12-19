@@ -46,7 +46,21 @@ const UniformLocs = struct {
 
 const BoundParam = struct {
     loc: i32,
-    value: f32,
+    param_idx: usize,
+};
+
+pub const ParamControl = struct {
+    label_buf: [40]u8 = @splat(0),
+    label_len: usize = 0,
+    value: f32 = 0.0,
+    default: f32 = 0.0,
+    min: f32 = 0.0,
+    max: f32 = 1.0,
+    step: f32 = 0.05,
+
+    pub fn labelSlice(self: *const ParamControl) []const u8 {
+        return self.label_buf[0..self.label_len];
+    }
 };
 
 const BoundTexture = struct {
@@ -78,6 +92,10 @@ pub const Pipeline = struct {
 
     passes: [shader_plugins.max_passes]CompiledPass = undefined,
     pass_len: usize = 0,
+    param_controls: [shader_plugins.max_params]ParamControl = @splat(.{}),
+    param_control_len: usize = 0,
+    tuner_open: bool = false,
+    tuner_row: usize = 0,
     extra_tex_pool: [shader_plugins.max_textures]rl.Texture2D = undefined,
     extra_tex_pool_len: usize = 0,
 
@@ -160,6 +178,8 @@ pub const Pipeline = struct {
             rl.unloadShader(self.passes[i].shader);
         }
         self.pass_len = 0;
+        self.param_control_len = 0;
+        self.tuner_row = 0;
         for (0..self.extra_tex_pool_len) |i| {
             rl.unloadTexture(self.extra_tex_pool[i]);
         }
@@ -279,10 +299,10 @@ pub const Pipeline = struct {
                 .locs = locs,
             };
 
-            for (plugin.params) |param| {
+            for (plugin.params, 0..) |param, p_idx| {
                 const loc = rl.getShaderLocation(shader, param.uniform);
                 if (loc >= 0 and pass.param_len < shader_plugins.max_params) {
-                    pass.params[pass.param_len] = .{ .loc = loc, .value = param.value };
+                    pass.params[pass.param_len] = .{ .loc = loc, .param_idx = p_idx };
                     pass.param_len += 1;
                 }
             }
@@ -299,6 +319,22 @@ pub const Pipeline = struct {
         }
 
         self.pass_len = compiled_count;
+        self.param_control_len = @min(plugin.params.len, shader_plugins.max_params);
+        for (0..self.param_control_len) |pi| {
+            const p = plugin.params[pi];
+            var ctrl: ParamControl = .{
+                .value = p.value,
+                .default = p.value,
+                .min = p.min,
+                .max = p.max,
+                .step = p.step,
+            };
+            const ln = @min(p.label.len, ctrl.label_buf.len);
+            @memcpy(ctrl.label_buf[0..ln], p.label[0..ln]);
+            ctrl.label_len = ln;
+            self.param_controls[pi] = ctrl;
+        }
+        self.tuner_row = 0;
         for (0..loaded_tex_len) |ti| {
             self.extra_tex_pool[ti] = loaded_textures[ti].tex;
         }
@@ -405,7 +441,7 @@ pub const Pipeline = struct {
         return .{ .prev1 = prev1, .prev2 = prev2 };
     }
 
-    fn applyUniforms(pass: *const CompiledPass, params: PresentParams, out_w: f32, out_h: f32, render_w: f32, render_h: f32, prev_tex: ?rl.Texture2D, prev_tex2: ?rl.Texture2D) void {
+    fn applyUniforms(self: *const Pipeline, pass: *const CompiledPass, params: PresentParams, out_w: f32, out_h: f32, render_w: f32, render_h: f32, prev_tex: ?rl.Texture2D, prev_tex2: ?rl.Texture2D) void {
         const src_size = [2]f32{ @abs(params.source_rect.width), @abs(params.source_rect.height) };
         const log_size = [2]f32{ params.logical_w, params.logical_h };
         const out_size = [2]f32{ out_w, out_h };
@@ -421,7 +457,10 @@ pub const Pipeline = struct {
         if (pass.locs.subframe_count >= 0) rl.setShaderValue(pass.shader, pass.locs.subframe_count, &params.subframe_count, .int);
 
         for (pass.params[0..pass.param_len]) |bp| {
-            rl.setShaderValue(pass.shader, bp.loc, &bp.value, .float);
+            if (bp.param_idx < self.param_control_len) {
+                const val = self.param_controls[bp.param_idx].value;
+                rl.setShaderValue(pass.shader, bp.loc, &val, .float);
+            }
         }
         if (pass.locs.original >= 0) {
             rl.setShaderValueTexture(pass.shader, pass.locs.original, params.source_tex);
@@ -478,7 +517,7 @@ pub const Pipeline = struct {
             rl.beginTextureMode(rt);
             rl.clearBackground(.black);
             rl.beginShaderMode(pass.shader);
-            applyUniforms(pass, params, tw, th, tw, th, hist.prev1, hist.prev2);
+            self.applyUniforms(pass, params, tw, th, tw, th, hist.prev1, hist.prev2);
             rl.drawTexturePro(
                 cur_tex,
                 cur_src,
@@ -556,8 +595,92 @@ pub const Pipeline = struct {
         const ren_h = params.dest_rect.height * @max(1.0, params.render_scale_y);
 
         rl.beginShaderMode(last_pass.shader);
-        applyUniforms(last_pass, params, params.dest_rect.width, params.dest_rect.height, ren_w, ren_h, hist.prev1, hist.prev2);
+        self.applyUniforms(last_pass, params, params.dest_rect.width, params.dest_rect.height, ren_w, ren_h, hist.prev1, hist.prev2);
         rl.drawTexturePro(in_tex, in_src, params.dest_rect, .{ .x = 0, .y = 0 }, 0, params.tint);
         rl.endShaderMode();
+    }
+
+    pub fn toggleTuner(self: *Pipeline) void {
+        if (self.tuner_open) {
+            self.tuner_open = false;
+            return;
+        }
+        if (self.param_control_len == 0) {
+            self.setStatus("Active shader has no tunable parameters (F8 to pick a CRT preset).", 2.5);
+            return;
+        }
+        self.tuner_open = true;
+        if (self.tuner_row >= self.param_control_len) self.tuner_row = 0;
+    }
+
+    pub fn stepTuner(self: *Pipeline, up: bool, down: bool, left: bool, right: bool, reset: bool, close: bool) void {
+        if (!self.tuner_open) return;
+        if (close or self.param_control_len == 0) {
+            self.tuner_open = false;
+            return;
+        }
+        if (up) self.tuner_row = (self.tuner_row + self.param_control_len - 1) % self.param_control_len;
+        if (down) self.tuner_row = (self.tuner_row + 1) % self.param_control_len;
+        if (left or right) {
+            const ctrl = &self.param_controls[self.tuner_row];
+            const delta = if (right) ctrl.step else -ctrl.step;
+            ctrl.value = std.math.clamp(ctrl.value + delta, ctrl.min, ctrl.max);
+            self.prepass_primed = false;
+        }
+        if (reset) {
+            for (0..self.param_control_len) |i| {
+                self.param_controls[i].value = self.param_controls[i].default;
+            }
+            self.prepass_primed = false;
+            self.setStatus("Shader parameters reset to defaults.", 2.0);
+        }
+    }
+
+    pub fn drawTunerOverlay(self: *const Pipeline, screen_w: i32, top_y: i32) void {
+        if (!self.tuner_open or self.param_control_len == 0) return;
+        const panel_w: i32 = 340;
+        const row_h: i32 = 24;
+        const header_h: i32 = 36;
+        const footer_h: i32 = 26;
+        const panel_h: i32 = header_h + @as(i32, @intCast(self.param_control_len)) * row_h + footer_h;
+        const px: i32 = @max(12, screen_w - panel_w - 14);
+        const py: i32 = top_y + 12;
+
+        rl.drawRectangle(px, py, panel_w, panel_h, .{ .r = 10, .g = 14, .b = 26, .a = 224 });
+        rl.drawRectangleLines(px, py, panel_w, panel_h, .{ .r = 212, .g = 175, .b = 76, .a = 235 });
+
+        var hdr_buf: [96]u8 = @splat(0);
+        const hdr = std.fmt.bufPrint(&hdr_buf, "Shader Tuner: {s}", .{self.activeName()}) catch "Shader Tuner";
+        hdr_buf[hdr.len] = 0;
+        rl.drawText(hdr_buf[0..hdr.len :0], px + 10, py + 9, 15, .gold);
+
+        for (0..self.param_control_len) |i| {
+            const ctrl = &self.param_controls[i];
+            const ry = py + header_h + @as(i32, @intCast(i)) * row_h;
+            const selected = i == self.tuner_row;
+            if (selected) {
+                rl.drawRectangle(px + 6, ry - 2, panel_w - 12, row_h - 2, .{ .r = 42, .g = 62, .b = 110, .a = 180 });
+            }
+            var lbl_buf: [48]u8 = @splat(0);
+            const lbl = std.fmt.bufPrint(&lbl_buf, "{s}{s}", .{ if (selected) "> " else "  ", ctrl.labelSlice() }) catch "";
+            lbl_buf[lbl.len] = 0;
+            rl.drawText(lbl_buf[0..lbl.len :0], px + 10, ry + 2, 13, if (selected) .gold else .ray_white);
+
+            // Mini slider bar
+            const bar_x = px + 184;
+            const bar_w: i32 = 86;
+            const span = @max(0.0001, ctrl.max - ctrl.min);
+            const frac = std.math.clamp((ctrl.value - ctrl.min) / span, 0.0, 1.0);
+            const fill_w: i32 = @intFromFloat(frac * @as(f32, @floatFromInt(bar_w)));
+            rl.drawRectangle(bar_x, ry + 6, bar_w, 8, .{ .r = 35, .g = 42, .b = 62, .a = 255 });
+            rl.drawRectangle(bar_x, ry + 6, fill_w, 8, if (selected) .gold else .sky_blue);
+
+            var val_buf: [24]u8 = @splat(0);
+            const val = std.fmt.bufPrint(&val_buf, "{d:.2}", .{ctrl.value}) catch "";
+            val_buf[val.len] = 0;
+            rl.drawText(val_buf[0..val.len :0], px + 278, ry + 2, 13, .sky_blue);
+        }
+
+        rl.drawText("Arrows: Tune   R: Reset   F10/Esc: Close", px + 10, py + panel_h - 20, 12, .light_gray);
     }
 };

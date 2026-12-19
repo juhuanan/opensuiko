@@ -469,7 +469,7 @@ fn hasBgmTrack(tracks: []const RegionBgmTrackZon, id: []const u8) bool {
     return false;
 }
 
-fn synthSddSequenceToWav(
+fn synthSddSequenceRendered(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
@@ -479,7 +479,7 @@ fn synthSddSequenceToWav(
     fallback_vab_sdd: ?[]const u8,
     sample_rate: u32,
     max_seconds: u32,
-) ?[]u8 {
+) ?s2_kdt2.RenderedWav {
     const entry = catalog.findEntry(entries, path) catch return null;
     var tmp = std.heap.ArenaAllocator.init(gpa);
     defer tmp.deinit();
@@ -488,7 +488,7 @@ fn synthSddSequenceToWav(
     const seqs = s2_kdt2.parseAllSequences(ta, sdd_bytes) catch return null;
     if (seqs.len == 0) return null;
     const chosen = &seqs[if (seq_idx < seqs.len) seq_idx else 0];
-    return s2_kdt2.synthesizeToWavWithBank(gpa, sdd_bytes, fallback_vab_sdd, chosen, sample_rate, max_seconds) catch null;
+    return s2_kdt2.synthesizeRenderedWithBank(gpa, sdd_bytes, fallback_vab_sdd, chosen, sample_rate, max_seconds) catch null;
 }
 
 const S2AudioSummary = struct {
@@ -515,8 +515,9 @@ fn emitS2Audio(
     var bgm_dir = try audio_dir.createDirPathOpen(io, "bgm", .{});
     defer bgm_dir.close(io);
 
-    const bgm_sample_rate: u32 = 22050;
-    const bgm_max_seconds: u32 = 25;
+    // Full-length 32 kHz stereo SPU-looped synthesis (naturally stops on sequence end; 120s safety cap).
+    const bgm_sample_rate: u32 = 32000;
+    const bgm_max_seconds: u32 = 120;
     const bgm_table = resolveSlusBgmTable(slus_bytes, bgm_table_ram, entries);
 
     const fallback_vab_sdd: ?[]const u8 = if (catalog.findEntry(entries, "CDROM/010_ARA/BGM.SDD") catch null) |e|
@@ -535,7 +536,7 @@ fn emitS2Audio(
         if (core_id < slus_bgm_table_len) needed_bgm[core_id] = true;
     }
 
-    const CachedWav = struct { path: []const u8, frames: u32 };
+    const CachedWav = struct { path: []const u8, frames: u32, loop_start_frame: u32 };
     var sdd_cache = std.StringHashMap(CachedWav).init(arena);
     var bgm_tracks: std.ArrayList(RegionBgmTrackZon) = .empty;
 
@@ -545,13 +546,14 @@ fn emitS2Audio(
         const cached = if (sdd_cache.get(sdd_path)) |hit|
             hit
         else blk: {
-            const wav = synthSddSequenceToWav(io, gpa, image, entries, sdd_path, 0, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds) orelse continue;
-            defer gpa.free(wav);
+            const ren = synthSddSequenceRendered(io, gpa, image, entries, sdd_path, 0, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds) orelse continue;
+            defer gpa.free(ren.wav);
             const wav_name = try std.fmt.allocPrint(arena, "s2_bgm_{d}.wav", .{bgm_id});
-            try bgm_dir.writeFile(io, .{ .sub_path = wav_name, .data = wav });
+            try bgm_dir.writeFile(io, .{ .sub_path = wav_name, .data = ren.wav });
             const entry = CachedWav{
                 .path = try std.fmt.allocPrint(arena, "bgm/{s}", .{wav_name}),
-                .frames = wavFrames(wav),
+                .frames = ren.frames,
+                .loop_start_frame = ren.loop_start_frame,
             };
             try sdd_cache.put(sdd_path, entry);
             break :blk entry;
@@ -562,7 +564,7 @@ fn emitS2Audio(
             .title = try std.fmt.allocPrint(arena, "Suikoden II - {s} (#{d})", .{ sddTitleStem(sdd_path), bgm_id }),
             .sample_rate = bgm_sample_rate,
             .frames = cached.frames,
-            .loop_start_frame = 0,
+            .loop_start_frame = cached.loop_start_frame,
             .volume = 112,
         });
     }
@@ -576,13 +578,14 @@ fn emitS2Audio(
         const cached = if (sdd_cache.get(sdd_path)) |hit|
             hit
         else blk: {
-            const wav = synthSddSequenceToWav(io, gpa, image, entries, sdd_path, 0, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds) orelse continue;
-            defer gpa.free(wav);
+            const ren = synthSddSequenceRendered(io, gpa, image, entries, sdd_path, 0, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds) orelse continue;
+            defer gpa.free(ren.wav);
             const wav_name = try std.fmt.allocPrint(arena, "region_{c}.wav", .{letter});
-            try bgm_dir.writeFile(io, .{ .sub_path = wav_name, .data = wav });
+            try bgm_dir.writeFile(io, .{ .sub_path = wav_name, .data = ren.wav });
             const entry = CachedWav{
                 .path = try std.fmt.allocPrint(arena, "bgm/{s}", .{wav_name}),
-                .frames = wavFrames(wav),
+                .frames = ren.frames,
+                .loop_start_frame = ren.loop_start_frame,
             };
             try sdd_cache.put(sdd_path, entry);
             break :blk entry;
@@ -593,25 +596,25 @@ fn emitS2Audio(
             .title = try std.fmt.allocPrint(arena, "Suikoden II Region {c}", .{std.ascii.toUpper(letter)}),
             .sample_rate = bgm_sample_rate,
             .frames = cached.frames,
-            .loop_start_frame = 0,
+            .loop_start_frame = cached.loop_start_frame,
             .volume = 112,
         });
         reg_track_id[reg] = tid;
     }
 
     // War battle theme (`s2_war`) from BGM2.SDD seq 2 (fallback BGM.SDD seq 2).
-    if (synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/BGM2.SDD", 2, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds) orelse
-        synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 2, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds)) |war_wav|
+    if (synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/BGM2.SDD", 2, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds) orelse
+        synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 2, fallback_vab_sdd, bgm_sample_rate, bgm_max_seconds)) |war_ren|
     {
-        defer gpa.free(war_wav);
-        try bgm_dir.writeFile(io, .{ .sub_path = "s2_war.wav", .data = war_wav });
+        defer gpa.free(war_ren.wav);
+        try bgm_dir.writeFile(io, .{ .sub_path = "s2_war.wav", .data = war_ren.wav });
         try bgm_tracks.append(arena, .{
             .id = "s2_war",
             .path = "bgm/s2_war.wav",
             .title = "Suikoden II - War Battle",
             .sample_rate = bgm_sample_rate,
-            .frames = wavFrames(war_wav),
-            .loop_start_frame = 0,
+            .frames = war_ren.frames,
+            .loop_start_frame = war_ren.loop_start_frame,
             .volume = 112,
         });
     }
@@ -692,46 +695,46 @@ fn emitS2Audio(
         volume: u8,
         sha256: []const u8,
     };
-    const battle_wav = synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 0, fallback_vab_sdd, bgm_sample_rate, 30);
-    const boss_wav = synthSddSequenceToWav(io, gpa, image, entries, "CDROM/020_ARB/IKKI.SDD", 0, fallback_vab_sdd, bgm_sample_rate, 30) orelse
-        synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 2, fallback_vab_sdd, bgm_sample_rate, 30);
-    const victory_wav = synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 1, fallback_vab_sdd, bgm_sample_rate, 18);
-    if (battle_wav != null and boss_wav != null and victory_wav != null) {
-        defer gpa.free(battle_wav.?);
-        defer gpa.free(boss_wav.?);
-        defer gpa.free(victory_wav.?);
-        try audio_dir.writeFile(io, .{ .sub_path = "battle.wav", .data = battle_wav.? });
-        try audio_dir.writeFile(io, .{ .sub_path = "boss.wav", .data = boss_wav.? });
-        try audio_dir.writeFile(io, .{ .sub_path = "victory.wav", .data = victory_wav.? });
+    const battle_ren = synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 0, fallback_vab_sdd, bgm_sample_rate, 90);
+    const boss_ren = synthSddSequenceRendered(io, gpa, image, entries, "CDROM/020_ARB/IKKI.SDD", 0, fallback_vab_sdd, bgm_sample_rate, 90) orelse
+        synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 2, fallback_vab_sdd, bgm_sample_rate, 90);
+    const victory_ren = synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 1, fallback_vab_sdd, bgm_sample_rate, 30);
+    if (battle_ren != null and boss_ren != null and victory_ren != null) {
+        defer gpa.free(battle_ren.?.wav);
+        defer gpa.free(boss_ren.?.wav);
+        defer gpa.free(victory_ren.?.wav);
+        try audio_dir.writeFile(io, .{ .sub_path = "battle.wav", .data = battle_ren.?.wav });
+        try audio_dir.writeFile(io, .{ .sub_path = "boss.wav", .data = boss_ren.?.wav });
+        try audio_dir.writeFile(io, .{ .sub_path = "victory.wav", .data = victory_ren.?.wav });
         const battle_tracks = [_]BattleTrackZon{
-            .{ .id = .battle, .path = "battle.wav", .sample_rate = bgm_sample_rate, .frames = wavFrames(battle_wav.?), .loop_start_frame = 0, .volume = 112, .sha256 = try arena.dupe(u8, &catalog.sha256Hex(battle_wav.?)) },
-            .{ .id = .boss, .path = "boss.wav", .sample_rate = bgm_sample_rate, .frames = wavFrames(boss_wav.?), .loop_start_frame = 0, .volume = 112, .sha256 = try arena.dupe(u8, &catalog.sha256Hex(boss_wav.?)) },
-            .{ .id = .victory, .path = "victory.wav", .sample_rate = bgm_sample_rate, .frames = wavFrames(victory_wav.?), .loop_start_frame = 0, .volume = 112, .sha256 = try arena.dupe(u8, &catalog.sha256Hex(victory_wav.?)) },
+            .{ .id = .battle, .path = "battle.wav", .sample_rate = bgm_sample_rate, .frames = battle_ren.?.frames, .loop_start_frame = battle_ren.?.loop_start_frame, .volume = 112, .sha256 = try arena.dupe(u8, &catalog.sha256Hex(battle_ren.?.wav)) },
+            .{ .id = .boss, .path = "boss.wav", .sample_rate = bgm_sample_rate, .frames = boss_ren.?.frames, .loop_start_frame = boss_ren.?.loop_start_frame, .volume = 112, .sha256 = try arena.dupe(u8, &catalog.sha256Hex(boss_ren.?.wav)) },
+            .{ .id = .victory, .path = "victory.wav", .sample_rate = bgm_sample_rate, .frames = victory_ren.?.frames, .loop_start_frame = victory_ren.?.loop_start_frame, .volume = 112, .sha256 = try arena.dupe(u8, &catalog.sha256Hex(victory_ren.?.wav)) },
         };
         try audio_dir.writeFile(io, .{ .sub_path = "battle.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
             .schema = "suikoden-battle-audio/1",
             .tracks = &battle_tracks,
         }) });
     } else {
-        if (battle_wav) |w| gpa.free(w);
-        if (boss_wav) |w| gpa.free(w);
-        if (victory_wav) |w| gpa.free(w);
+        if (battle_ren) |r| gpa.free(r.wav);
+        if (boss_ren) |r| gpa.free(r.wav);
+        if (victory_ren) |r| gpa.free(r.wav);
     }
 
-    if (synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/ROUYA.SDD", 0, fallback_vab_sdd, bgm_sample_rate, 15) orelse
-        synthSddSequenceToWav(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 2, fallback_vab_sdd, bgm_sample_rate, 15)) |defeat_wav|
+    if (synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/ROUYA.SDD", 0, fallback_vab_sdd, bgm_sample_rate, 30) orelse
+        synthSddSequenceRendered(io, gpa, image, entries, "CDROM/010_ARA/BGM.SDD", 2, fallback_vab_sdd, bgm_sample_rate, 30)) |defeat_ren|
     {
-        defer gpa.free(defeat_wav);
-        try audio_dir.writeFile(io, .{ .sub_path = "defeat.wav", .data = defeat_wav });
+        defer gpa.free(defeat_ren.wav);
+        try audio_dir.writeFile(io, .{ .sub_path = "defeat.wav", .data = defeat_ren.wav });
         try audio_dir.writeFile(io, .{ .sub_path = "defeat.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
             .schema = "suikoden-defeat-audio/1",
             .id = @as(enum { defeat }, .defeat),
             .path = "defeat.wav",
             .sample_rate = bgm_sample_rate,
-            .frames = wavFrames(defeat_wav),
+            .frames = defeat_ren.frames,
             .volume = 112,
             .repeat = false,
-            .sha256 = try arena.dupe(u8, &catalog.sha256Hex(defeat_wav)),
+            .sha256 = try arena.dupe(u8, &catalog.sha256Hex(defeat_ren.wav)),
         }) });
     }
 
@@ -885,7 +888,7 @@ pub fn exportCampaignPackage(
         };
     }
 
-    const is_us = id.id == .north_america_1_0;
+    const is_us = id.id == .north_america_1_0 and !id.patched;
     const encoding = id.profile.text_encoding;
     const portrait_bank = try s2_play.PortraitBank.loadFromDiscForProfile(io, arena, image, entries, id.profile);
     var cast_sprites: [cast_specs.len]?Frame = @splat(null);
@@ -2121,15 +2124,25 @@ pub fn exportCampaignPackage(
 
     if (us_retail) {
         _ = try @import("s2_title_logo.zig").writeCampaign(io, gpa, image, entries, out_dir);
+    } else {
+        _ = @import("s2_title_logo.zig").writeCampaignRegional(io, gpa, image, entries, out_dir) catch {};
     }
 
     if (options.opening_movie) {
+        const str_pkg = @import("str_package.zig");
         if (us_retail) {
-            try @import("str_package.zig").compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377);
+            str_pkg.compileS2Opening(io, gpa, out_dir, image, 179959, 23820, 2377) catch |err| {
+                std.log.warn("Opening FMV skipped (install ffmpeg to enable movies): {s}", .{@errorName(err)});
+            };
         } else {
-            _ = try @import("str_package.zig").compileS2OpeningRegional(io, gpa, out_dir, image, entries, id.profile.opening_str_path);
+            _ = str_pkg.compileS2OpeningRegional(io, gpa, out_dir, image, entries, id.profile.opening_str_path) catch |err| {
+                std.log.warn("Regional opening FMV skipped (install ffmpeg to enable movies): {s}", .{@errorName(err)});
+            };
         }
-        _ = try @import("str_package.zig").compileS2MidGameMovies(io, gpa, out_dir, image, entries);
+        _ = str_pkg.compileS2MidGameMovies(io, gpa, out_dir, image, entries) catch |err| blk_mv: {
+            std.log.warn("Mid-game S2 FMVs skipped: {s}", .{@errorName(err)});
+            break :blk_mv 0;
+        };
     }
 
     const summary = CampaignExportSummary{

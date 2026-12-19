@@ -16,6 +16,9 @@ pub const FrameInput = struct {
     title_text: []const u8,
     cycle_shader: bool = false,
     reload_shaders: bool = false,
+    toggle_tuner: bool = false,
+    tuner_reset: bool = false,
+    tuner_close: bool = false,
 };
 
 pub const InputState = struct {
@@ -81,6 +84,9 @@ pub const InputState = struct {
             .title_text = title_text,
             .cycle_shader = !naming and rl.isKeyPressed(.f8),
             .reload_shaders = !naming and rl.isKeyPressed(.f9),
+            .toggle_tuner = !naming and rl.isKeyPressed(.f10),
+            .tuner_reset = !naming and rl.isKeyPressed(.r),
+            .tuner_close = !naming and (rl.isKeyPressed(.escape) or rl.isKeyPressed(.x)),
         };
     }
 

@@ -151,6 +151,7 @@ pub const Identified = struct {
     boot_size: u64,
     boot_sha256: [64]u8,
     file_count: usize,
+    patched: bool = false,
 
     pub fn hasExtractionLayout(self: Identified) bool {
         _ = self;
@@ -183,7 +184,18 @@ pub fn inspect(
     const boot_rel = try bootPath(cnf_bytes);
     const boot_entry = try catalog.findEntry(entries, boot_rel);
     const boot_digest = try fileDigest(io, allocator, image, boot_entry);
-    const prof = try matchProfile(boot_rel, boot_entry.size, boot_digest);
+    var is_patched = false;
+    const prof = matchProfile(boot_rel, boot_entry.size, boot_digest) catch |err| blk: {
+        // Support bugfix-patched / fan-translated PS1 S2 discs (e.g. Pyriel bugfix, JP Rev 0, translations)
+        // when the boot ID matches a known regional profile AND the disc carries `CDROM/010_ARA/VA01.BIN`.
+        if (err == error.UnknownSuikoden2Release and (catalog.findEntry(entries, "CDROM/010_ARA/VA01.BIN") catch null) != null) {
+            if (matchPatchedProfile(boot_rel, boot_entry.size)) |patched_prof| {
+                is_patched = true;
+                break :blk patched_prof;
+            }
+        }
+        return err;
+    };
 
     var file_count: usize = 0;
     for (entries) |entry| {
@@ -198,6 +210,7 @@ pub fn inspect(
         .boot_size = boot_entry.size,
         .boot_sha256 = boot_digest,
         .file_count = file_count,
+        .patched = is_patched,
     };
 }
 
@@ -240,6 +253,14 @@ fn matchProfile(path: []const u8, size: u64, digest: [64]u8) !*const Profile {
     return error.UnknownSuikoden2Release;
 }
 
+pub fn matchPatchedProfile(path: []const u8, size: u64) ?*const Profile {
+    if (size < 512 * 1024 or size > 2 * 1024 * 1024) return null;
+    for (&profiles) |*profile| {
+        if (std.ascii.eqlIgnoreCase(path, profile.boot_path)) return profile;
+    }
+    return null;
+}
+
 test "bootPath parses SLUS_009.58 SYSTEM.CNF and rejects malformed lines" {
     const cnf = "BOOT = cdrom:\\SLUS_009.58;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801fff00\r\n";
     try std.testing.expectEqualStrings("SLUS_009.58", try bootPath(cnf));
@@ -261,6 +282,10 @@ test "matchProfile accepts pinned NA v1.0 digest and rejects mismatches" {
         error.UnknownSuikoden2Release,
         matchProfile("SLUS_009.58", north_america_1_0_profile.boot_size, bad_digest),
     );
+    const patched = matchPatchedProfile("SLUS_009.58", north_america_1_0_profile.boot_size) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Id.north_america_1_0, patched.id);
+    try std.testing.expect(matchPatchedProfile("SLUS_999.99", north_america_1_0_profile.boot_size) == null);
+    try std.testing.expect(matchPatchedProfile("SLUS_009.58", 128) == null);
 }
 
 test "regional releases require their own boot size, serial and digest" {

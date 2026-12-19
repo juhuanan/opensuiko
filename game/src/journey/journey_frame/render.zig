@@ -1062,6 +1062,7 @@ pub const Presentation = struct {
                 rl.drawRectangleLines(tx - 8, ty - 5, text_w + 16, 26, .{ .r = 212, .g = 175, .b = 76, .a = 220 });
                 rl.drawText(zbuf[0..n :0], tx, ty, 16, .ray_white);
             }
+            res.post_shader.drawTunerOverlay(screen_w, layout.y);
         }
 
         res.post_shader.recordPreviousFrame(post_params);

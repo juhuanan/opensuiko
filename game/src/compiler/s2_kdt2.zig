@@ -258,6 +258,7 @@ const ToneEntry = struct {
     vol: u8,
     pan: u8,
     center: u8,
+    shift: u8,
     min_note: u8,
     max_note: u8,
     vag_id: u16,
@@ -274,10 +275,17 @@ const Voice = struct {
     gain_r: f32 = 0,
     releasing: bool = false,
     env: f32 = 1.0,
+    age: u32 = 0,
+};
+
+pub const RenderedWav = struct {
+    wav: []u8,
+    frames: u32,
+    loop_start_frame: u32,
 };
 
 /// Synthesize a `ParsedSequence` using the trailing `pBAV` v7 bank of an `.SDD`
-/// file into a stereo 16-bit PCM WAV (capped at `max_seconds` for preview safety).
+/// file into a stereo 16-bit PCM WAV (capped at `max_seconds` for safety).
 pub fn synthesizeToWav(
     allocator: std.mem.Allocator,
     sdd_data: []const u8,
@@ -299,6 +307,21 @@ pub fn synthesizeToWavWithBank(
     sample_rate: u32,
     max_seconds: u32,
 ) ![]u8 {
+    const rendered = try synthesizeRenderedWithBank(allocator, sdd_data, fallback_vab_sdd, seq, sample_rate, max_seconds);
+    return rendered.wav;
+}
+
+/// Full-fidelity KDT1/pBAV synthesizer with hardware SPU ADPCM sample looping,
+/// linear pitch interpolation, VAB fine-tune/pan, rate-independent ADSR decay,
+/// soft-clipping headroom, and loop-point detection.
+pub fn synthesizeRenderedWithBank(
+    allocator: std.mem.Allocator,
+    sdd_data: []const u8,
+    fallback_vab_sdd: ?[]const u8,
+    seq: *const ParsedSequence,
+    sample_rate: u32,
+    max_seconds: u32,
+) !RenderedWav {
     const rec = try s2_audio.parseKcet("sdd", sdd_data);
     var vab_source: []const u8 = sdd_data;
     var vab_rec = rec;
@@ -312,14 +335,14 @@ pub fn synthesizeToWavWithBank(
     const vab_off = vab_rec.kcet_offset + 8 + @as(usize, vab_rec.kcet_size);
     const bank = try s2_audio.parseSingleVab7(vab_source, vab_off);
 
-    // Decode all VAG samples (1..bank.vags) via native SPU ADPCM decoder.
-    const vags = try allocator.alloc([]i16, @as(usize, bank.vags) + 1);
+    // Decode all VAG samples (1..bank.vags) with hardware SPU ADPCM loop metadata.
+    const vags = try allocator.alloc(audio.DecodedAdpcm, @as(usize, bank.vags) + 1);
     var vags_init: usize = 0;
     defer {
-        for (vags[0..vags_init]) |v| allocator.free(v);
+        for (vags[0..vags_init]) |v| allocator.free(v.samples);
         allocator.free(vags);
     }
-    vags[0] = try allocator.alloc(i16, 0);
+    vags[0] = .{ .samples = try allocator.alloc(i16, 0), .loop = .{} };
     vags_init = 1;
     const size_tbl_off = bank.offset + 32 + 2048 + @as(usize, bank.programs) * 512;
     var rel: usize = 0;
@@ -328,7 +351,10 @@ pub fn synthesizeToWavWithBank(
         const len_bytes = @as(usize, std.mem.readInt(u16, vab_source[size_tbl_off + vi * 2 ..][0..2], .little)) * 8;
         const start = bank.vag_body_offset + rel;
         const end = @min(vab_source.len, start + len_bytes);
-        vags[vi] = if (end > start) try audio.decodeAdpcm(allocator, vab_source[start..end]) else try allocator.alloc(i16, 0);
+        vags[vi] = if (end > start)
+            try audio.decodeAdpcmWithLoop(allocator, vab_source[start..end])
+        else
+            .{ .samples = try allocator.alloc(i16, 0), .loop = .{} };
         vags_init += 1;
         rel += len_bytes;
     }
@@ -356,6 +382,7 @@ pub fn synthesizeToWavWithBank(
                 .vol = vab_source[toff + 2],
                 .pan = vab_source[toff + 3],
                 .center = vab_source[toff + 4],
+                .shift = vab_source[toff + 5],
                 .min_note = vab_source[toff + 6],
                 .max_note = vab_source[toff + 7],
                 .vag_id = std.mem.readInt(u16, vab_source[toff + 22 ..][0..2], .little),
@@ -377,6 +404,9 @@ pub fn synthesizeToWavWithBank(
     var ev_idx: usize = 0;
     var cur_tick_f: f64 = 0.0;
     var frames_rendered: usize = 0;
+    var loop_start_frame: ?u32 = null;
+    // Sample-rate independent release decay (~180ms tail to -54 dB).
+    const release_mul: f32 = @floatCast(@exp(-6.2 / (@as(f64, @floatFromInt(sample_rate)) * 0.18)));
 
     while (frames_rendered < max_frames) : (frames_rendered += 1) {
         const cur_tick: u32 = @intFromFloat(cur_tick_f);
@@ -387,7 +417,15 @@ pub fn synthesizeToWavWithBank(
                 .set_tempo => bpm = @floatFromInt(@max(ev.a, 20)),
                 .program_change => ch_prog[ch] = @intCast(ev.a & 0x7F),
                 .control_change => {
-                    if (ev.a == 7) ch_vol[ch] = ev.b else if (ev.a == 10) ch_pan[ch] = ev.b else if (ev.a == 11) ch_expr[ch] = ev.b;
+                    if (ev.a == 7) {
+                        ch_vol[ch] = ev.b;
+                    } else if (ev.a == 10) {
+                        ch_pan[ch] = ev.b;
+                    } else if (ev.a == 11) {
+                        ch_expr[ch] = ev.b;
+                    } else if ((ev.a == 99 or ev.a == 111) and loop_start_frame == null and frames_rendered > sample_rate / 4) {
+                        loop_start_frame = @intCast(frames_rendered);
+                    }
                 },
                 .note_on => {
                     const note: u8 = @intCast(ev.a & 0x7F);
@@ -396,22 +434,31 @@ pub fn synthesizeToWavWithBank(
                         for (tones[tblk]) |t| {
                             if (t.vag_id == 0 or t.vag_id > bank.vags) continue;
                             if (note < t.min_note or note > t.max_note) continue;
-                            // Allocate voice
+                            // Allocate free voice, or steal oldest releasing / oldest active voice.
                             var slot: usize = 0;
+                            var best_age: u32 = 0;
+                            var best_releasing = false;
                             for (voices, 0..) |v, vi| {
                                 if (!v.active) {
                                     slot = vi;
                                     break;
                                 }
+                                if ((v.releasing and !best_releasing) or (v.releasing == best_releasing and v.age >= best_age)) {
+                                    best_releasing = v.releasing;
+                                    best_age = v.age;
+                                    slot = vi;
+                                }
                             }
-                            const semi: f64 = @as(f64, @floatFromInt(note)) - @as(f64, @floatFromInt(t.center));
+                            const fine_semi: f64 = @as(f64, @floatFromInt(t.shift)) / 128.0;
+                            const semi: f64 = @as(f64, @floatFromInt(note)) - @as(f64, @floatFromInt(t.center)) + fine_semi;
                             const ratio = std.math.pow(f64, 2.0, semi / 12.0);
                             const base_rate: f64 = 44100.0 / @as(f64, @floatFromInt(sample_rate));
                             const vol_f: f32 = (@as(f32, @floatFromInt(ev.b)) / 127.0) *
                                 (@as(f32, @floatFromInt(ch_vol[ch])) / 127.0) *
                                 (@as(f32, @floatFromInt(ch_expr[ch])) / 127.0) *
-                                (@as(f32, @floatFromInt(t.vol)) / 127.0) * 0.28;
-                            const pan_f: f32 = @as(f32, @floatFromInt(ch_pan[ch])) / 127.0;
+                                (@as(f32, @floatFromInt(t.vol)) / 127.0) * 0.30;
+                            const pan_raw: f32 = (@as(f32, @floatFromInt(ch_pan[ch])) + @as(f32, @floatFromInt(t.pan)) - 64.0) / 127.0;
+                            const pan_f: f32 = std.math.clamp(pan_raw, 0.0, 1.0);
                             voices[slot] = .{
                                 .active = true,
                                 .channel = ch,
@@ -419,10 +466,11 @@ pub fn synthesizeToWavWithBank(
                                 .vag_id = t.vag_id,
                                 .phase = 0,
                                 .step = ratio * base_rate,
-                                .gain_l = vol_f * (1.0 - pan_f * 0.5),
-                                .gain_r = vol_f * (0.5 + pan_f * 0.5),
+                                .gain_l = vol_f * @sqrt(1.0 - pan_f * 0.75),
+                                .gain_r = vol_f * @sqrt(0.25 + pan_f * 0.75),
                                 .releasing = false,
                                 .env = 1.0,
+                                .age = 0,
                             };
                             break;
                         }
@@ -440,27 +488,78 @@ pub fn synthesizeToWavWithBank(
             }
         }
 
+        // Release any lingering looped voices once all track events have completed.
+        if (ev_idx >= seq.events.len) {
+            for (&voices) |*v| {
+                if (v.active) v.releasing = true;
+            }
+        }
+
         var mix_l: f32 = 0.0;
         var mix_r: f32 = 0.0;
         var any_active = false;
         for (&voices) |*v| {
             if (!v.active) continue;
-            const samples = vags[v.vag_id];
-            const idx: usize = @intFromFloat(v.phase);
-            if (idx >= samples.len or v.env < 0.002) {
+            const vag = vags[v.vag_id];
+            const samples = vag.samples;
+            if (samples.len == 0 or v.env < 0.002) {
                 v.active = false;
                 continue;
             }
+            const loop_end: usize = if (vag.loop.loop_repeats)
+                @min(samples.len, vag.loop.loop_end orelse samples.len)
+            else
+                samples.len;
+            const loop_start: usize = if (vag.loop.loop_repeats)
+                @min(loop_end, vag.loop.loop_start orelse 0)
+            else
+                0;
+
+            if (v.phase >= @as(f64, @floatFromInt(loop_end))) {
+                if (vag.loop.loop_repeats and loop_end > loop_start) {
+                    const span: f64 = @floatFromInt(loop_end - loop_start);
+                    v.phase = @as(f64, @floatFromInt(loop_start)) + @mod(v.phase - @as(f64, @floatFromInt(loop_start)), span);
+                } else {
+                    v.active = false;
+                    continue;
+                }
+            }
+
+            const idx: usize = @intFromFloat(v.phase);
+            if (idx >= samples.len) {
+                v.active = false;
+                continue;
+            }
+            const next_idx: usize = if (idx + 1 < loop_end)
+                idx + 1
+            else if (vag.loop.loop_repeats and loop_end > loop_start)
+                loop_start
+            else
+                idx;
+            const frac: f32 = @floatCast(v.phase - @floor(v.phase));
+            const s0: f32 = @floatFromInt(samples[idx]);
+            const s1: f32 = @floatFromInt(samples[next_idx]);
+            const s: f32 = (s0 + (s1 - s0) * frac) * v.env;
+
             any_active = true;
-            const s: f32 = @as(f32, @floatFromInt(samples[idx])) * v.env;
             mix_l += s * v.gain_l;
             mix_r += s * v.gain_r;
             v.phase += v.step;
-            if (v.releasing) v.env *= 0.996;
+            v.age +|= 1;
+            if (v.releasing) v.env *= release_mul;
         }
 
-        try pcm.append(allocator, @intFromFloat(std.math.clamp(mix_l, -32767.0, 32767.0)));
-        try pcm.append(allocator, @intFromFloat(std.math.clamp(mix_r, -32767.0, 32767.0)));
+        // Gentle soft-limiter preserves orchestral dynamics without harsh digital clipping.
+        const out_l: f32 = if (@abs(mix_l) > 26000.0)
+            std.math.tanh(mix_l / 32767.0) * 32767.0
+        else
+            mix_l;
+        const out_r: f32 = if (@abs(mix_r) > 26000.0)
+            std.math.tanh(mix_r / 32767.0) * 32767.0
+        else
+            mix_r;
+        try pcm.append(allocator, @intFromFloat(std.math.clamp(out_l, -32767.0, 32767.0)));
+        try pcm.append(allocator, @intFromFloat(std.math.clamp(out_r, -32767.0, 32767.0)));
 
         const ticks_per_sec = (bpm / 60.0) * @as(f64, @floatFromInt(seq.ppqn));
         cur_tick_f += ticks_per_sec / @as(f64, @floatFromInt(sample_rate));
@@ -470,8 +569,14 @@ pub fn synthesizeToWavWithBank(
     var wav: std.ArrayList(u8) = .empty;
     errdefer wav.deinit(allocator);
     try audio.writeWav(allocator, &wav, sample_rate, std.mem.sliceAsBytes(pcm.items));
+    const total_frames: u32 = @intCast(pcm.items.len / 2);
     pcm.deinit(allocator);
-    return wav.toOwnedSlice(allocator);
+    const clamped_loop: u32 = if (loop_start_frame) |lf| (if (lf < total_frames) lf else 0) else 0;
+    return .{
+        .wav = try wav.toOwnedSlice(allocator),
+        .frames = total_frames,
+        .loop_start_frame = clamped_loop,
+    };
 }
 
 pub const Kdt2SweepSummary = struct {

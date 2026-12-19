@@ -401,6 +401,19 @@ const App = struct {
                 _ = self.resources.post_shader.select(self.state.menu.preferences.shader.slice(), true);
                 settings_platform.save(self.init_ctx, self.boot_state.save_path, self.state.menu.preferences) catch {};
             }
+            if (frame_input.toggle_tuner) {
+                self.resources.post_shader.toggleTuner();
+            } else if (self.resources.post_shader.tuner_open) {
+                self.resources.post_shader.stepTuner(
+                    frame_input.safe.navigation == .up,
+                    frame_input.safe.navigation == .down,
+                    frame_input.safe.navigation == .left,
+                    frame_input.safe.navigation == .right,
+                    frame_input.tuner_reset,
+                    frame_input.tuner_close,
+                );
+                return .{ .running = true, .gameplay_ticks = 0 };
+            }
             if (self.title.phase != .playing) {
                 if (!try self.stepTitle(frame_input, frame_seconds)) return .{ .running = false, .gameplay_ticks = 0 };
             } else {

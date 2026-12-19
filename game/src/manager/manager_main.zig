@@ -54,7 +54,7 @@ const App = struct {
     focused_input: enum { none, src, out, custom_scope, map_search, sprite_search, audio_search, dlg_search, battle_search } = .none,
     psp_game_s1: bool = false,
     scope_idx: usize = 0, // 0=opening, 1=chapter1, 2=all, 3=custom
-    opening_movie: bool = false,
+    opening_movie: bool = true,
     log_scroll: i32 = 0,
     status_banner: [256]u8 = @splat(0),
     status_banner_len: usize = 0,
@@ -800,7 +800,7 @@ const App = struct {
         }
 
         // Options & Rip trigger
-        _ = gui.checkbox(form.x + 12, form.y + 188, 170, "Include Opening Movie", &self.opening_movie);
+        _ = gui.checkbox(form.x + 12, form.y + 188, 250, "Include Opening & Cutscene Movies", &self.opening_movie);
         if (gui.toggleButton(.{ .x = form.x + 200, .y = form.y + 186, .w = 180, .h = 26 }, if (self.psp_game_s1) "PSP Game: Suikoden I" else "PSP Game: Suikoden II", self.psp_game_s1)) {
             self.psp_game_s1 = !self.psp_game_s1;
         }

@@ -105,6 +105,31 @@ pub fn writeCampaign(
     const entry = try catalog.findEntry(entries, disc_path);
     if (entry.dir or entry.size != expected_size or entry.lba != expected_lba)
         return error.UnsupportedLogoSource;
+    return writeCampaignEntry(io, allocator, image, entry, out_dir);
+}
+
+/// Regional/patched startup logo extractor (validates exact overlay structure via `exportPlane`,
+/// allowing regional LBAs across EU / FR / DE / ES / IT / JP / patched S2 discs).
+pub fn writeCampaignRegional(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    out_dir: std.Io.Dir,
+) ![64]u8 {
+    const entry = try catalog.findEntry(entries, disc_path);
+    if (entry.dir or entry.size < 4096 or entry.size > 128 * 1024)
+        return error.UnsupportedLogoSource;
+    return writeCampaignEntry(io, allocator, image, entry, out_dir);
+}
+
+fn writeCampaignEntry(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    entry: catalog.CatalogEntry,
+    out_dir: std.Io.Dir,
+) ![64]u8 {
     const raw = try image.extract(io, allocator, entry.lba, entry.size);
     defer allocator.free(raw);
     const plane = try exportPlane(allocator, raw);
