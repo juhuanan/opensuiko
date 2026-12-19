@@ -243,6 +243,97 @@ pub fn scanLibrary(io: std.Io, gpa: std.mem.Allocator, root_dir: []const u8) !Li
     };
 }
 
+/// Inspect a mounted directory (optical CD/DVD volume or extracted PC folder)
+/// for known Suikoden I / II disc signatures (PS1, PSP, Saturn, PC S1, PC S2).
+pub fn looksLikeSuikodenMount(io: std.Io, dir: std.Io.Dir) bool {
+    const markers = [_][]const u8{
+        "SYSTEM.CNF",
+        "PSP_GAME/PARAM.SFO",
+        "DATA/GENSUI.EXE",
+        "DATA/MAIN.EXE",
+        "Genso_Suikoden2.exe",
+        "CDROM/270_BOOT/BOOT.BIN",
+        "MURA_A1.BIN",
+    };
+    for (markers) |m| {
+        if (fileExists(io, dir, m)) return true;
+    }
+    return false;
+}
+
+/// Scan mounted optical drives / volume roots (`/Volumes` on macOS, `/media` &
+/// `/mnt` on Linux) for inserted Suikoden discs or top-level Suikoden disc images.
+pub fn scanMountedSources(io: std.Io, allocator: std.mem.Allocator) ![]const []const u8 {
+    var found: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (found.items) |p| allocator.free(p);
+        found.deinit(allocator);
+    }
+    if (@import("builtin").os.tag == .windows) {
+        var letter: u8 = 'D';
+        while (letter <= 'Z') : (letter += 1) {
+            var drive_buf: [4]u8 = .{ letter, ':', '\\', 0 };
+            const drive = drive_buf[0..3];
+            var vol_dir = std.Io.Dir.cwd().openDir(io, drive, .{ .iterate = true }) catch continue;
+            defer vol_dir.close(io);
+            if (looksLikeSuikodenMount(io, vol_dir)) {
+                try found.append(allocator, try allocator.dupe(u8, drive));
+                if (found.items.len >= 16) break;
+            }
+        }
+        return found.toOwnedSlice(allocator);
+    }
+
+    const roots = if (@import("builtin").os.tag == .macos)
+        [_][]const u8{"/Volumes"}
+    else
+        [_][]const u8{ "/media", "/mnt", "/run/media" };
+
+    for (roots) |root_path| {
+        var root_dir = std.Io.Dir.cwd().openDir(io, root_path, .{ .iterate = true }) catch continue;
+        defer root_dir.close(io);
+        var it = root_dir.iterate();
+        while (it.next(io) catch null) |entry| {
+            if (entry.kind != .directory) continue;
+            if (entry.name.len == 0 or entry.name[0] == '.') continue;
+            const vol_path = std.fs.path.join(allocator, &.{ root_path, entry.name }) catch continue;
+            var vol_dir = std.Io.Dir.cwd().openDir(io, vol_path, .{ .iterate = true }) catch {
+                allocator.free(vol_path);
+                continue;
+            };
+            defer vol_dir.close(io);
+            if (looksLikeSuikodenMount(io, vol_dir)) {
+                try found.append(allocator, vol_path);
+                continue;
+            }
+            // Also check one level down for `.bin` / `.iso` images containing "suikoden" or "genso"
+            var vit = vol_dir.iterate();
+            while (vit.next(io) catch null) |sub| {
+                if (sub.kind != .file) continue;
+                const is_img = std.ascii.endsWithIgnoreCase(sub.name, ".bin") or std.ascii.endsWithIgnoreCase(sub.name, ".iso");
+                if (!is_img) continue;
+                if (containsIgnoreCase(sub.name, "suikoden") or containsIgnoreCase(sub.name, "genso")) {
+                    const img_path = std.fs.path.join(allocator, &.{ vol_path, sub.name }) catch continue;
+                    try found.append(allocator, img_path);
+                    if (found.items.len >= 16) break;
+                }
+            }
+            allocator.free(vol_path);
+            if (found.items.len >= 16) break;
+        }
+    }
+    return found.toOwnedSlice(allocator);
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0 or needle.len > haystack.len) return false;
+    var i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i..][0..needle.len], needle)) return true;
+    }
+    return false;
+}
+
 test "parseDetectZon extracts metadata fields accurately" {
     const sample =
         \\.{
@@ -269,6 +360,15 @@ test "checkProtectedOutPath blocks staging and tracked directories" {
     try std.testing.expectError(error.ProtectedCandidatePath, checkProtectedOutPath("kit/work/accepted/out"));
     try std.testing.expectError(error.ProtectedCandidatePath, checkProtectedOutPath("game/assets/"));
     try checkProtectedOutPath("kit/work/scratch/my-pack");
+}
+
+test "looksLikeSuikodenMount detects PS1, PSP, PC, and Saturn disc markers" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    try std.testing.expect(!looksLikeSuikodenMount(io, tmp.dir));
+    try tmp.dir.writeFile(io, .{ .sub_path = "SYSTEM.CNF", .data = "BOOT = cdrom:\\SLUS_002.92;1\n" });
+    try std.testing.expect(looksLikeSuikodenMount(io, tmp.dir));
 }
 
 test "scanLibrary discovers S2, S1, and PSP packages in directory" {

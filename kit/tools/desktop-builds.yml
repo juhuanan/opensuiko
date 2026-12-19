@@ -1,0 +1,101 @@
+name: Desktop Builds (macOS / Windows / Linux)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build OpenSuiko (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-14
+            archive: OpenSuiko-macos-arm64.zip
+          - name: windows-x64
+            os: windows-latest
+            archive: OpenSuiko-windows-x64.zip
+          - name: linux-x64
+            os: ubuntu-latest
+            archive: OpenSuiko-linux-x64.tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libasound2-dev
+
+      - name: Setup Zig 0.17.0
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
+      - name: Check formatting
+        run: zig fmt --check game/build.zig game/build.zig.zon game/src game/tests game/assets
+
+      - name: Build universal OpenSuiko suite (ReleaseSafe)
+        working-directory: game
+        run: zig build build-suite -Doptimize=ReleaseSafe
+
+      - name: Run headless unit tests
+        working-directory: game
+        run: |
+          zig build test-install
+          zig build test-manager
+          zig build test -Dtest-file=src/battle/battle_script.zig
+          zig build test -Dtest-file=src/s1_story_runtime.zig
+          zig build test -Dtest-file=src/s2_event_runtime.zig
+
+      - name: Package macOS OpenSuiko.app
+        if: matrix.os == 'macos-14'
+        run: |
+          mkdir -p kit/work/scratch/release-macos
+          (cd game && zig build bundle-macos -- --universal ../kit/work/scratch/release-macos/OpenSuiko.app zig-out/bin assets)
+          codesign --verify --deep --strict kit/work/scratch/release-macos/OpenSuiko.app
+          (cd kit/work/scratch/release-macos && ditto -c -k --sequesterRsrc --keepParent OpenSuiko.app OpenSuiko-macos-arm64.zip)
+
+      - name: Package Windows OpenSuiko bundle
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $stage = "kit/work/scratch/release-windows/OpenSuiko"
+          New-Item -ItemType Directory -Force -Path "$stage/Resources/assets" | Out-Null
+          Copy-Item "game/zig-out/bin/suikoden-manager.exe" "$stage/OpenSuiko.exe"
+          Copy-Item "game/zig-out/bin/suikoden-journey.exe" "$stage/suikoden-journey.exe"
+          Copy-Item "game/zig-out/bin/suikoden-install.exe" "$stage/suikoden-install.exe"
+          Copy-Item "game/zig-out/bin/suikoden-compiler.exe" "$stage/suikoden-compiler.exe"
+          Copy-Item "game/zig-out/bin/suikoden-party-package.exe" "$stage/suikoden-party-package.exe"
+          Copy-Item -Recurse "game/assets/*" "$stage/Resources/assets/"
+          Compress-Archive -Path $stage -DestinationPath "kit/work/scratch/release-windows/OpenSuiko-windows-x64.zip" -Force
+
+      - name: Package Linux OpenSuiko bundle
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          STAGE="kit/work/scratch/release-linux/OpenSuiko"
+          mkdir -p "$STAGE/bin" "$STAGE/Resources/assets"
+          cp game/zig-out/bin/suikoden-manager "$STAGE/bin/OpenSuiko"
+          cp game/zig-out/bin/suikoden-journey "$STAGE/bin/suikoden-journey"
+          cp game/zig-out/bin/suikoden-install "$STAGE/bin/suikoden-install"
+          cp game/zig-out/bin/suikoden-compiler "$STAGE/bin/suikoden-compiler"
+          cp game/zig-out/bin/suikoden-party-package "$STAGE/bin/suikoden-party-package"
+          cp -r game/assets/* "$STAGE/Resources/assets/"
+          tar -czf "kit/work/scratch/release-linux/OpenSuiko-linux-x64.tar.gz" -C kit/work/scratch/release-linux OpenSuiko
+
+      - name: Upload desktop bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            kit/work/scratch/release-macos/OpenSuiko-macos-arm64.zip
+            kit/work/scratch/release-windows/OpenSuiko-windows-x64.zip
+            kit/work/scratch/release-linux/OpenSuiko-linux-x64.tar.gz

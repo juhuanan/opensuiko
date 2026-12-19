@@ -16,7 +16,9 @@ pub const EntityScript = struct {
     x: i32 = 0,
     y: i32 = 0,
     flags: u16 = 0,
+    spawn_predicate_hex: []const u8 = "",
     predicate_hex: []const u8 = "",
+    action_hex: []const u8 = "",
     init_hex: []const u8 = "",
     talk_hex: []const u8 = "",
     step_hex: []const u8 = "",
@@ -239,6 +241,40 @@ pub const State = struct {
         return true;
     }
 
+    pub fn predicateKind(pred_hex: []const u8) enum { auto, coordinate, interaction } {
+        if (pred_hex.len == 0) return .interaction;
+        var f: ActiveFiber = .{ .script_hex = pred_hex, .pc = 0, .active = true };
+        var has_coord = false;
+        var guard: usize = 0;
+        while (guard < 64) : (guard += 1) {
+            const op = f.readByte() orelse break;
+            if (op == 0x06) break;
+            if (op == 0x00) continue;
+            if (op == 0x05 or op == 0x03) return .interaction;
+            if (op == 0x01 or op == 0x02 or op == 0x0B or op == 0x0C) has_coord = true;
+            const skip: usize = switch (op) {
+                0x04, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19 => 1,
+                0x01, 0x02, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x13, 0x14 => 2,
+                else => break,
+            };
+            for (0..skip) |_| _ = f.readByte() orelse break;
+        }
+        return if (has_coord) .coordinate else .auto;
+    }
+
+    pub fn canonicalAreaStem(area_idx: u8) ?[]const u8 {
+        const stems = [_][]const u8{
+            "vaa", "va1", "va2", "va3", "va4", "va5", "va6", "va7",
+            "vb1", "vb2", "vb3", "vb4", "vb5", "vb6", "vb7", "vb8",
+            "vb9", "vc1", "vc2", "vc3", "vc4", "vc5", "vc6", "vd1",
+            "vd2", "vd3", "vd4", "vd5", "vd6", "vd7", "ve1", "ve2",
+            "ve3", "ve4", "vf1", "vf2", "vf3", "vg1", "vg2", "vh1",
+            "vh2", "vj1", "vk1", "vk2",
+        };
+        if (area_idx < stems.len) return stems[area_idx];
+        return null;
+    }
+
     pub fn tick(self: *State, input: StepInput) void {
         // Advance fade smoothly
         if (self.fade_alpha < self.fade_target) {
@@ -257,19 +293,52 @@ pub const State = struct {
         const room = self.current_room orelse return;
 
         if (!self.fiber.active) {
-            // 1. Check room-entry / step auto-scripts whose predicate passes
+            const passive_input: StepInput = .{
+                .hero_x = input.hero_x,
+                .hero_y = input.hero_y,
+                .action = false,
+                .cancel = false,
+                .scene_ticks = input.scene_ticks,
+                .money = input.money,
+                .party_count = input.party_count,
+            };
+            // 1. Check entities whose spawn classifier + trigger predicate pass
             for (room.entities, 0..) |ent, idx| {
+                if (ent.spawn_predicate_hex.len > 0 and !self.evaluatePredicate(ent.spawn_predicate_hex, passive_input)) {
+                    continue;
+                }
                 const bit: u64 = if (idx < 64) (@as(u64, 1) << @intCast(idx)) else 0;
+                if (ent.action_hex.len > 0) {
+                    const kind = predicateKind(ent.predicate_hex);
+                    switch (kind) {
+                        .auto => {
+                            if (bit == 0 or (self.fired_init_mask & bit) == 0) {
+                                if (self.evaluatePredicate(ent.predicate_hex, passive_input)) {
+                                    self.fired_init_mask |= bit;
+                                    self.fiber = .{ .script_hex = ent.action_hex, .pc = 0, .active = true };
+                                    break;
+                                }
+                            }
+                        },
+                        .coordinate => {
+                            if (self.evaluatePredicate(ent.predicate_hex, passive_input)) {
+                                self.fiber = .{ .script_hex = ent.action_hex, .pc = 0, .active = true };
+                                break;
+                            }
+                        },
+                        .interaction => {
+                            if (input.action and @abs(input.hero_x - ent.x) <= 28 and @abs(input.hero_y - ent.y) <= 28) {
+                                if (self.evaluatePredicate(ent.predicate_hex, input)) {
+                                    self.fiber = .{ .script_hex = ent.action_hex, .pc = 0, .active = true };
+                                    break;
+                                }
+                            }
+                        },
+                    }
+                    continue;
+                }
                 if (ent.init_hex.len > 0 and (bit == 0 or (self.fired_init_mask & bit) == 0)) {
-                    if (self.evaluatePredicate(ent.predicate_hex, .{
-                        .hero_x = input.hero_x,
-                        .hero_y = input.hero_y,
-                        .action = false,
-                        .cancel = false,
-                        .scene_ticks = input.scene_ticks,
-                        .money = input.money,
-                        .party_count = input.party_count,
-                    })) {
+                    if (self.evaluatePredicate(ent.predicate_hex, passive_input)) {
                         self.fired_init_mask |= bit;
                         self.fiber = .{ .script_hex = ent.init_hex, .pc = 0, .active = true };
                         break;
@@ -336,8 +405,18 @@ pub const State = struct {
                     const room_slot = f.readByte() orelse return false;
                     const hx = f.readByte() orelse return false;
                     const hy = f.readByte() orelse return false;
-                    const target_idx = (@as(usize, area_idx) * 4 + @as(usize, room_slot)) % @max(@as(usize, 1), self.packet.rooms.len);
-                    if (self.packet.rooms.len > 0) {
+                    const dest_opt = if (canonicalAreaStem(area_idx)) |stem|
+                        self.packet.findAreaRoom(stem, room_slot) orelse self.packet.findAreaRoom(stem, 0)
+                    else
+                        null;
+                    if (dest_opt) |dest| {
+                        self.pending_warp = .{
+                            .room_id = dest.room_id,
+                            .x = @as(i32, hx) * 8,
+                            .y = @as(i32, hy) * 8,
+                        };
+                    } else if (self.packet.rooms.len > 0) {
+                        const target_idx = (@as(usize, area_idx) * 4 + @as(usize, room_slot)) % self.packet.rooms.len;
                         self.pending_warp = .{
                             .room_id = self.packet.rooms[target_idx].room_id,
                             .x = @as(i32, hx) * 8,
@@ -556,4 +635,43 @@ test "s1 story runtime evaluates predicates, sets story flags, shows dialogue, w
     vm.tick(.{ .hero_x = 128, .hero_y = 160 });
     const sp = vm.takeSpecial() orelse return error.ExpectedEnding;
     try std.testing.expect(sp == .ending);
+}
+
+test "s1 story runtime enforces spawn classifier, interaction/coordinate predicates, and canonical 0x03 0xFC cross-area warps" {
+    const rooms = [_]RoomScripts{
+        .{
+            .room_id = "vaa_room_2",
+            .area_stem = "vaa",
+            .room_slot = 2,
+            .entities = &.{
+                .{
+                    .x = 160,
+                    .y = 160,
+                    // Classifier requires story_flags[2] & 4; trigger requires coordinate X=20..22; action warps to area 13 (vb6) room 0
+                    .spawn_predicate_hex = "07020406",
+                    .predicate_hex = "0b141606",
+                    .action_hex = "03fc0d001014fd",
+                },
+            },
+        },
+        .{
+            .room_id = "vb6_room_0",
+            .area_stem = "vb6",
+            .room_slot = 0,
+            .entities = &.{},
+        },
+    };
+    const pkt = Packet{ .schema = schema, .platform = "saturn_s1", .rooms = &rooms };
+    var vm = State.init(&pkt);
+    vm.enterRoom("vaa_room_2");
+
+    // Without spawn flag set, stepping in X=20..22 does NOT fire
+    vm.tick(.{ .hero_x = 160, .hero_y = 160 });
+    try std.testing.expect(vm.takeWarp() == null);
+
+    // Set spawn flag -> coordinate trigger fires -> canonical cross-area warp resolves vb6_room_0!
+    vm.setStoryFlag(2, 4);
+    vm.tick(.{ .hero_x = 160, .hero_y = 160 });
+    const warp = vm.takeWarp() orelse return error.ExpectedCrossAreaWarp;
+    try std.testing.expectEqualStrings("vb6_room_0", warp.room_id);
 }

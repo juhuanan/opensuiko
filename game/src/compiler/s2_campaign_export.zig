@@ -1989,6 +1989,12 @@ pub fn exportCampaignPackage(
     });
     try battle_dir.writeFile(io, .{ .sub_path = "trial.zon", .data = battle_trial_zon });
 
+    // 6b. Extract native S2 rune spell VFX (`CDROM/180_MAGI/` -> `battle/spell_effects.png` + `battle/spells.zon`).
+    _ = @import("s2_spell_vfx.zig").exportSpellVfx(io, gpa, image, entries, magi_raw, battle_dir) catch |err| blk_vfx: {
+        std.log.warn("S2 rune spell VFX export skipped: {s}", .{@errorName(err)});
+        break :blk_vfx @import("s2_spell_vfx.zig").SpellVfxSummary{};
+    };
+
     // 7. Emit full S2 audio (`audio/region_bgm.zon` with release BGM bank + CD-XA + War,
     //    `audio/battle.zon`, `audio/defeat.zon`, and `audio/sfx/battle_sfx.zon` from STAY.VAB).
     const audio_summary = try emitS2Audio(io, gpa, arena, image, slus_bytes, id.profile.bgm_table_ram, entries, out_dir, reg_zon.items, &seen_regions, built_rooms.items, &opcode_audit.bgm_ids);

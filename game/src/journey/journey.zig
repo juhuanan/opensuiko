@@ -736,6 +736,7 @@ pub const State = struct {
     }
 
     pub fn audioScene(self: *const State) @import("audio_route").Scene {
+        if (self.active_movie != null) return .title;
         return switch (self.mode) {
             .field => .field,
             .game_over => .title,

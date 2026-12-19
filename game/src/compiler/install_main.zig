@@ -350,12 +350,17 @@ fn findSiblingCue(io: std.Io, arena: std.mem.Allocator, bin_path: []const u8) ?[
 }
 
 fn resolveSiblingExe(io: std.Io, arena: std.mem.Allocator, name: []const u8) ![]const u8 {
+    const ext = if (@import("builtin").os.tag == .windows) ".exe" else "";
+    const full_name = if (ext.len > 0 and !std.mem.endsWith(u8, name, ext))
+        try std.fmt.allocPrint(arena, "{s}{s}", .{ name, ext })
+    else
+        name;
     const exe_dir = try std.process.executableDirPathAlloc(io, arena);
-    const beside = try std.fs.path.join(arena, &.{ exe_dir, name });
+    const beside = try std.fs.path.join(arena, &.{ exe_dir, full_name });
     if (std.Io.Dir.cwd().statFile(io, beside, .{})) |_| return beside else |_| {}
     const fallbacks = [_][]const u8{
-        try std.fmt.allocPrint(arena, "game/zig-out/bin/{s}", .{name}),
-        try std.fmt.allocPrint(arena, "zig-out/bin/{s}", .{name}),
+        try std.fmt.allocPrint(arena, "game/zig-out/bin/{s}", .{full_name}),
+        try std.fmt.allocPrint(arena, "zig-out/bin/{s}", .{full_name}),
     };
     for (fallbacks) |cand| {
         if (std.Io.Dir.cwd().statFile(io, cand, .{})) |_| return cand else |_| {}
@@ -366,6 +371,8 @@ fn resolveSiblingExe(io: std.Io, arena: std.mem.Allocator, name: []const u8) ![]
 fn resolveGameAssetsDir(io: std.Io, arena: std.mem.Allocator) ![]const u8 {
     const exe_dir = try std.process.executableDirPathAlloc(io, arena);
     const candidates = [_][]const u8{
+        try std.fs.path.join(arena, &.{ exe_dir, "../Resources/assets" }),
+        try std.fs.path.join(arena, &.{ exe_dir, "Resources/assets" }),
         "game/assets",
         "assets",
         try std.fs.path.join(arena, &.{ exe_dir, "../../assets" }),

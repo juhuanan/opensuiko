@@ -3238,7 +3238,7 @@ test "s2_battle_bridge: S2 visual opcodes (0x0B/44/48/59/68), 0x1A bag predicate
     s.combat.script.clear();
     s.mode = .field;
 
-    // 5. Cutscene room mid-game FMV auto-triggers (fire once per campaign via played_movies_mask)
+    // 5. Cutscene room mid-game FMV auto-triggers (fire once per campaign via played_movies_mask) + BGM silence + save persistence
     vm.played_movies_mask = 0;
     try std.testing.expect(vm.maybeTriggerCutsceneMovie("va11_room_0"));
     try std.testing.expectEqualStrings("DEMO1", vm.takeMovie().?);
@@ -3247,6 +3247,20 @@ test "s2_battle_bridge: S2 visual opcodes (0x0B/44/48/59/68), 0x1A bag predicate
     try std.testing.expectEqualStrings("ROCK", vm.takeMovie().?);
     try std.testing.expect(vm.maybeTriggerCutsceneMovie("vc20_room_0"));
     try std.testing.expectEqualStrings("BOSS0", vm.takeMovie().?);
+    // Audio scene silences field BGM while an in-game FMV is active
+    s.active_movie = .{ .id = "DEMO1" };
+    try std.testing.expectEqual(audio_route.Scene.title, s.audioScene());
+    s.active_movie = null;
+    try std.testing.expectEqual(audio_route.Scene.field, s.audioScene());
+    // Checkpoint round-trips played_movies_mask so watched FMVs don't replay on reload
+    vm.fibers = @splat(.{});
+    vm.active_dialogue = null;
+    vm.active_choice = null;
+    const saved_mask = vm.played_movies_mask;
+    const mv_cp = try vm.checkpoint(s.package.rooms[s.field_state.room].id);
+    vm.played_movies_mask = 0;
+    try vm.restoreCheckpoint(s.package.rooms[s.field_state.room].id, &mv_cp);
+    try std.testing.expectEqual(saved_mask, vm.played_movies_mask);
 
     // 6. Authentic S1 & S2 boss script presets (Neclord invulnerability & Rowd forced retreat)
     battle.script.attachS1BossScript(&s.combat.script, "neclord_boss", false);
@@ -3295,10 +3309,21 @@ test "s2_battle_bridge: PSP S1 and Saturn S1 load s1_story_events.zon into s1_vm
         s.bind();
         const s1_vm = &(s.s1_vm orelse return error.MissingS1StoryVm);
         try std.testing.expect(s1_vm.packet.rooms.len > 0);
-        // Exercise live S1 VM tick + flag + special mode dispatch inside Journey
+        // Exercise live S1 VM tick + flag + save/load snapshot persistence inside Journey
         s1_vm.setStoryFlag(0, 1);
+        s1_vm.setStoryFlag(7, 0x20);
         try std.testing.expect(s1_vm.isStoryFlagSet(0, 1));
         _ = try s.advanceSimulation(.{});
+        const snap = try journey.Snapshot.capture(s);
+        const encoded = try journey.encodeSnapshot(allocator, &snap);
+        defer allocator.free(encoded);
+        s1_vm.story_flags = @splat(0);
+        try std.testing.expect(!s1_vm.isStoryFlagSet(7, 0x20));
+        var parsed = try journey.decodeSnapshot(allocator, encoded, s);
+        defer parsed.deinit();
+        try parsed.value.apply(s);
+        try std.testing.expect(s.s1_vm.?.isStoryFlagSet(0, 1));
+        try std.testing.expect(s.s1_vm.?.isStoryFlagSet(7, 0x20));
     }
     if (verified == 0) return;
     try std.testing.expect(verified >= 1);

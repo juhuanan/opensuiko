@@ -141,6 +141,7 @@ pub const Snapshot = struct {
     campaign: ?campaign_state.Snapshot = null,
     hq: ?hq_state.HqState = null,
     boat_travel: ?travel.Boat = null,
+    s1_story_flags: ?[256]u8 = null,
 
     /// S1 /43 predates the S2 fields. Keep its original declarations, defaults,
     /// order, and stringify options: older strict parsers reject unknown nulls.
@@ -168,6 +169,9 @@ pub const Snapshot = struct {
         var local_hashes: ContentHashes = .{};
         const hashes = state.save_content_hashes orelse &local_hashes;
         var snapshot: Snapshot = .{ .schema = if (state.data.isSuikoden2()) s2_save_schema else save_schema, .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
+        if (state.s1_vm) |vm| {
+            snapshot.s1_story_flags = vm.story_flags;
+        }
         if (state.data.isSuikoden2()) {
             if (state.s2_random.unsaved()) return error.GameBusy;
             if (state.s2_growth) |*session| if (session.dirty()) return error.GameBusy;
@@ -474,6 +478,10 @@ pub const Snapshot = struct {
         state.field_state.y = self.y;
         state.field_state.destination = .{ .x = self.x, .y = self.y };
         state.field_state.facing = self.facing;
+        if (state.s1_vm) |*vm| {
+            vm.enterRoom(self.room);
+            if (self.s1_story_flags) |flags| vm.story_flags = flags;
+        }
         if (state.s2_vm) |*vm| if (self.s2_events) |*saved| {
             // All fallible checks (including packet actor identity) preceded the roster commit.
             vm.restoreCheckpoint(self.room, saved) catch unreachable;

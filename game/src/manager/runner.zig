@@ -142,22 +142,28 @@ pub const JobRunner = struct {
 };
 
 pub fn resolveToolPath(io: std.Io, allocator: std.mem.Allocator, exe_name: []const u8) ![]u8 {
+    const ext = if (@import("builtin").os.tag == .windows) ".exe" else "";
+    const full_name = if (ext.len > 0 and !std.mem.endsWith(u8, exe_name, ext))
+        try std.fmt.allocPrint(allocator, "{s}{s}", .{ exe_name, ext })
+    else
+        try allocator.dupe(u8, exe_name);
+    defer allocator.free(full_name);
     if (std.process.executableDirPathAlloc(io, allocator)) |exe_dir| {
         defer allocator.free(exe_dir);
-        const sibling = try std.fs.path.join(allocator, &.{ exe_dir, exe_name });
+        const sibling = try std.fs.path.join(allocator, &.{ exe_dir, full_name });
         if (std.Io.Dir.cwd().access(io, sibling, .{})) |_| {
             return sibling;
         } else |_| {
             allocator.free(sibling);
         }
     } else |_| {}
-    const zig_out = try std.fs.path.join(allocator, &.{ "game/zig-out/bin", exe_name });
+    const zig_out = try std.fs.path.join(allocator, &.{ "game/zig-out/bin", full_name });
     if (std.Io.Dir.cwd().access(io, zig_out, .{})) |_| {
         return zig_out;
     } else |_| {
         allocator.free(zig_out);
     }
-    return allocator.dupe(u8, exe_name);
+    return allocator.dupe(u8, full_name);
 }
 
 pub fn buildInstallArgv(

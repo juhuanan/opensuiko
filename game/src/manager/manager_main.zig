@@ -252,6 +252,53 @@ const App = struct {
         self.setStatus(msg);
     }
 
+    fn scanDrives(self: *App) void {
+        const found = library.scanMountedSources(self.io, self.gpa) catch {
+            self.setStatus("Could not scan mounted drives.");
+            return;
+        };
+        defer {
+            for (found) |p| self.gpa.free(p);
+            self.gpa.free(found);
+        }
+        if (found.len == 0) {
+            self.setStatus("No mounted Suikoden discs found in /Volumes. Insert a disc or drop an ISO/BIN.");
+            return;
+        }
+        self.src_field.set(found[0]);
+        self.setStatus("Found mounted Suikoden disc — detecting...");
+        self.startDetect();
+    }
+
+    fn browseSource(self: *App) void {
+        const os_tag = @import("builtin").os.tag;
+        const argv: []const []const u8 = switch (os_tag) {
+            .macos => &.{ "osascript", "-e", "POSIX path of (choose file with prompt \"Select a Suikoden disc image (.bin / .iso)\")" },
+            .windows => &.{
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'Disc Images (*.bin;*.iso)|*.bin;*.iso|All Files (*.*)|*.*'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.FileName }",
+            },
+            else => &.{ "zenity", "--file-selection", "--title=Select a Suikoden disc image (.bin / .iso)" },
+        };
+        const res = std.process.run(self.gpa, self.io, .{
+            .argv = argv,
+            .stdout_limit = .limited(8192),
+            .stderr_limit = .limited(4096),
+        }) catch {
+            self.setStatus("File picker unavailable; drag & drop a disc image onto the window.");
+            return;
+        };
+        defer self.gpa.free(res.stdout);
+        defer self.gpa.free(res.stderr);
+        if (res.term != .exited or res.term.exited != 0) return;
+        const chosen = std.mem.trim(u8, res.stdout, " \t\r\n");
+        if (chosen.len == 0) return;
+        self.src_field.set(chosen);
+        self.startDetect();
+    }
+
     fn startDetect(self: *App) void {
         const src = std.mem.trim(u8, self.src_field.slice(), " \t\r\n");
         if (src.len == 0) {
@@ -624,8 +671,14 @@ const App = struct {
         gui.panel(form, gui.panel_bg);
         gui.drawTextSlice("Disc / Folder Auto-Detector & Asset Ripper (Drag & Drop supported)", form.x + 12, form.y + 10, 16, gui.accent_col);
 
-        if (gui.textBox(.{ .x = form.x + 12, .y = form.y + 52, .w = form.w - 130, .h = 28 }, "Source Disc Image (.bin / .iso) or PC Directory", &self.src_field, self.focused_input == .src)) {
+        if (gui.textBox(.{ .x = form.x + 12, .y = form.y + 52, .w = form.w - 322, .h = 28 }, "Source Disc Image (.bin / .iso) or PC Directory", &self.src_field, self.focused_input == .src)) {
             self.focused_input = .src;
+        }
+        if (gui.button(.{ .x = form.x + form.w - 302, .y = form.y + 52, .w = 96, .h = 28 }, "Scan Drives", self.last_job_status != .running)) {
+            self.scanDrives();
+        }
+        if (gui.button(.{ .x = form.x + form.w - 200, .y = form.y + 52, .w = 84, .h = 28 }, "Browse...", self.last_job_status != .running)) {
+            self.browseSource();
         }
         if (gui.button(.{ .x = form.x + form.w - 110, .y = form.y + 52, .w = 98, .h = 28 }, "Detect", self.last_job_status != .running)) {
             self.startDetect();

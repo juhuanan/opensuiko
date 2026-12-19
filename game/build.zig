@@ -117,7 +117,7 @@ const Registry = struct {
             .name = name,
             .root_module = self.b.createModule(.{
                 .root_source_file = self.b.path(source_path),
-                .target = self.b.graph.host,
+                .target = self.target,
                 .optimize = self.optimize,
                 .imports = self.imports(dep_names),
             }),
@@ -946,6 +946,7 @@ pub fn build(b: *std.Build) !void {
     compiler_tests.dependOn(s2_tests);
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
+    _ = r.addTest(s2_slice_tests, "src/compiler/s2_spell_vfx.zig", &.{}, false);
     _ = r.addTest(s2_slice_tests, "src/s1_story_runtime.zig", &.{ "field", "zon_load" }, false);
     _ = r.addTest(s2_slice_tests, "src/battle/battle_script.zig", &.{}, false);
     _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "s2_actor_names", "s2_roster", "field", "validation", "zon_load", "s2_program_args" }, false);

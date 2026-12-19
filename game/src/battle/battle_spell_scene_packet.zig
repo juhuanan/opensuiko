@@ -339,7 +339,7 @@ pub const Packet = struct {
     pub fn validate(self: Packet, width: i32, height: i32) !void {
         if (!std.mem.eql(u8, self.schema, current_schema)) return error.InvalidSpellScenes;
         if (!std.mem.eql(u8, self.atlas, "spell_effects.png")) return error.InvalidSpellScenes;
-        if (self.entries.len == 0 or self.entries.len > 4096 or self.pieces.len == 0 or self.pieces.len > 4096 or self.spells.len == 0 or self.spells.len > 33 or width <= 0 or height <= 0) return error.InvalidSpellScenes;
+        if (self.entries.len == 0 or self.entries.len > 4096 or self.pieces.len == 0 or self.pieces.len > 4096 or self.spells.len == 0 or self.spells.len > 128 or width <= 0 or height <= 0) return error.InvalidSpellScenes;
 
         if (self.needle_burst.len != 0) {
             if (self.needle_burst.len != 2 or self.needle_burst[0].ticks != 4 or self.needle_burst[1].ticks != 6 or self.needle_burst[0].entry == self.needle_burst[1].entry) return error.InvalidSpellScenes;

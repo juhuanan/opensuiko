@@ -455,10 +455,9 @@ pub fn buildPlayablePack(
         x: i32 = 0,
         y: i32 = 0,
         flags: u16 = 0,
+        spawn_predicate_hex: []const u8 = "",
         predicate_hex: []const u8 = "",
-        init_hex: []const u8 = "",
-        talk_hex: []const u8 = "",
-        step_hex: []const u8 = "",
+        action_hex: []const u8 = "",
     };
     const SaturnRoomScripts = struct {
         room_id: []const u8,
@@ -468,6 +467,32 @@ pub fn buildPlayablePack(
         entities: []const SaturnEntityScript = &.{},
     };
     const HexHelper = struct {
+        fn slicePredHex(alloc: std.mem.Allocator, blob: []const u8, maybe_off: ?u32) ![]const u8 {
+            const off = maybe_off orelse return "";
+            if (off >= blob.len) return "";
+            const start: usize = @intCast(off);
+            const max_len: usize = @min(blob.len - start, 64);
+            var pos: usize = 0;
+            while (pos < max_len) {
+                const op = blob[start + pos];
+                pos += 1;
+                if (op == 0x06) break;
+                if (op == 0x00 or op == 0x03 or op == 0x05) continue;
+                const arg_len: usize = switch (op) {
+                    0x04, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19 => 1,
+                    0x01, 0x02, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x13, 0x14 => 2,
+                    else => break,
+                };
+                if (pos + arg_len > max_len) break;
+                pos += arg_len;
+            }
+            if (pos == 0) return "";
+            const hex = try alloc.alloc(u8, pos * 2);
+            for (blob[start .. start + pos], 0..) |byte, idx| {
+                hex[idx * 2 ..][0..2].* = std.fmt.bytesToHex([_]u8{byte}, .lower);
+            }
+            return hex;
+        }
         fn sliceHex(alloc: std.mem.Allocator, blob: []const u8, maybe_off: ?u32) ![]const u8 {
             const off = maybe_off orelse return "";
             if (off >= blob.len) return "";
@@ -594,15 +619,15 @@ pub fn buildPlayablePack(
                             const ex_all: i32 = @as(i32, ent.x) * 8;
                             const ey_all: i32 = @as(i32, ent.y) * 8;
                             if (story_ents.items.len < 32 and ex_all >= 0 and ex_all < rw and ey_all >= 0 and ey_all < rh and
-                                (ent.init_script_off != null or ent.talk_script_off != null or ent.step_script_off != null))
+                                ent.talk_script_off != null)
                             {
                                 try story_ents.append(allocator, .{
                                     .x = ex_all,
                                     .y = ey_all,
                                     .flags = ent.flags,
-                                    .init_hex = try HexHelper.sliceHex(allocator, m1, ent.init_script_off),
-                                    .talk_hex = try HexHelper.sliceHex(allocator, m1, ent.talk_script_off),
-                                    .step_hex = try HexHelper.sliceHex(allocator, m1, ent.step_script_off),
+                                    .spawn_predicate_hex = try HexHelper.slicePredHex(allocator, m1, ent.step_script_off),
+                                    .predicate_hex = try HexHelper.slicePredHex(allocator, m1, ent.init_script_off),
+                                    .action_hex = try HexHelper.sliceHex(allocator, m1, ent.talk_script_off),
                                 });
                             }
                             if (npc_list.items.len >= 32) break;

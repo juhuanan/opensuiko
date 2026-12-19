@@ -139,11 +139,95 @@ fn checkPersistence(init: std.process.Init, stage: Dir, stage_path: []const u8, 
     try expectUnchanged(damaged, try hashes(a, init.io, saves, try files(a, init.io, saves)));
 }
 
+const universal_plist =
+    \\<?xml version="1.0" encoding="UTF-8"?>
+    \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    \\<plist version="1.0"><dict>
+    \\<key>CFBundleExecutable</key><string>OpenSuiko</string>
+    \\<key>CFBundleIdentifier</key><string>org.opensuiko.universal</string>
+    \\<key>CFBundleName</key><string>OpenSuiko</string>
+    \\<key>CFBundlePackageType</key><string>APPL</string>
+    \\<key>CFBundleShortVersionString</key><string>0.2.0</string>
+    \\<key>CFBundleVersion</key><string>2</string>
+    \\<key>NSHighResolutionCapable</key><true/>
+    \\<key>LSMinimumSystemVersion</key><string>13.0</string>
+    \\</dict></plist>
+    \\
+;
+
+fn bundleUniversal(init: std.process.Init, a: Allocator, io: Io, cwd: Dir, out_arg: []const u8, bin_dir_arg: []const u8, assets_dir_arg: []const u8) !void {
+    const name = std.fs.path.basename(out_arg);
+    if (!std.mem.endsWith(u8, name, ".app")) return error.ExpectedAppPath;
+    const parent_path = try cwd.realPathFileAlloc(io, std.fs.path.dirname(out_arg) orelse ".", a);
+    const build = try cwd.realPathFileAlloc(io, "../kit/work/build", a);
+    const scratch = try cwd.realPathFileAlloc(io, "../kit/work/scratch", a);
+    if (!under(parent_path, build) and !under(parent_path, scratch)) return error.AppMustBeInCandidateDirectory;
+    var parent = try cwd.openDir(io, parent_path, .{});
+    defer parent.close(io);
+    if (parent.access(io, name, .{})) |_| return error.PathAlreadyExists else |err| if (err != error.FileNotFound) return err;
+
+    var nonce: [12]u8 = undefined;
+    io.random(&nonce);
+    const stage_name = try std.fmt.allocPrint(a, ".universal-{s}", .{std.fmt.bytesToHex(nonce, .lower)});
+    try parent.createDir(io, stage_name, .default_dir);
+    defer parent.deleteTree(io, stage_name) catch {};
+    var stage = try parent.openDir(io, stage_name, .{});
+    defer stage.close(io);
+    const stage_path = try join(a, &.{ parent_path, stage_name });
+    const app_path = try join(a, &.{ stage_path, name });
+    var app = try stage.createDirPathOpen(io, name, .{});
+    defer app.close(io);
+    var resources = try app.createDirPathOpen(io, "Contents/Resources", .{ .open_options = .{ .iterate = true } });
+    defer resources.close(io);
+
+    // Copy universal Asset Manager + Journey engine + all-platform ripper binaries
+    const bin_dir = try cwd.realPathFileAlloc(io, bin_dir_arg, a);
+    const bins = [_][2][]const u8{
+        .{ "suikoden-manager", "Contents/MacOS/OpenSuiko" },
+        .{ "suikoden-journey", "Contents/MacOS/suikoden-journey" },
+        .{ "suikoden-install", "Contents/MacOS/suikoden-install" },
+        .{ "suikoden-compiler", "Contents/MacOS/suikoden-compiler" },
+        .{ "suikoden-party-package", "Contents/MacOS/suikoden-party-package" },
+    };
+    for (bins) |pair| {
+        const src = try join(a, &.{ bin_dir, pair[0] });
+        try cwd.copyFile(src, app, pair[1], io, .{ .make_path = true });
+    }
+
+    // Copy non-copyrighted tracked ZON policy/catalogue assets needed by standalone PS1 S1 ripping
+    const assets_path = try cwd.realPathFileAlloc(io, assets_dir_arg, a);
+    var assets_src = try cwd.openDir(io, assets_path, .{ .iterate = true });
+    defer assets_src.close(io);
+    var assets_dst = try resources.createDirPathOpen(io, "assets", .{ .open_options = .{ .iterate = true } });
+    defer assets_dst.close(io);
+    var asset_walker = try assets_src.walk(a);
+    defer asset_walker.deinit();
+    while (try asset_walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        if (!std.mem.endsWith(u8, entry.path, ".zon")) continue;
+        try assets_src.copyFile(entry.path, assets_dst, entry.path, io, .{ .make_path = true });
+    }
+
+    try app.writeFile(io, .{ .sub_path = "Contents/Info.plist", .data = universal_plist });
+    try resources.writeFile(io, .{ .sub_path = "NOTICE.txt", .data = notice });
+    try copyNotices(init, resources);
+
+    var log: std.ArrayList(u8) = .empty;
+    try run(init, stage, &.{ "codesign", "--force", "--deep", "--sign", "-", "--timestamp=none", app_path }, null, &log);
+    try run(init, stage, &.{ "codesign", "--verify", "--deep", "--strict", app_path }, null, &log);
+    try stage.renamePreserve(name, parent, name, io);
+    const stem = name[0 .. name.len - ".app".len];
+    try parent.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}-universal-check.log", .{stem}), .data = log.items });
+}
+
 pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
     const io = init.io;
     const cwd = Dir.cwd();
     const args = try init.minimal.args.toSlice(a);
+    if (args.len == 5 and std.mem.eql(u8, args[1], "--universal")) {
+        return bundleUniversal(init, a, io, cwd, args[2], args[3], args[4]);
+    }
     if (args.len != 4) return error.ExpectedContentAppAndExecutable;
     const name = std.fs.path.basename(args[2]);
     if (!std.mem.endsWith(u8, name, ".app")) return error.ExpectedAppPath;

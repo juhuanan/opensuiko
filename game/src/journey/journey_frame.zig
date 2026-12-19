@@ -26,6 +26,25 @@ pub const checkSpellAtlas = atlas_checks.checkSpellAtlas;
 pub const checkBattlefieldAtlas = atlas_checks.checkBattlefieldAtlas;
 pub const showStartupError = render_mod.showStartupError;
 
+fn sharedClearDataDir(allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) !?[]u8 {
+    if (environ.get("SUIKODEN_SHARED_CLEAR_DIR")) |override| {
+        if (override.len > 0) return try allocator.dupe(u8, override);
+    }
+    if (@import("builtin").os.tag == .macos) {
+        const home = environ.get("HOME") orelse return null;
+        return try std.fs.path.join(allocator, &.{ home, "Library", "Application Support", "OpenSuiko" });
+    }
+    if (@import("builtin").os.tag == .windows) {
+        const appdata = environ.get("LOCALAPPDATA") orelse return null;
+        return try std.fs.path.join(allocator, &.{ appdata, "OpenSuiko" });
+    }
+    if (environ.get("XDG_DATA_HOME")) |xdg| {
+        if (xdg.len > 0) return try std.fs.path.join(allocator, &.{ xdg, "opensuiko" });
+    }
+    const home = environ.get("HOME") orelse return null;
+    return try std.fs.path.join(allocator, &.{ home, ".local", "share", "opensuiko" });
+}
+
 fn inspectTitleSaves(init: std.process.Init, boot_state: *boot.Boot, state: *journey.State, title: *pause.title.State) void {
     if (boot_state.save_path) |save| {
         persistence.apply(init, save, state, .inspect_saves) catch {
@@ -47,6 +66,21 @@ fn inspectTitleSaves(init: std.process.Init, boot_state: *boot.Boot, state: *jou
                 }
             }
         } else |_| {}
+    }
+    // Cross-package S1 -> S2 Clear Data discovery: check shared OpenSuiko clear-data directory.
+    if (boot_state.s1_clear_data == null) {
+        if (sharedClearDataDir(init.gpa, init.environ_map) catch null) |shared_dir_path| {
+            defer init.gpa.free(shared_dir_path);
+            if (std.Io.Dir.cwd().openDir(init.io, shared_dir_path, .{})) |sdir_val| {
+                var sdir = sdir_val;
+                defer sdir.close(init.io);
+                if (boot_state.loadS1ClearData(init.io, sdir)) {
+                    if (boot_state.s1_clear_data) |*cd| {
+                        title.setS1ClearDataAvailable(cd.value.hero_name, cd.value.ending == .full_108_stars);
+                    }
+                }
+            } else |_| {}
+        }
     }
 }
 
@@ -99,13 +133,30 @@ fn persistClearData(init: std.process.Init, save_path: ?[]const u8, state: *cons
         .gallery = .allUnlocked(),
     };
     title.applyClearData(record.gallery, record.ending);
-    const save = save_path orelse return;
-    std.Io.Dir.cwd().createDirPath(init.io, save) catch return;
-    var dir = std.Io.Dir.cwd().openDir(init.io, save, .{}) catch return;
-    defer dir.close(init.io);
-    pause.clear_data.write(init.io, init.gpa, dir, record) catch |err| {
-        std.log.warn("Clear data save failed: {s}", .{@errorName(err)});
-    };
+    if (save_path) |save| {
+        if (std.Io.Dir.cwd().createDirPath(init.io, save)) |_| {
+            if (std.Io.Dir.cwd().openDir(init.io, save, .{})) |dir_val| {
+                var dir = dir_val;
+                defer dir.close(init.io);
+                pause.clear_data.write(init.io, init.gpa, dir, record) catch |err| {
+                    std.log.warn("Clear data save failed: {s}", .{@errorName(err)});
+                };
+            } else |_| {}
+        } else |_| {}
+    }
+    // Mirror Suikoden I clear data into the shared OpenSuiko directory so any Suikoden II package can import it.
+    if (!state.data.isSuikoden2()) {
+        if (sharedClearDataDir(init.gpa, init.environ_map) catch null) |shared_dir_path| {
+            defer init.gpa.free(shared_dir_path);
+            if (std.Io.Dir.cwd().createDirPath(init.io, shared_dir_path)) |_| {
+                if (std.Io.Dir.cwd().openDir(init.io, shared_dir_path, .{})) |sdir_val| {
+                    var sdir = sdir_val;
+                    defer sdir.close(init.io);
+                    pause.clear_data.write(init.io, init.gpa, sdir, record) catch {};
+                } else |_| {}
+            } else |_| {}
+        }
+    }
 }
 
 const App = struct {
