@@ -109,6 +109,8 @@ pub const Resources = struct {
     wheel_shadow_shader: ?rl.Shader = null,
     field_effect_half_shader: ?rl.Shader = null,
     post_shader: post_shader_mod.Pipeline,
+    field_scratch: *field_view.FieldScratch,
+    s2_effect_parts: *[journey.s2_event_runtime.max_actors][8]field_view.ActorEffectPart,
 
     pub fn init(init_ctx: std.process.Init, boot_state: *boot.Boot, state: *const journey.State) !Resources {
         const allocator = init_ctx.gpa;
@@ -252,6 +254,11 @@ pub const Resources = struct {
         const utf8_font = if (boot_state.bundle.ui) |ui_meta| (if (ui_meta.isUtf8()) loadUtf8Font(allocator, path, boot_state) else null) else null;
         var post_shader = try post_shader_mod.Pipeline.init(init_ctx.io, allocator, init_ctx.environ_map, state.menu.preferences.shader.slice());
         errdefer post_shader.deinit();
+        const field_scratch = try allocator.create(field_view.FieldScratch);
+        errdefer allocator.destroy(field_scratch);
+        field_scratch.* = .{};
+        const s2_effect_parts = try allocator.create([journey.s2_event_runtime.max_actors][8]field_view.ActorEffectPart);
+        errdefer allocator.destroy(s2_effect_parts);
 
         return .{
             .allocator = allocator,
@@ -280,10 +287,14 @@ pub const Resources = struct {
             .war_renderer = war_renderer,
             .utf8_font = utf8_font,
             .post_shader = post_shader,
+            .field_scratch = field_scratch,
+            .s2_effect_parts = s2_effect_parts,
         };
     }
 
     pub fn deinit(self: *Resources) void {
+        self.allocator.destroy(self.s2_effect_parts);
+        self.allocator.destroy(self.field_scratch);
         self.post_shader.deinit();
         if (self.utf8_font) |font| rl.unloadFont(font);
         if (self.field_effect_half_shader) |shader| rl.unloadShader(shader);

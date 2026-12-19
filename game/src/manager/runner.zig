@@ -24,10 +24,17 @@ pub const JobRunner = struct {
     label_len: usize = 0,
     log_buf: [64 * 1024]u8 = undefined,
     log_len: usize = 0,
+    generation: u64 = 0,
     worker: ?std.Thread = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, base_env: ?*const std.process.Environ.Map) JobRunner {
         return .{ .gpa = gpa, .io = io, .base_env = base_env };
+    }
+
+    pub fn currentGeneration(self: *JobRunner) u64 {
+        self.lock();
+        defer self.unlock();
+        return self.generation;
     }
 
     pub fn deinit(self: *JobRunner) void {
@@ -82,6 +89,7 @@ pub const JobRunner = struct {
         @memcpy(self.label_buf[0..n], label[0..n]);
         self.label_len = n;
         self.log_len = 0;
+        self.generation +|= 1;
         self.unlock();
 
         const Ctx = struct {
@@ -113,6 +121,7 @@ pub const JobRunner = struct {
                     r.status = .failed;
                     r.exit_code = 1;
                     r.pending_detect_notify = r.is_detect;
+                    r.generation +|= 1;
                     return;
                 };
                 defer r.gpa.free(res.stdout);
@@ -139,6 +148,7 @@ pub const JobRunner = struct {
                     },
                 }
                 r.pending_detect_notify = r.is_detect and r.status == .succeeded;
+                r.generation +|= 1;
             }
         }.entry, .{ctx});
         return true;

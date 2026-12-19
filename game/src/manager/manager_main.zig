@@ -117,6 +117,12 @@ const App = struct {
     pg_scroll: i32 = 0,
     pg_sim_accum: f32 = 0.0,
 
+    // Persistent arenas & generation-cached job snapshot (zero per-frame heap/log churn)
+    frame_arena: std.heap.ArenaAllocator,
+    job_snap_arena: std.heap.ArenaAllocator,
+    cached_job_gen: u64 = std.math.maxInt(u64),
+    cached_job_snap: ?runner.Snapshot = null,
+
     fn initApp(init_ctx: std.process.Init) !App {
         const gpa = init_ctx.gpa;
         const io = init_ctx.io;
@@ -131,6 +137,8 @@ const App = struct {
             .lib_root = root,
             .job = runner.JobRunner.init(gpa, io, init_ctx.environ_map),
             .audio_device_ok = audio_ok,
+            .frame_arena = std.heap.ArenaAllocator.init(gpa),
+            .job_snap_arena = std.heap.ArenaAllocator.init(gpa),
         };
         app.out_field.set("s2-custom");
         app.scope_custom_field.set("VA01,VA05");
@@ -158,6 +166,8 @@ const App = struct {
         if (self.detected_arena) |*a| a.deinit();
         if (self.lib) |*l| l.deinit();
         self.job.deinit();
+        self.job_snap_arena.deinit();
+        self.frame_arena.deinit();
         self.gpa.free(self.lib_root);
         if (self.audio_device_ok) rl.closeAudioDevice();
     }
@@ -540,61 +550,65 @@ const App = struct {
             if (self.active_music_playing) rl.updateMusicStream(m);
         }
 
-        // Poll background job transitions
-        var snap_arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer snap_arena.deinit();
-        if (self.job.snapshot(snap_arena.allocator())) |snap| {
-            if (snap.completed_detect) {
-                if (self.detected_arena) |*a| a.deinit();
-                var d_arena = std.heap.ArenaAllocator.init(self.gpa);
-                if (library.parseDetectZon(d_arena.allocator(), snap.output)) |det| {
-                    self.detected = det;
-                    self.detected_arena = d_arena;
-                    var out_buf: [64]u8 = undefined;
-                    const s_tag = switch (self.scope_idx) {
-                        0 => "opening",
-                        1 => "chapter1",
-                        2 => "all",
-                        else => "custom",
-                    };
-                    const suggested = std.fmt.bufPrint(&out_buf, "{s}-{s}", .{ det.release, s_tag }) catch det.release;
-                    self.out_field.set(suggested);
-                    self.setStatus("Detected source cleanly.");
-                } else {
-                    d_arena.deinit();
-                }
-            } else if (self.last_job_status == .running and snap.status != .running) {
-                if (snap.status == .succeeded) {
-                    self.rescanLibrary() catch {};
-                    if (self.pending_install_out) |installed_path| {
-                        defer {
-                            self.gpa.free(installed_path);
-                            self.pending_install_out = null;
-                        }
-                        const pkg_name = std.fs.path.basename(installed_path);
-                        self.openPackage(installed_path, pkg_name) catch {};
-                        if (self.lib) |lib| {
-                            for (lib.entries, 0..) |entry, idx| {
-                                if (std.mem.eql(u8, entry.name, pkg_name)) {
-                                    self.lib_selected = idx;
-                                    break;
+        // Poll background job transitions only when JobRunner generation advances (zero idle log copying).
+        const cur_gen = self.job.currentGeneration();
+        if (cur_gen != self.cached_job_gen) {
+            _ = self.job_snap_arena.reset(.retain_capacity);
+            self.cached_job_snap = self.job.snapshot(self.job_snap_arena.allocator()) catch null;
+            self.cached_job_gen = cur_gen;
+            if (self.cached_job_snap) |snap| {
+                if (snap.completed_detect) {
+                    if (self.detected_arena) |*a| a.deinit();
+                    var d_arena = std.heap.ArenaAllocator.init(self.gpa);
+                    if (library.parseDetectZon(d_arena.allocator(), snap.output)) |det| {
+                        self.detected = det;
+                        self.detected_arena = d_arena;
+                        var out_buf: [64]u8 = undefined;
+                        const s_tag = switch (self.scope_idx) {
+                            0 => "opening",
+                            1 => "chapter1",
+                            2 => "all",
+                            else => "custom",
+                        };
+                        const suggested = std.fmt.bufPrint(&out_buf, "{s}-{s}", .{ det.release, s_tag }) catch det.release;
+                        self.out_field.set(suggested);
+                        self.setStatus("Detected source cleanly.");
+                    } else {
+                        d_arena.deinit();
+                    }
+                } else if (self.last_job_status == .running and snap.status != .running) {
+                    if (snap.status == .succeeded) {
+                        self.rescanLibrary() catch {};
+                        if (self.pending_install_out) |installed_path| {
+                            defer {
+                                self.gpa.free(installed_path);
+                                self.pending_install_out = null;
+                            }
+                            const pkg_name = std.fs.path.basename(installed_path);
+                            self.openPackage(installed_path, pkg_name) catch {};
+                            if (self.lib) |lib| {
+                                for (lib.entries, 0..) |entry, idx| {
+                                    if (std.mem.eql(u8, entry.name, pkg_name)) {
+                                        self.lib_selected = idx;
+                                        break;
+                                    }
                                 }
                             }
+                            self.setStatus("Rip complete -- ready to Play Game!");
+                        } else {
+                            self.setStatus("Job completed successfully.");
                         }
-                        self.setStatus("Rip complete -- ready to Play Game!");
                     } else {
-                        self.setStatus("Job completed successfully.");
+                        if (self.pending_install_out) |p| {
+                            self.gpa.free(p);
+                            self.pending_install_out = null;
+                        }
+                        self.setStatus("Job exited with errors -- check log.");
                     }
-                } else {
-                    if (self.pending_install_out) |p| {
-                        self.gpa.free(p);
-                        self.pending_install_out = null;
-                    }
-                    self.setStatus("Job exited with errors -- check log.");
                 }
+                self.last_job_status = snap.status;
             }
-            self.last_job_status = snap.status;
-        } else |_| {}
+        }
 
         // Typing into focused text field
         switch (self.focused_input) {
@@ -661,6 +675,7 @@ const App = struct {
     }
 
     fn drawUI(self: *App) void {
+        _ = self.frame_arena.reset(.retain_capacity);
         const w = rl.getScreenWidth();
         const h = rl.getScreenHeight();
 
@@ -819,9 +834,7 @@ const App = struct {
         const log_r = gui.Rect{ .x = right.x, .y = right.y + top_h + 8, .w = right.w, .h = right.h - top_h - 8 };
         gui.panel(log_r, .{ .r = 12, .g = 15, .b = 22, .a = 255 });
         gui.drawTextSlice("Compiler / Validation Output Log", log_r.x + 10, log_r.y + 8, 14, gui.accent_col);
-        var snap_arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer snap_arena.deinit();
-        if (self.job.snapshot(snap_arena.allocator())) |snap| {
+        if (self.cached_job_snap) |snap| {
             var line_y = log_r.y + 32;
             var it = std.mem.splitScalar(u8, snap.output, '\n');
             while (it.next()) |line| {
@@ -829,7 +842,7 @@ const App = struct {
                 if (line.len > 0) gui.drawTextSlice(line, log_r.x + 12, line_y, 12, .ray_white);
                 line_y += 15;
             }
-        } else |_| {}
+        }
     }
 
     fn drawMapsTab(self: *App, area: gui.Rect) void {
@@ -853,13 +866,12 @@ const App = struct {
         const rooms = pg.boot.bundle.package.rooms;
 
         // Collect matching room indices
-        var match_arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer match_arena.deinit();
+        const frame_alloc = self.frame_arena.allocator();
         var matches: std.ArrayList(usize) = .empty;
         const needle = self.map_search.slice();
         for (rooms, 0..) |rm, ri| {
             if (manager_state.matchesFilter(rm.id, needle) or manager_state.matchesFilter(rm.title, needle)) {
-                matches.append(match_arena.allocator(), ri) catch break;
+                matches.append(frame_alloc, ri) catch break;
             }
         }
 
@@ -1067,8 +1079,7 @@ const App = struct {
             return;
         };
 
-        var match_arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer match_arena.deinit();
+        const frame_alloc = self.frame_arena.allocator();
         var match_idx: std.ArrayList(usize) = .empty;
         const needle = self.sprite_search.slice();
 
@@ -1087,7 +1098,7 @@ const App = struct {
                 .battle_clips => idx.battle_groups[i].label,
                 .portraits => idx.portraits[i].label,
             };
-            if (manager_state.matchesFilter(lbl, needle)) match_idx.append(match_arena.allocator(), i) catch break;
+            if (manager_state.matchesFilter(lbl, needle)) match_idx.append(frame_alloc, i) catch break;
         }
 
         const row_h: i32 = 24;
@@ -1301,8 +1312,7 @@ const App = struct {
             return;
         };
 
-        var match_arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer match_arena.deinit();
+        const frame_alloc = self.frame_arena.allocator();
 
         // Left: Audio Player
         gui.panel(left, gui.panel_bg);
@@ -1336,7 +1346,7 @@ const App = struct {
 
         var aud_matches: std.ArrayList(usize) = .empty;
         for (idx.audio_tracks, 0..) |tr, ti| {
-            if (manager_state.matchesFilter(tr.rel_path, self.audio_search.slice())) aud_matches.append(match_arena.allocator(), ti) catch break;
+            if (manager_state.matchesFilter(tr.rel_path, self.audio_search.slice())) aud_matches.append(frame_alloc, ti) catch break;
         }
         const a_top = left.y + 118;
         const a_row_h: i32 = 24;
@@ -1367,7 +1377,7 @@ const App = struct {
         const dneedle = self.dlg_search.slice();
         for (idx.dialogues, 0..) |d, di| {
             if (manager_state.matchesFilter(d.text, dneedle) or manager_state.matchesFilter(d.room_id, dneedle)) {
-                dlg_matches.append(match_arena.allocator(), di) catch break;
+                dlg_matches.append(frame_alloc, di) catch break;
             }
         }
         gui.fmtDraw("Matches: {d} / {d}", .{ dlg_matches.items.len, idx.dialogues.len }, right.x + 12, right.y + 80, 12, .light_gray);
@@ -1433,13 +1443,12 @@ const App = struct {
             pg.launchSelected() catch |err| self.setStatus(@errorName(err));
         }
 
-        var match_arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer match_arena.deinit();
+        const frame_alloc = self.frame_arena.allocator();
         var matches: std.ArrayList(usize) = .empty;
         const count = pg.scenarioCount(pg.active_mode);
         for (0..count) |si| {
             const lbl = pg.scenarioLabel(pg.active_mode, si);
-            if (manager_state.matchesFilter(lbl, self.pg_search.slice())) matches.append(match_arena.allocator(), si) catch break;
+            if (manager_state.matchesFilter(lbl, self.pg_search.slice())) matches.append(frame_alloc, si) catch break;
         }
 
         const p_top = left.y + 126;

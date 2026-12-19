@@ -212,8 +212,9 @@ const App = struct {
         self.input.resetForGameplay(clear_edges);
     }
 
-    fn stepTitle(self: *App, frame_input: input_mod.FrameInput, frame_seconds: f32) !bool {
+    fn stepTitle(self: *App, frame_input: input_mod.FrameInput, frame_seconds: f32) !struct { running: bool, ticks: u8 } {
         const safe = frame_input.safe;
+        const had_input = safe.navigation != null or safe.confirm or safe.cancel or safe.menu or frame_input.erase_key or frame_input.title_text.len > 0;
         const step = try self.boot_state.tickTitle(&self.title, .{
             .up = safe.navigation == .up,
             .down = safe.navigation == .down,
@@ -227,7 +228,7 @@ const App = struct {
         });
         self.input.typed_len = 0;
         switch (step.effect) {
-            .quit => return false,
+            .quit => return .{ .running = false, .ticks = 0 },
             .start_opening => self.resetSession(step.opening.?.*, false),
             .start_episode => self.resetSession(try self.boot_state.newState(), false),
             .inspect => if (self.boot_state.save_path) |save| {
@@ -275,20 +276,23 @@ const App = struct {
             },
             .none => {},
         }
+        var title_ticks: u8 = if (had_input) 1 else 0;
         if (self.title.phase == .playing) {
             self.resources.movie_player.stop();
             self.resources.title_media.syncAudio(false, 0);
+            title_ticks +|= 1;
         } else {
             self.title_clock.addFrame(frame_seconds);
             while (self.title_clock.takeTick()) {
                 _ = self.title.advanceFrame(.{});
+                title_ticks +|= 1;
             }
             const vol = self.state.menu.preferences.musicVolume();
             const s2_logo = self.title.movie_stage == .logo and self.resources.s2_startup_logo != null;
             self.resources.movie_player.sync(self.title.phase == .movie and !s2_logo, self.title.currentMovie(), self.title.movie_tick, vol);
             self.resources.title_media.syncAudio(self.title.phase != .movie, vol);
         }
-        return true;
+        return .{ .running = true, .ticks = title_ticks };
     }
 
     fn applyMenuEffect(self: *App, effect: pause.Effect) !void {
@@ -386,8 +390,9 @@ const App = struct {
         return true;
     }
 
-    fn update(self: *App, frame_seconds: f32) !struct { running: bool, gameplay_ticks: u8 } {
+    fn update(self: *App, frame_seconds: f32) !struct { running: bool, gameplay_ticks: u8, title_ticks: u8 } {
         var gameplay_ticks: u8 = 0;
+        var title_ticks: u8 = 0;
         const focused = rl.isWindowFocused();
         self.input.recovery.focus(focused);
         if (focused) {
@@ -412,10 +417,12 @@ const App = struct {
                     frame_input.tuner_reset,
                     frame_input.tuner_close,
                 );
-                return .{ .running = true, .gameplay_ticks = 0 };
+                return .{ .running = true, .gameplay_ticks = 0, .title_ticks = 0 };
             }
             if (self.title.phase != .playing) {
-                if (!try self.stepTitle(frame_input, frame_seconds)) return .{ .running = false, .gameplay_ticks = 0 };
+                const ts = try self.stepTitle(frame_input, frame_seconds);
+                if (!ts.running) return .{ .running = false, .gameplay_ticks = 0, .title_ticks = 0 };
+                title_ticks = ts.ticks;
             } else {
                 self.input.accumulateGameplay(frame_input.safe);
                 self.simulation_clock.addFrame(frame_seconds);
@@ -430,7 +437,7 @@ const App = struct {
             self.title_clock = .{};
             self.input.clearUnfocused();
         }
-        return .{ .running = true, .gameplay_ticks = gameplay_ticks };
+        return .{ .running = true, .gameplay_ticks = gameplay_ticks, .title_ticks = title_ticks };
     }
 };
 
@@ -458,7 +465,7 @@ pub fn run(init: std.process.Init, boot_state: *boot.Boot) !void {
         const step = try app.update(frame_seconds);
         if (!step.running) break;
         const effective_hz = settings_platform.effectiveRefreshHz(app.state.menu.preferences);
-        try app.presentation.present(boot_state, &app.state, app.title, &app.resources, &app.input.recovery, step.gameplay_ticks, app.input.collision, frame_seconds, effective_hz);
+        try app.presentation.present(boot_state, &app.state, app.title, &app.resources, &app.input.recovery, step.gameplay_ticks, step.title_ticks, app.input.collision, frame_seconds, effective_hz);
         if (app.resources.movie_player.has_video_frame) {
             if (app.resources.movie_player.loaded_frame) |id| _ = app.title.finishS2OpeningPresentation(id);
         }

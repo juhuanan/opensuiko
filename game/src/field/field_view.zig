@@ -171,9 +171,17 @@ fn drawWheelMap(atlas: rl.Texture2D, rect: field.Rect, layer: WheelLayer) void {
     gl.rlSetTexture(0);
 }
 
-pub fn drawScene(context: *const ui.Context, state: field.State, package: field.Package, atlas: rl.Texture2D, scenery: rl.Texture2D, show_collision: bool, camera: field.CameraOffset, extras: []const ExtraSprite, hero: ?ExtraSprite, hero_visible: bool, hero_effect: ?ActorEffect, native_scene: bool, wheel_layer: ?WheelLayer, shadow_shader: ?rl.Shader) void {
+pub const FieldScratch = struct {
+    sorted_room: ?usize = null,
+    sorted_draw_count: usize = 0,
+    draw_indices: [4096]usize = undefined,
+    actors: [max_extra_sprites + 65]ExtraSprite = undefined,
+    extras: [max_extra_sprites]ExtraSprite = undefined,
+};
+
+pub fn drawScene(context: *const ui.Context, state: *const field.State, package: field.Package, atlas: rl.Texture2D, scenery: rl.Texture2D, show_collision: bool, camera: field.CameraOffset, extras: []const ExtraSprite, hero: ?ExtraSprite, hero_visible: bool, hero_effect: ?ActorEffect, native_scene: bool, wheel_layer: ?WheelLayer, shadow_shader: ?rl.Shader, scratch: *FieldScratch) void {
     std.debug.assert(extras.len <= max_extra_sprites);
-    var draw_indices: [4096]usize = undefined;
+    const draw_indices = &scratch.draw_indices;
     const room = package.rooms[state.room];
     const scenery_state = if (state.room_scenery) |*visit| visit else null;
     if (wheel_layer) |layer| std.debug.assert(layer.draw_index < room.draws.len);
@@ -184,18 +192,23 @@ pub fn drawScene(context: *const ui.Context, state: field.State, package: field.
     const scrolling = source_viewport or room.width > 512 or room.height > 384;
     const frame = state.frame(package);
     const depth = position.y / 8.0;
-    for (room.draws, 0..) |_, i| draw_indices[i] = i;
-    std.mem.sort(usize, draw_indices[0..room.draws.len], room.draws, struct {
-        fn less(draws: []const field.Draw, a: usize, b: usize) bool {
-            if (draws[a].depth == draws[b].depth) return a < b;
-            return draws[a].depth < draws[b].depth;
-        }
-    }.less);
+    // Static room.draws depth order never changes inside a room; sort once per room entry.
+    if (scratch.sorted_room != state.room or scratch.sorted_draw_count != room.draws.len) {
+        for (room.draws, 0..) |_, i| draw_indices[i] = i;
+        std.mem.sort(usize, draw_indices[0..room.draws.len], room.draws, struct {
+            fn less(draws: []const field.Draw, a: usize, b: usize) bool {
+                if (draws[a].depth == draws[b].depth) return a < b;
+                return draws[a].depth < draws[b].depth;
+            }
+        }.less);
+        scratch.sorted_room = state.room;
+        scratch.sorted_draw_count = room.draws.len;
+    }
     rl.clearBackground(.{ .r = 17, .g = 23, .b = 30, .a = 255 });
     if (source_viewport) rl.beginMode2D(.{ .offset = .{ .x = 0, .y = 24 }, .target = .{ .x = 0, .y = 0 }, .rotation = 0, .zoom = 8.0 / 5.0 });
     defer if (source_viewport) rl.endMode2D();
     if (scrolling) rl.beginScissorMode(0, 24, 512, 384);
-    var actors: [max_extra_sprites + 65]ExtraSprite = undefined;
+    const actors = &scratch.actors;
     var actor_count: usize = 0;
     if (hero_visible) {
         actors[actor_count] = hero orelse .{ .atlas = atlas, .rect = frame.rect, .x = ox + position.x - @as(f32, @floatFromInt(frame.anchor_x)), .y = oy + position.y - @as(f32, @floatFromInt(frame.anchor_y)), .depth = depth };
@@ -228,7 +241,7 @@ pub fn drawScene(context: *const ui.Context, state: field.State, package: field.
     }.less);
     var next_actor: usize = 0;
     for (draw_indices[0..room.draws.len]) |index| {
-        const piece = room.draws[index].sampleVisible(&state) orelse continue;
+        const piece = room.draws[index].sampleVisible(state) orelse continue;
         const copies = room.sceneryCopies(piece, scenery_state);
         if (copies == 0) continue;
         while (next_actor < actor_count and @as(f32, @floatFromInt(piece.depth)) > actors[next_actor].depth) : (next_actor += 1) {

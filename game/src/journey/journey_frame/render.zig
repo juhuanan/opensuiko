@@ -338,7 +338,7 @@ fn prepareFieldCanvas(
     const room_actors = state.roomActorDraws(camera, &room_actor_draws);
     var party_actor_draws: [5]journey.RoomActorDraw = undefined;
     const party_actors = try state.partyActorDraws(camera, &party_actor_draws);
-    var extras: [field_view.max_extra_sprites]field_view.ExtraSprite = undefined;
+    const extras = &res.field_scratch.extras;
     for (room_actors, extras[0..room_actors.len]) |actor, *extra| extra.* = .{
         .atlas = res.atlas,
         .rect = actor.rect,
@@ -355,7 +355,7 @@ fn prepareFieldCanvas(
         .depth = actor.depth,
     };
     var extra_count: usize = room_actors.len + party_actors.len;
-    var effect_parts: [journey.s2_event_runtime.max_actors][actor_effect_parts]field_view.ActorEffectPart = undefined;
+    const effect_parts = res.s2_effect_parts;
     var hero_effect: ?field_view.ActorEffect = null;
     var native_hero_visible = true;
     var native_scene = false;
@@ -409,7 +409,7 @@ fn prepareFieldCanvas(
     rl.beginTextureMode(res.field_canvas);
     defer rl.endTextureMode();
     const hero_visible = if (state.field_event) |active| (if (active.session.instance) |instance| instance.heroVisible(active.binding.content) else true) else true;
-    field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible and native_hero_visible, hero_effect, native_scene, wheel_layer, res.wheel_shadow_shader);
+    field_view.drawScene(context, &state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible and native_hero_visible, hero_effect, native_scene, wheel_layer, res.wheel_shadow_shader, res.field_scratch);
     if (state.s1_vm) |*vm| {
         if (vm.fade_alpha > 0) {
             rl.drawRectangle(0, 0, res.field_canvas.texture.width, res.field_canvas.texture.height, .{ .r = 0, .g = 0, .b = 0, .a = vm.fade_alpha });
@@ -629,7 +629,7 @@ fn drawCrossingScene(boot_state: *const boot.Boot, res: *resources_mod.Resources
     }
 }
 
-fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state: *const journey.State, res: *resources_mod.Resources) void {
+fn drawDuelScene(self: *Presentation, context: *const ui.Context, boot_state: *const boot.Boot, state: *const journey.State, res: *resources_mod.Resources) void {
     const active = &(state.active_duel orelse return);
     const left_name = active.state.fighterName(0);
     const right_name = active.state.fighterName(1);
@@ -646,10 +646,13 @@ fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state
     if (duel_scene) |scene| {
         drawDuelStage(context, scene, res.duel_atlas.?, active.state, state.elapsed_ticks);
     } else if (active.state.s2_program != null) {
-        const left_rect = findS2PortraitRect(state, left_name, true);
-        const right_rect = findS2PortraitRect(state, right_name, false);
-        drawDuelFighterCard(context, 12, 48, 304, 154, left_name, active.state.fighters[0], res.atlas, left_rect, true);
-        drawDuelFighterCard(context, 324, 48, 304, 154, right_name, active.state.fighters[1], res.atlas, right_rect, false);
+        if (!self.cached_duel_valid) {
+            self.cached_duel_left = findS2PortraitRect(state, left_name, true);
+            self.cached_duel_right = findS2PortraitRect(state, right_name, false);
+            self.cached_duel_valid = true;
+        }
+        drawDuelFighterCard(context, 12, 48, 304, 154, left_name, active.state.fighters[0], res.atlas, self.cached_duel_left, true);
+        drawDuelFighterCard(context, 324, 48, 304, 154, right_name, active.state.fighters[1], res.atlas, self.cached_duel_right, false);
     } else {
         const left_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "pahn_teo")) "portrait_006_pahn" else "portrait_008_hero";
         const right_prefix: []const u8 = if (std.mem.eql(u8, active.state.duel.id, "shu_kwanda")) "portrait_025_kwanda" else "portrait_110_teo";
@@ -807,6 +810,7 @@ fn drawBattleScene(context: *const ui.Context, state: *const journey.State, res:
 }
 
 fn drawActiveScene(
+    self: *Presentation,
     context: *const ui.Context,
     boot_state: *const boot.Boot,
     state: *const journey.State,
@@ -854,7 +858,7 @@ fn drawActiveScene(
                 context.text(guide, 14, 450, 13, .gold);
             }
         },
-        .duel => drawDuelScene(context, boot_state, state, res),
+        .duel => drawDuelScene(self, context, boot_state, state, res),
         .war => {
             if (state.s2_active_war) |*s2_war| {
                 drawS2WarScene(context, s2_war);
@@ -910,6 +914,12 @@ pub const Presentation = struct {
     last_collision: bool = false,
     last_menu_phase: pause.Phase = .closed,
     last_use_wide: bool = false,
+    last_title_phase: @FieldType(pause.title.State, "phase") = .movie,
+    last_title_slot: usize = 0,
+    last_movie_frame: ?usize = null,
+    cached_duel_valid: bool = false,
+    cached_duel_left: ?field.Rect = null,
+    cached_duel_right: ?field.Rect = null,
     shader_time: f32 = 0.0,
     frame_counter: i32 = 0,
     subframe_index: i32 = 0,
@@ -922,6 +932,7 @@ pub const Presentation = struct {
         res: *resources_mod.Resources,
         recovery: *recovery_layer.Recovery,
         gameplay_ticks: u8,
+        title_ticks: u8,
         collision: bool,
         frame_seconds: f32,
         effective_hz: i32,
@@ -932,9 +943,15 @@ pub const Presentation = struct {
         const use_wide = state.menu.preferences.widescreen and screen_w >= 852 and screen_h >= 480;
         const frame_source: rl.Rectangle = .{ .x = 0, .y = 0, .width = 640, .height = -480 };
 
+        if (scene != .duel) self.cached_duel_valid = false;
+        const title_dirty = scene == .title and (title_ticks > 0 or
+            title.phase != self.last_title_phase or
+            title.slot != self.last_title_slot or
+            res.movie_player.loaded_frame != self.last_movie_frame);
+
         const scene_dirty = !self.has_rendered_canvas or
             gameplay_ticks > 0 or
-            scene == .title or
+            title_dirty or
             collision != self.last_collision or
             state.menu.phase != self.last_menu_phase or
             use_wide != self.last_use_wide;
@@ -977,7 +994,7 @@ pub const Presentation = struct {
                 const pass = try res.canvas.begin(null, if (scene == .battle) .{ .shared_battle = &state.combat } else .{ .journey_scene = state });
                 errdefer res.canvas.abort(pass);
                 rl.clearBackground(.black);
-                try drawActiveScene(&context, boot_state, state, title, res, scene);
+                try drawActiveScene(self, &context, boot_state, state, title, res, scene);
                 if (self.has_battle_field_frame and scene == .battle and state.combat.phase == .entering) {
                     if (battle_entrance.wipeRadius(state.combat.camera_ticks)) |radius| drawBattleWipe(res.outgoing_canvas.texture, radius);
                 }
@@ -998,6 +1015,9 @@ pub const Presentation = struct {
             self.last_collision = collision;
             self.last_menu_phase = state.menu.phase;
             self.last_use_wide = use_wide;
+            self.last_title_phase = title.phase;
+            self.last_title_slot = title.slot;
+            self.last_movie_frame = res.movie_player.loaded_frame;
         }
 
         const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.gpu.texture;

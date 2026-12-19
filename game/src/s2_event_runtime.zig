@@ -72,10 +72,103 @@ pub const ActorInit = struct {
     portrait: ?field.Rect = null,
 };
 
+pub const PredicateOp = enum(u8) {
+    always = 0x00,
+    hero_x_between = 0x01,
+    hero_y_between = 0x02,
+    story_flag_set = 0x03,
+    story_flag_clear = 0x04,
+    talk_to_actor = 0x05,
+    local_flag_set = 0x06,
+    local_flag_clear = 0x07,
+    hero_facing_eq = 0x09,
+    hero_x_ge = 0x0A,
+    hero_y_ge = 0x0B,
+    hero_x_le = 0x0C,
+    hero_y_le = 0x0D,
+    actor_x_between = 0x0E,
+    actor_y_between = 0x0F,
+    party_member_present = 0x10,
+    never = 0x11,
+    potch_at_least = 0x12,
+    aux_flag_set = 0x13,
+    aux_flag_clear = 0x14,
+    hero_facing_ne = 0x16,
+    item_count_cmp = 0x1A,
+    event_flag_set = 0x1B,
+    event_flag_clear = 0x1C,
+    temp_flag_set = 0x1D,
+    temp_flag_clear = 0x1E,
+    world_x_between = 0x1F,
+    world_y_between = 0x20,
+    castle_level_cmp = 0x21,
+    recruit_flag_set = 0x22,
+    recruit_flag_clear = 0x23,
+    actor_facing_cmp = 0x24,
+    timer_elapsed = 0x25,
+    party_count_cmp = 0x26,
+    weather_cmp = 0x28,
+    end = 0xFF,
+    _,
+};
+
+pub const EventOp = enum(u8) {
+    show_actor = 0x00,
+    hide_actor = 0x01,
+    place_actor = 0x02,
+    set_actor_facing = 0x03,
+    move_actor_direct = 0x04,
+    move_actor_path = 0x05,
+    set_transition = 0x07,
+    nop = 0x08,
+    story_or = 0x09,
+    story_clear = 0x0A,
+    screen_fade = 0x0B,
+    warp_same_area = 0x0C,
+    warp_cross_area = 0x0D,
+    wait_confirm = 0x12,
+    open_dialogue = 0x14,
+    close_dialogue = 0x15,
+    set_dialogue_param = 0x16,
+    talker_speak = 0x17,
+    actor_speak = 0x18,
+    actor_speak_cid = 0x19,
+    narrate = 0x1A,
+    camera_control = 0x1B,
+    play_movie_or_special = 0x1E,
+    stage_area = 0x1F,
+    warp_cross_area_alt = 0x23,
+    local_flag_or = 0x24,
+    local_flag_clear = 0x25,
+    choice_menu = 0x28,
+    branch_table = 0x29,
+    actor_speed = 0x2B,
+    move_actor_rel = 0x30,
+    fork_fibers = 0x31,
+    join_fibers = 0x32,
+    jump_label = 0x33,
+    party_formation = 0x34,
+    wait_story_flag = 0x35,
+    wait_local_flag = 0x36,
+    party_reorder = 0x41,
+    inn_rest = 0x42,
+    actor_tint = 0x44,
+    field_sound_byte = 0x45,
+    actor_emote = 0x48,
+    wait_ticks = 0x49,
+    start_battle = 0x53,
+    actor_pose = 0x59,
+    actor_layer_priority = 0x68,
+    end_or_label = 0xFF,
+    _,
+};
+
 pub const EventEntry = struct {
     trigger_mask: u8,
     predicate_hex: []const u8,
     script_hex: []const u8,
+    predicate_bytes: []const u8 = &.{},
+    script_bytes: []const u8 = &.{},
 };
 
 pub const RoomEvents = struct {
@@ -227,9 +320,33 @@ fn validRect(rect: field.Rect, width: i32, height: i32) !void {
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
     if (bytes.len > max_bytes) return error.S2EventsTooLarge;
-    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
+    var parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
+    // Pre-decode all predicate_hex & script_hex into raw bytecode slices once inside
+    // the packet arena so 60 Hz trigger scans and active fibers never re-parse ASCII hex.
+    const pa = parsed.arena.allocator();
+    const decoded_rooms = try pa.alloc(RoomEvents, parsed.value.rooms.len);
+    for (parsed.value.rooms, decoded_rooms) |room, *out_room| {
+        out_room.* = room;
+        const decoded_events = try pa.alloc(EventEntry, room.events.len);
+        for (room.events, decoded_events) |ev, *out_ev| {
+            out_ev.* = ev;
+            if (ev.predicate_hex.len > 0) {
+                const pb = try pa.alloc(u8, ev.predicate_hex.len / 2);
+                const pn = decodeHexBuf(ev.predicate_hex, pb);
+                out_ev.predicate_bytes = pb[0..pn];
+            }
+            if (ev.script_hex.len > 0) {
+                const sb = try pa.alloc(u8, ev.script_hex.len / 2);
+                const sn = decodeHexBuf(ev.script_hex, sb);
+                out_ev.script_bytes = sb[0..sn];
+            }
+        }
+        out_room.events = decoded_events;
+    }
+    parsed.value.rooms = decoded_rooms;
+
     if (parsed.value.program_calls) |*registry| {
         try registry.validate();
         const rows = parsed.value.program_writes orelse return error.S2ProgramWriteMismatch;
@@ -550,12 +667,16 @@ pub const Fiber = struct {
     talking_actor: u8 = 0xFF,
     pc: usize = 0,
     script_hex: []const u8 = "",
+    script_bytes: []const u8 = &.{},
 
     pub fn byteLen(self: Fiber) usize {
-        return self.script_hex.len / 2;
+        return if (self.script_bytes.len != 0) self.script_bytes.len else self.script_hex.len / 2;
     }
 
     pub fn peekByte(self: Fiber, idx: usize) ?u8 {
+        if (self.script_bytes.len != 0) {
+            return if (idx < self.script_bytes.len) self.script_bytes[idx] else null;
+        }
         if (idx * 2 + 2 > self.script_hex.len) return null;
         return hexByteAt(self.script_hex, idx);
     }
@@ -1980,9 +2101,14 @@ pub const State = struct {
             }
             if (already_running or free_slot == null) continue;
 
-            const plen = decodeHexBuf(ev.predicate_hex, &pred_buf);
+            const pred_slice: []const u8 = if (ev.predicate_bytes.len != 0)
+                ev.predicate_bytes
+            else blk_pred: {
+                const plen = decodeHexBuf(ev.predicate_hex, &pred_buf);
+                break :blk_pred pred_buf[0..plen];
+            };
             var talker: u8 = 0xFF;
-            if (!self.evalPredicate(room, pred_buf[0..plen], input, &talker)) continue;
+            if (!self.evalPredicate(room, pred_slice, input, &talker)) continue;
 
             const slot_idx = free_slot.?;
             self.fibers[slot_idx] = .{
@@ -1991,6 +2117,7 @@ pub const State = struct {
                 .trigger_mask = ev.trigger_mask,
                 .talking_actor = talker,
                 .script_hex = ev.script_hex,
+                .script_bytes = ev.script_bytes,
             };
         }
     }
@@ -2133,6 +2260,7 @@ pub const State = struct {
         const generation = std.math.add(u64, self.next_fork_generation, 1) catch return error.S2ForkGenerationExhausted;
         var work: NativeFork = .{ .site = site, .visit = self.room_visit, .generation = generation };
         const script = f.script_hex;
+        const script_bytes = f.script_bytes;
         for (layout.children, free[0..n], 0..) |span, slot, ordinal| {
             work.children[ordinal].slot = slot;
             self.fibers[slot] = .{
@@ -2140,6 +2268,7 @@ pub const State = struct {
                 .event_index = 0xffff,
                 .trigger_mask = 0x80,
                 .script_hex = script,
+                .script_bytes = script_bytes,
                 .pc = span.start_pc,
                 .child_of = source_event,
                 .native_child = .{ .parent = fiber_idx, .generation = generation, .visit = self.room_visit, .ordinal = @intCast(ordinal), .span = span, .cursor = span.start_pc },
