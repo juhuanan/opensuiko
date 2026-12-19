@@ -124,27 +124,35 @@ pub const ParsedScenarios = union(enum) {
 /// Existing S1 gameplay continues to use load(). A schema-less S2 stub is
 /// not an empty arm, and a caller expecting S2 may never fall through to S1.
 pub fn loadScenarios(allocator: std.mem.Allocator, bytes: []const u8, expected_s2: ?s2.Hash) !ParsedScenarios {
-    return loadScenariosWithMode(allocator, bytes, expected_s2, false);
+    return loadScenariosWithMode(allocator, bytes, expected_s2, false, false);
 }
 
 pub fn loadScenariosRegional(allocator: std.mem.Allocator, bytes: []const u8, expected_s2: ?s2.Hash) !ParsedScenarios {
-    return loadScenariosWithMode(allocator, bytes, expected_s2, true);
+    return loadScenariosWithMode(allocator, bytes, expected_s2, true, false);
 }
 
-fn loadScenariosWithMode(allocator: std.mem.Allocator, bytes: []const u8, expected_s2: ?s2.Hash, regional: bool) !ParsedScenarios {
+pub fn loadScenariosModified(allocator: std.mem.Allocator, bytes: []const u8) !ParsedScenarios {
+    return loadScenariosWithMode(allocator, bytes, null, true, true);
+}
+
+fn loadScenariosWithMode(allocator: std.mem.Allocator, bytes: []const u8, expected_s2: ?s2.Hash, regional: bool, allow_modified: bool) !ParsedScenarios {
     if (bytes.len > max_json_bytes) return error.WarContentTooLarge;
     const header = try zon_load.parseWire(struct { schema: ?[]const u8 = null }, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer header.deinit();
     const tag = header.value.schema orelse return error.MissingWarScenarioSchema;
     if (std.mem.eql(u8, tag, schema)) {
-        if (expected_s2 != null) return error.UnexpectedWarScenarioSchema;
+        if (expected_s2 != null or allow_modified) return error.UnexpectedWarScenarioSchema;
         return .{ .s1 = try load(allocator, bytes) };
     }
     if (!std.mem.eql(u8, tag, s2.schema)) return error.UnexpectedWarScenarioSchema;
-    const expected = expected_s2 orelse return error.MissingS2WarFingerprint;
     const packet = try zon_load.parseWire(s2.Packet, allocator, bytes, .{});
     errdefer packet.deinit();
-    if (regional) try packet.value.validateRegional(expected) else try packet.value.validate(expected);
+    if (allow_modified) {
+        try packet.value.validateModified();
+    } else {
+        const expected = expected_s2 orelse return error.MissingS2WarFingerprint;
+        if (regional) try packet.value.validateRegional(expected) else try packet.value.validate(expected);
+    }
     return .{ .s2 = packet };
 }
 

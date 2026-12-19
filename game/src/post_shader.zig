@@ -10,6 +10,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const shader_plugins = @import("shader_plugins");
+const settings = @import("settings");
 
 pub const PresentParams = struct {
     source_tex: rl.Texture2D,
@@ -50,6 +51,8 @@ const BoundParam = struct {
 };
 
 pub const ParamControl = struct {
+    uniform_buf: [64]u8 = @splat(0),
+    uniform_len: usize = 0,
     label_buf: [40]u8 = @splat(0),
     label_len: usize = 0,
     value: f32 = 0.0,
@@ -57,6 +60,10 @@ pub const ParamControl = struct {
     min: f32 = 0.0,
     max: f32 = 1.0,
     step: f32 = 0.05,
+
+    pub fn uniformSlice(self: *const ParamControl) []const u8 {
+        return self.uniform_buf[0..self.uniform_len];
+    }
 
     pub fn labelSlice(self: *const ParamControl) []const u8 {
         return self.label_buf[0..self.label_len];
@@ -94,6 +101,7 @@ pub const Pipeline = struct {
     pass_len: usize = 0,
     param_controls: [shader_plugins.max_params]ParamControl = @splat(.{}),
     param_control_len: usize = 0,
+    overrides: settings.ShaderOverrides = .{},
     tuner_open: bool = false,
     tuner_row: usize = 0,
     extra_tex_pool: [shader_plugins.max_textures]rl.Texture2D = undefined,
@@ -121,12 +129,23 @@ pub const Pipeline = struct {
         environ: ?*const std.process.Environ.Map,
         initial_id: []const u8,
     ) !Pipeline {
+        return initWithOverrides(io, gpa, environ, initial_id, .{});
+    }
+
+    pub fn initWithOverrides(
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        environ: ?*const std.process.Environ.Map,
+        initial_id: []const u8,
+        overrides: settings.ShaderOverrides,
+    ) !Pipeline {
         const cat = try shader_plugins.discover(io, gpa, environ, &.{});
         var self: Pipeline = .{
             .gpa = gpa,
             .io = io,
             .environ = environ,
             .catalog = cat,
+            .overrides = overrides,
         };
         self.setNone();
         _ = self.select(initial_id, false);
@@ -322,13 +341,21 @@ pub const Pipeline = struct {
         self.param_control_len = @min(plugin.params.len, shader_plugins.max_params);
         for (0..self.param_control_len) |pi| {
             const p = plugin.params[pi];
+            const uniform_name: []const u8 = p.uniform;
+            const initial_val = if (self.overrides.get(plugin.id, uniform_name)) |saved|
+                std.math.clamp(saved, p.min, p.max)
+            else
+                p.value;
             var ctrl: ParamControl = .{
-                .value = p.value,
+                .value = initial_val,
                 .default = p.value,
                 .min = p.min,
                 .max = p.max,
                 .step = p.step,
             };
+            const un = @min(uniform_name.len, ctrl.uniform_buf.len);
+            @memcpy(ctrl.uniform_buf[0..un], uniform_name[0..un]);
+            ctrl.uniform_len = un;
             const ln = @min(p.label.len, ctrl.label_buf.len);
             @memcpy(ctrl.label_buf[0..ln], p.label[0..ln]);
             ctrl.label_len = ln;
@@ -613,27 +640,38 @@ pub const Pipeline = struct {
         if (self.tuner_row >= self.param_control_len) self.tuner_row = 0;
     }
 
-    pub fn stepTuner(self: *Pipeline, up: bool, down: bool, left: bool, right: bool, reset: bool, close: bool) void {
-        if (!self.tuner_open) return;
+    /// Advance the live `F10` Shader Parameter Tuner. Returns `true` when any
+    /// parameter override changed (adjust or `R` reset) and should be persisted.
+    pub fn stepTuner(self: *Pipeline, up: bool, down: bool, left: bool, right: bool, reset: bool, close: bool) bool {
+        if (!self.tuner_open) return false;
         if (close or self.param_control_len == 0) {
             self.tuner_open = false;
-            return;
+            return false;
         }
+        var changed = false;
         if (up) self.tuner_row = (self.tuner_row + self.param_control_len - 1) % self.param_control_len;
         if (down) self.tuner_row = (self.tuner_row + 1) % self.param_control_len;
         if (left or right) {
             const ctrl = &self.param_controls[self.tuner_row];
             const delta = if (right) ctrl.step else -ctrl.step;
-            ctrl.value = std.math.clamp(ctrl.value + delta, ctrl.min, ctrl.max);
-            self.prepass_primed = false;
+            const next_val = std.math.clamp(ctrl.value + delta, ctrl.min, ctrl.max);
+            if (next_val != ctrl.value) {
+                ctrl.value = next_val;
+                self.overrides.set(self.activeId(), ctrl.uniformSlice(), ctrl.value);
+                self.prepass_primed = false;
+                changed = true;
+            }
         }
         if (reset) {
             for (0..self.param_control_len) |i| {
                 self.param_controls[i].value = self.param_controls[i].default;
             }
+            self.overrides.clearShader(self.activeId());
             self.prepass_primed = false;
             self.setStatus("Shader parameters reset to defaults.", 2.0);
+            changed = true;
         }
+        return changed;
     }
 
     pub fn drawTunerOverlay(self: *const Pipeline, screen_w: i32, top_y: i32) void {

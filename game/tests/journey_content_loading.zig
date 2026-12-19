@@ -371,3 +371,57 @@ test "retail start declaration binds the exact campaign and seed, not old demos 
     try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, ".{}", data, &seed_hash));
     try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, "invalid", data, &seed_hash));
 }
+
+test "LoadOptions allow_modified bypasses SHA-256 pins while preserving structural validation" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    try fixtures(io, temp.dir);
+
+    // Create a modified S2 startup logo plane whose bytes don't match its declared SHA-256.
+    const plane = try allocator.alloc(u8, content.s2_logo_plane_bytes);
+    defer allocator.free(plane);
+    @memset(plane, 0x5A);
+    try temp.dir.writeFile(io, .{ .sub_path = content.s2_logo_plane_path, .data = plane });
+    try temp.dir.writeFile(io, .{
+        .sub_path = content.s2_startup_logo_path,
+        .data = ".{ .schema = \"suikoden2-startup-logo/1\", .width = 320, .height = 240, .plane_path = \"startup_logo.psx15\", .plane_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\" }",
+    });
+    var diagnostic: content.Diagnostic = .{};
+    // Default strict mode rejects the mismatched SHA-256.
+    try std.testing.expectError(error.S2StartupLogoHashMismatch, content.checkS2StartupLogoWithOptions(allocator, io, temp.dir, &diagnostic, .{}));
+    // allow_modified accepts valid-length modified plane bytes.
+    try content.checkS2StartupLogoWithOptions(allocator, io, temp.dir, &diagnostic, .{ .allow_modified = true });
+    // Structural plane size validation STILL rejects truncated files under allow_modified.
+    try temp.dir.writeFile(io, .{ .sub_path = content.s2_logo_plane_path, .data = "short" });
+    try std.testing.expectError(error.InvalidS2StartupLogoPlane, content.checkS2StartupLogoWithOptions(allocator, io, temp.dir, &diagnostic, .{ .allow_modified = true }));
+
+    // Convert journey.zon into an S2 package with a retail s2_provenance.zon whose hashes don't match (simulating a user ZON mod).
+    const parsed_journey = try @import("zon_load").parseFromSlice(journey.Data, allocator, try canonical.episodeJourney(), .{});
+    defer parsed_journey.deinit();
+    var s2_data = parsed_journey.value;
+    s2_data.schema = journey.Data.s2_schema;
+    s2_data.new_game_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const s2_journey_bytes = try @import("zon_load").stringifyExactAlloc(allocator, s2_data);
+    defer allocator.free(s2_journey_bytes);
+    try temp.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = s2_journey_bytes });
+    try temp.dir.writeFile(io, .{
+        .sub_path = "s2_provenance.zon",
+        .data = ".{ .schema = \"suikoden2-campaign-package/1\", .release = \"north_america_1_0\", .start_origin = .retail_new_game, .new_game_zon_sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\", .journey_zon_sha256 = \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\" }",
+    });
+
+    // Strict load does not treat mismatched provenance as retail origin.
+    var strict_bundle = try content.Bundle.loadWithOptions(allocator, io, temp.dir, &diagnostic, .{});
+    defer strict_bundle.deinit();
+    try std.testing.expect(!strict_bundle.s2_retail_start_origin);
+
+    // allow_modified preserves retail origin even after user edits journey.zon / new_game.zon.
+    var modded_bundle = try content.Bundle.loadWithOptions(allocator, io, temp.dir, &diagnostic, .{ .allow_modified = true });
+    defer modded_bundle.deinit();
+    try std.testing.expect(modded_bundle.s2_retail_start_origin);
+
+    // Structural ZON validation still fails loudly under allow_modified.
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = ".{}" });
+    try std.testing.expectError(error.ParseZon, content.Bundle.loadWithOptions(allocator, io, temp.dir, &diagnostic, .{ .allow_modified = true }));
+}

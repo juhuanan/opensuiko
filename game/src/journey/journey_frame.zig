@@ -409,14 +409,16 @@ const App = struct {
             if (frame_input.toggle_tuner) {
                 self.resources.post_shader.toggleTuner();
             } else if (self.resources.post_shader.tuner_open) {
-                self.resources.post_shader.stepTuner(
+                if (self.resources.post_shader.stepTuner(
                     frame_input.safe.navigation == .up,
                     frame_input.safe.navigation == .down,
                     frame_input.safe.navigation == .left,
                     frame_input.safe.navigation == .right,
                     frame_input.tuner_reset,
                     frame_input.tuner_close,
-                );
+                )) {
+                    settings_platform.saveShaderOverrides(self.init_ctx, self.boot_state.save_path, &self.resources.post_shader.overrides) catch {};
+                }
                 return .{ .running = true, .gameplay_ticks = 0, .title_ticks = 0 };
             }
             if (self.title.phase != .playing) {

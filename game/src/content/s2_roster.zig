@@ -195,19 +195,24 @@ pub const Packet = struct {
     }
 };
 pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype) !zon.Parsed(Packet) {
-    return loadInner(a, scratch, bytes, expected, exe, events_digest, scene_bytes, events, false);
+    return loadInner(a, scratch, bytes, expected, exe, events_digest, scene_bytes, events, false, false);
 }
 pub fn loadRegional(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype) !zon.Parsed(Packet) {
-    return loadInner(a, scratch, bytes, expected, exe, events_digest, scene_bytes, events, true);
+    return loadInner(a, scratch, bytes, expected, exe, events_digest, scene_bytes, events, true, false);
 }
-fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype, regional: bool) !zon.Parsed(Packet) {
+pub fn loadModified(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, scene_bytes: []const u8, events: anytype) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, bytes, "", "", "", scene_bytes, events, true, true);
+}
+fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, events_digest: []const u8, scene_bytes: []const u8, events: anytype, regional: bool, allow_modified: bool) !zon.Parsed(Packet) {
     if (bytes.len > max_bytes or scene_bytes.len > ledger_max) return error.S2RosterInputTooLarge;
-    if (!eq(&sha(bytes), expected)) return error.S2RosterPackageMismatch;
+    if (!allow_modified and !eq(&sha(bytes), expected)) return error.S2RosterPackageMismatch;
     const p = try zon.parseWire(Packet, a, bytes, .{});
     errdefer p.deinit();
     if (regional) try p.value.verifyRegional() else try p.value.verify();
-    if (!eq(p.value.executable_sha256, exe)) return error.S2RosterDiscMismatch;
-    if (!eq(p.value.event_packet_sha256, events_digest) or !eq(p.value.scene_sources_sha256, &sha(scene_bytes))) return error.S2RosterFieldMismatch;
-    try sites.bind(p.value.areas, events, scene_bytes, scratch, p.value.scope);
+    if (!allow_modified) {
+        if (!eq(p.value.executable_sha256, exe)) return error.S2RosterDiscMismatch;
+        if (!eq(p.value.event_packet_sha256, events_digest) or !eq(p.value.scene_sources_sha256, &sha(scene_bytes))) return error.S2RosterFieldMismatch;
+        try sites.bind(p.value.areas, events, scene_bytes, scratch, p.value.scope);
+    }
     return p;
 }

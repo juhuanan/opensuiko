@@ -40,3 +40,21 @@ pub fn save(init: std.process.Init, path: ?[]const u8, value: settings.Value) !v
     defer directory.close(init.io);
     try settings.write(init.io, init.gpa, directory, value);
 }
+
+pub fn loadShaderOverrides(init: std.process.Init, path: ?[]const u8) settings.ShaderOverrides {
+    const directory = std.Io.Dir.cwd().openDir(init.io, path orelse return .{}, .{}) catch |err| {
+        if (err != error.FileNotFound) std.log.warn("Shader overrides directory: {s}", .{@errorName(err)});
+        return .{};
+    };
+    defer directory.close(init.io);
+    return settings.readShaderOverrides(init.io, init.gpa, directory) catch |err| {
+        if (err != error.FileNotFound) std.log.warn("Shader overrides: {s}; using defaults", .{@errorName(err)});
+        return .{};
+    };
+}
+
+pub fn saveShaderOverrides(init: std.process.Init, path: ?[]const u8, overrides: *const settings.ShaderOverrides) !void {
+    const directory = try std.Io.Dir.cwd().createDirPathOpen(init.io, path orelse return error.SaveDirectoryUnavailable, .{});
+    defer directory.close(init.io);
+    try settings.writeShaderOverrides(init.io, init.gpa, directory, overrides);
+}

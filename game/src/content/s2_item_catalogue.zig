@@ -118,3 +118,10 @@ pub fn loadRegional(a: std.mem.Allocator, bytes: []const u8, boot: []const u8, e
     if (!std.mem.eql(u8, result.value.executable_sha256, boot)) return error.S2ItemDiscSourceMismatch;
     return result;
 }
+pub fn loadModified(a: std.mem.Allocator, bytes: []const u8) !zon.Parsed(Packet) {
+    if (bytes.len > max_bytes) return error.S2ItemCatalogueTooLarge;
+    const result = try zon.parseWire(Packet, a, bytes, .{});
+    errdefer result.deinit();
+    _ = try result.value.computeDigest();
+    return result;
+}

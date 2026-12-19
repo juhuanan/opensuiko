@@ -186,13 +186,13 @@ pub const Packet = struct {
         return null;
     }
     pub fn verify(self: *const Packet) !void {
-        return self.verifyInner(items.retail_stamp, false);
+        return self.verifyInner(items.retail_stamp, false, false);
     }
     pub fn verifyRegional(self: *const Packet, item_stamp: []const u8) !void {
-        return self.verifyInner(item_stamp, true);
+        return self.verifyInner(item_stamp, true, false);
     }
-    fn verifyInner(self: *const Packet, expected_item_stamp: []const u8, regional: bool) !void {
-        if (!eq(self.schema, schema) or !eq(self.item_catalogue_sha256, expected_item_stamp) or self.scope.len == 0 or self.scope.len > 2048 or self.areas.len == 0 or self.areas.len > 256) return error.InvalidS2Merchants;
+    fn verifyInner(self: *const Packet, expected_item_stamp: []const u8, regional: bool, allow_modified: bool) !void {
+        if (!eq(self.schema, schema) or (!allow_modified and !eq(self.item_catalogue_sha256, expected_item_stamp)) or self.scope.len == 0 or self.scope.len > 2048 or self.areas.len == 0 or self.areas.len > 256) return error.InvalidS2Merchants;
         var h = Sha.init(.{});
         for (self.programs) |p| {
             if (p.file.len > 128 or p.size == 0 or p.entry_offset >= p.size) return error.InvalidS2ServiceProgram;
@@ -257,25 +257,36 @@ fn matches(script: []const u8, s: Site) bool {
     return from <= script.len and std.mem.startsWith(u8, script[from..], s.instruction_hex);
 }
 pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet) !zon.Parsed(Packet) {
-    return loadInner(a, scratch, bytes, expected, exe, event_hash, evidence, events, catalogue, false);
+    return loadInner(a, scratch, bytes, expected, exe, event_hash, evidence, events, catalogue, false, false);
 }
 pub fn loadRegional(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet) !zon.Parsed(Packet) {
-    return loadInner(a, scratch, bytes, expected, exe, event_hash, evidence, events, catalogue, true);
+    return loadInner(a, scratch, bytes, expected, exe, event_hash, evidence, events, catalogue, true, false);
 }
-fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet, regional: bool) !zon.Parsed(Packet) {
+pub fn loadModified(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, bytes, "", "", "", evidence, events, catalogue, true, true);
+}
+fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, evidence: []const u8, events: anytype, catalogue: *const items.Packet, regional: bool, allow_modified: bool) !zon.Parsed(Packet) {
     if (bytes.len > max_bytes or evidence.len > scene_max) return error.S2MerchantInputTooLarge;
-    if (!eq(&sha(bytes), expected)) return error.S2MerchantPackageMismatch;
+    if (!allow_modified and !eq(&sha(bytes), expected)) return error.S2MerchantPackageMismatch;
     const p = try zon.parseWire(Packet, a, bytes, .{});
     errdefer p.deinit();
     const v = &p.value;
-    if (regional) try v.verifyRegional(catalogue.content_sha256) else try v.verify();
-    if (!eq(v.executable_sha256, exe) or !eq(exe, catalogue.executable_sha256) or !eq(v.item_catalogue_sha256, catalogue.content_sha256)) return error.S2MerchantDiscSourceMismatch;
-    if (!eq(v.event_packet_sha256, event_hash) or !eq(v.scene_sources_sha256, &sha(evidence))) return error.S2MerchantFieldMismatch;
+    if (allow_modified) {
+        try v.verifyInner("", true, true);
+    } else if (regional) {
+        try v.verifyRegional(catalogue.content_sha256);
+    } else {
+        try v.verify();
+    }
+    if (!allow_modified) {
+        if (!eq(v.executable_sha256, exe) or !eq(exe, catalogue.executable_sha256) or !eq(v.item_catalogue_sha256, catalogue.content_sha256)) return error.S2MerchantDiscSourceMismatch;
+        if (!eq(v.event_packet_sha256, event_hash) or !eq(v.scene_sources_sha256, &sha(evidence))) return error.S2MerchantFieldMismatch;
+    }
     const ledger = try zon.parseWire(Evidence, scratch, evidence, .{ .ignore_unknown_fields = true });
     defer ledger.deinit();
     if (!eq(ledger.value.schema, "suikoden2-scene-sources/1") or !eq(ledger.value.scope, v.scope) or ledger.value.overlays.len != v.areas.len) return error.S2MerchantFieldMismatch;
     for (v.areas, ledger.value.overlays) |area, src| {
-        if (!eq(area.id, src.id) or src.region != area.region or src.area != area.area or src.lba != area.lba or src.bytes != area.bytes or !eq(area.sha256, src.sha256) or
+        if (!eq(area.id, src.id) or src.region != area.region or src.area != area.area or (!allow_modified and (src.lba != area.lba or src.bytes != area.bytes or !eq(area.sha256, src.sha256))) or
             ((src.registered and src.region < 11) != (area.loader_flag != null))) return error.S2MerchantFieldMismatch;
         for (area.resources) |r| if (r.shelf) |s| {
             for (s.primary) |key| if (catalogue.named(key.category, key.index) == null) return error.UnboundS2ShelfItem;
@@ -288,11 +299,11 @@ fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8
             if (s.room_id) |id| {
                 if (!eq(id, target.room_id.?)) return error.S2MerchantFieldMismatch;
                 const room = events.findRoom(id) orelse return error.S2MerchantFieldMismatch;
-                if (!eq(room.area_id, area.id) or room.region != area.region or room.area != area.area or room.scene_index != s.scene or s.event >= room.events.len or !matches(room.events[s.event].script_hex, s)) return error.S2MerchantFieldMismatch;
+                if (!eq(room.area_id, area.id) or room.region != area.region or room.area != area.area or room.scene_index != s.scene or s.event >= room.events.len or (!allow_modified and !matches(room.events[s.event].script_hex, s))) return error.S2MerchantFieldMismatch;
             } else {
                 if (s.event >= target.withheld.len) return error.S2MerchantFieldMismatch;
                 const held = target.withheld[s.event];
-                if (held.ordinal != s.event or held.script_offset != s.script_offset or !matches(held.script_hex, s)) return error.S2MerchantFieldMismatch;
+                if (held.ordinal != s.event or (!allow_modified and (held.script_offset != s.script_offset or !matches(held.script_hex, s)))) return error.S2MerchantFieldMismatch;
             }
         }
     }

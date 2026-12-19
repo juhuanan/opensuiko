@@ -236,3 +236,165 @@ pub fn write(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, va
     try atomic.file.sync(io);
     try atomic.replace(io);
 }
+
+pub const shader_overrides_filename = "shader_overrides.zon";
+pub const shader_overrides_schema = "opensuiko-shader-overrides/1";
+pub const max_shader_override_packs: usize = 32;
+pub const max_shader_override_params: usize = 16;
+
+pub const ShaderParamOverride = struct {
+    uniform_buf: [64]u8 = @splat(0),
+    uniform_len: u8 = 0,
+    value: f32 = 0.0,
+
+    pub fn from(uniform: []const u8, value: f32) ShaderParamOverride {
+        var out: ShaderParamOverride = .{ .value = value };
+        const n = @min(uniform.len, out.uniform_buf.len);
+        @memcpy(out.uniform_buf[0..n], uniform[0..n]);
+        out.uniform_len = @intCast(n);
+        return out;
+    }
+
+    pub fn uniformSlice(self: *const ShaderParamOverride) []const u8 {
+        return self.uniform_buf[0..self.uniform_len];
+    }
+};
+
+pub const ShaderPackOverride = struct {
+    id: ShaderId = .{},
+    params: [max_shader_override_params]ShaderParamOverride = @splat(.{}),
+    param_len: u8 = 0,
+
+    pub fn get(self: *const ShaderPackOverride, uniform: []const u8) ?f32 {
+        for (self.params[0..self.param_len]) |*p| {
+            if (std.mem.eql(u8, p.uniformSlice(), uniform)) return p.value;
+        }
+        return null;
+    }
+
+    pub fn set(self: *ShaderPackOverride, uniform: []const u8, value: f32) void {
+        if (uniform.len == 0 or !std.math.isFinite(value)) return;
+        for (self.params[0..self.param_len]) |*p| {
+            if (std.mem.eql(u8, p.uniformSlice(), uniform)) {
+                p.value = value;
+                return;
+            }
+        }
+        if (self.param_len >= max_shader_override_params) return;
+        self.params[self.param_len] = ShaderParamOverride.from(uniform, value);
+        self.param_len += 1;
+    }
+};
+
+pub const ShaderOverrides = struct {
+    packs: [max_shader_override_packs]ShaderPackOverride = @splat(.{}),
+    len: u8 = 0,
+
+    pub fn get(self: *const ShaderOverrides, shader_id: []const u8, uniform: []const u8) ?f32 {
+        if (shader_id.len == 0 or uniform.len == 0) return null;
+        for (self.packs[0..self.len]) |*pack| {
+            if (std.mem.eql(u8, pack.id.slice(), shader_id)) {
+                return pack.get(uniform);
+            }
+        }
+        return null;
+    }
+
+    pub fn set(self: *ShaderOverrides, shader_id: []const u8, uniform: []const u8, value: f32) void {
+        if (shader_id.len == 0 or std.mem.eql(u8, shader_id, "none") or uniform.len == 0 or !std.math.isFinite(value)) return;
+        for (self.packs[0..self.len]) |*pack| {
+            if (std.mem.eql(u8, pack.id.slice(), shader_id)) {
+                pack.set(uniform, value);
+                return;
+            }
+        }
+        if (self.len >= max_shader_override_packs) return;
+        var entry: ShaderPackOverride = .{ .id = ShaderId.fromSlice(shader_id) };
+        entry.set(uniform, value);
+        self.packs[self.len] = entry;
+        self.len += 1;
+    }
+
+    pub fn clearShader(self: *ShaderOverrides, shader_id: []const u8) void {
+        if (shader_id.len == 0) return;
+        var i: usize = 0;
+        while (i < self.len) : (i += 1) {
+            if (std.mem.eql(u8, self.packs[i].id.slice(), shader_id)) {
+                var j = i;
+                while (j + 1 < self.len) : (j += 1) {
+                    self.packs[j] = self.packs[j + 1];
+                }
+                self.len -= 1;
+                self.packs[self.len] = .{};
+                return;
+            }
+        }
+    }
+};
+
+const ShaderParamWire = struct {
+    uniform: []const u8,
+    value: f32,
+};
+
+const ShaderPackWire = struct {
+    id: []const u8,
+    params: []const ShaderParamWire = &.{},
+};
+
+const ShaderOverridesWire = struct {
+    schema: []const u8 = shader_overrides_schema,
+    shaders: []const ShaderPackWire = &.{},
+};
+
+pub fn readShaderOverrides(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !ShaderOverrides {
+    const bytes = try directory.readFileAlloc(io, shader_overrides_filename, allocator, .limited(64 * 1024));
+    defer allocator.free(bytes);
+    const source = try allocator.allocSentinel(u8, bytes.len, 0);
+    defer allocator.free(source);
+    @memcpy(source, bytes);
+    var diagnostics: std.zon.parse.Diagnostics = undefined;
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const wire = try std.zon.parse.fromSlice(ShaderOverridesWire, .{
+        .gpa = allocator,
+        .arena = arena.allocator(),
+        .source = source,
+        .diagnostics = &diagnostics,
+    });
+    if (!std.mem.eql(u8, wire.schema, shader_overrides_schema)) return error.UnsupportedShaderOverrides;
+    var out: ShaderOverrides = .{};
+    for (wire.shaders) |pack| {
+        if (pack.id.len == 0 or std.mem.eql(u8, pack.id, "none")) continue;
+        for (pack.params) |param| {
+            if (!std.math.isFinite(param.value)) return error.InvalidShaderOverrideValue;
+            out.set(pack.id, param.uniform, param.value);
+        }
+    }
+    return out;
+}
+
+pub fn writeShaderOverrides(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, overrides: *const ShaderOverrides) !void {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    const packs = try aa.alloc(ShaderPackWire, overrides.len);
+    for (overrides.packs[0..overrides.len], packs) |*src, *dst| {
+        const params = try aa.alloc(ShaderParamWire, src.param_len);
+        for (src.params[0..src.param_len], params) |*psrc, *pdst| {
+            pdst.* = .{ .uniform = psrc.uniformSlice(), .value = psrc.value };
+        }
+        dst.* = .{ .id = src.id.slice(), .params = params };
+    }
+    const wire: ShaderOverridesWire = .{
+        .schema = shader_overrides_schema,
+        .shaders = packs,
+    };
+    const bytes = try std.fmt.allocPrint(allocator, "{f}", .{std.zon.fmt(wire, .{})});
+    defer allocator.free(bytes);
+    var atomic = try directory.createFileAtomic(io, shader_overrides_filename, .{ .replace = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, bytes);
+    try atomic.file.sync(io);
+    try atomic.replace(io);
+}

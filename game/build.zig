@@ -419,7 +419,7 @@ pub fn build(b: *std.Build) !void {
         .{ "dice_view", "src/dice/dice_view.zig", &.{ "raylib", "raylib_app", "journey" } },
         .{ "builtin_shaders", "assets/shaders/builtin.zig", &.{} },
         .{ "shader_plugins", "src/shader_plugins.zig", &.{"builtin_shaders"} },
-        .{ "post_shader", "src/post_shader.zig", &.{ "raylib", "shader_plugins" } },
+        .{ "post_shader", "src/post_shader.zig", &.{ "raylib", "shader_plugins", "settings" } },
         .{ "platform_views", "src/platform_views.zig", &.{ "raylib", "raylib_app", "field", "battle", "pause_menu", "journey", "journey_boot", "journey_content", "ui", "menu_layout", "battle_camera", "world_view", "world", "audio_route", "war_audio_platform", "game", "endings", "zon_load" } },
         .{ "journey_frame", "src/journey/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_audio_platform", "settings_platform", "war_manifest_data", "endings", "zon_load", "dice_view", "platform_views", "post_shader" } },
         .{ "campaign", "tests/support/campaign/root.zig", &.{ "zon_load", "campaign_content_zon", "opening_ledger", "middle_assets", "journey" } },

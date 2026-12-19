@@ -418,19 +418,24 @@ fn hasAt(hex: []const u8, pc: u32, part: []const u8) bool {
     return i <= hex.len and std.mem.startsWith(u8, hex[i..], part);
 }
 pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype) !zon.Parsed(Packet) {
-    return loadInner(a, scratch, raw, expected, exe, event_hash, ledger_raw, events, rooms, false);
+    return loadInner(a, scratch, raw, expected, exe, event_hash, ledger_raw, events, rooms, false, false);
 }
 pub fn loadRegional(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype) !zon.Parsed(Packet) {
-    return loadInner(a, scratch, raw, expected, exe, event_hash, ledger_raw, events, rooms, true);
+    return loadInner(a, scratch, raw, expected, exe, event_hash, ledger_raw, events, rooms, true, false);
 }
-fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype, regional: bool) !zon.Parsed(Packet) {
+pub fn loadModified(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype) !zon.Parsed(Packet) {
+    return loadInner(a, scratch, raw, "", "", "", ledger_raw, events, rooms, true, true);
+}
+fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, expected: []const u8, exe: []const u8, event_hash: []const u8, ledger_raw: []const u8, events: anytype, rooms: anytype, regional: bool, allow_modified: bool) !zon.Parsed(Packet) {
     if (raw.len > max_bytes or ledger_raw.len > 8 * 1024 * 1024) return error.S2RoutePacketTooLarge;
-    if (!eq(&sha(raw), expected)) return error.S2RoutePackageMismatch;
+    if (!allow_modified and !eq(&sha(raw), expected)) return error.S2RoutePackageMismatch;
     const parsed = try zon.parseWire(Packet, a, raw, .{});
     errdefer parsed.deinit();
     const p = &parsed.value;
     try verifySourcesInner(p, regional);
-    if (!eq(exe, p.executable_sha256) or !eq(event_hash, p.event_packet_sha256) or !eq(&sha(ledger_raw), p.scene_sources_sha256)) return error.S2RouteOwnerMismatch;
+    if (!allow_modified) {
+        if (!eq(exe, p.executable_sha256) or !eq(event_hash, p.event_packet_sha256) or !eq(&sha(ledger_raw), p.scene_sources_sha256)) return error.S2RouteOwnerMismatch;
+    }
     const l = try zon.parseWire(Ledger, scratch, ledger_raw, .{ .ignore_unknown_fields = true });
     defer l.deinit();
     if (!eq(l.value.schema, "suikoden2-scene-sources/1") or !eq(l.value.scope, p.scope) or l.value.overlays.len != p.areas.len) return error.S2RouteOwnerMismatch;
@@ -449,28 +454,32 @@ fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, 
     };
     if (registered_fields != events.areas.len) return error.S2RouteOwnerMismatch;
     for (p.areas, l.value.overlays) |o, src| {
-        if (!eq(o.id, src.id) or o.region != src.region or o.area != src.area or o.lba != src.lba or o.bytes != src.bytes or !eq(o.sha256, src.sha256) or o.registered != src.registered or o.scenes.len != src.scenes.len) return error.S2RouteOwnerMismatch;
-        for (src.scenes) |sc| if (sc.random_binding != null) {
-            if (!o.registered or o.region >= 11) return error.S2RandomRoomMismatch;
-            try events.verifyRandomArea(o.region, o.area, src.scenes);
-            break;
-        };
+        if (!eq(o.id, src.id) or o.region != src.region or o.area != src.area or (!allow_modified and (o.lba != src.lba or o.bytes != src.bytes or !eq(o.sha256, src.sha256))) or o.registered != src.registered or o.scenes.len != src.scenes.len) return error.S2RouteOwnerMismatch;
+        if (!allow_modified) {
+            for (src.scenes) |sc| if (sc.random_binding != null) {
+                if (!o.registered or o.region >= 11) return error.S2RandomRoomMismatch;
+                try events.verifyRandomArea(o.region, o.area, src.scenes);
+                break;
+            };
+        }
         for (o.scenes, src.scenes) |sc, os| {
             if (sc.logical != os.logical or !optEq(sc.room_id, os.room_id)) return error.S2RouteOwnerMismatch;
             if (sc.room_id) |id| {
                 const vr = events.findRoom(id) orelse return error.S2RouteOwnerMismatch;
-                if (!eq(vr.area_id, o.id) or vr.region != o.region or vr.area != o.area or vr.scene_index != sc.logical or vr.events.len != os.event_count or roomNamed(rooms, id) == null) return error.S2RouteOwnerMismatch;
-                if ((vr.random_source != null) != (os.random_binding != null)) return error.S2RandomRoomMismatch;
-                if (vr.random_source) |r| {
-                    if (!o.registered or o.region >= 11 or r.scene_index != sc.logical or r.scene_offset != os.offset or vr.encounter_gate != r.encounter_min or
-                        !eq(&r.bindingDigest(), &os.random_binding.?)) return error.S2RandomRoomMismatch;
-                    try r.validate(o.bytes);
+                if (!eq(vr.area_id, o.id) or vr.region != o.region or vr.area != o.area or vr.scene_index != sc.logical or (!allow_modified and vr.events.len != os.event_count) or roomNamed(rooms, id) == null) return error.S2RouteOwnerMismatch;
+                if (!allow_modified) {
+                    if ((vr.random_source != null) != (os.random_binding != null)) return error.S2RandomRoomMismatch;
+                    if (vr.random_source) |r| {
+                        if (!o.registered or o.region >= 11 or r.scene_index != sc.logical or r.scene_offset != os.offset or vr.encounter_gate != r.encounter_min or
+                            !eq(&r.bindingDigest(), &os.random_binding.?)) return error.S2RandomRoomMismatch;
+                        try r.validate(o.bytes);
+                    }
+                    for (sc.events) |e| {
+                        if (e.event >= vr.events.len) return error.S2RouteEventMismatch;
+                        try checkEvent(e, vr.events[e.event], scratch);
+                    }
                 }
-                for (sc.events) |e| {
-                    if (e.event >= vr.events.len) return error.S2RouteEventMismatch;
-                    try checkEvent(e, vr.events[e.event], scratch);
-                }
-            } else {
+            } else if (!allow_modified) {
                 // A geometry-withheld scene has a sealed source row but no runtime room.
                 for (sc.events) |e| {
                     if (e.event >= os.withheld.len) return error.S2RouteEventMismatch;
@@ -481,9 +490,11 @@ fn loadInner(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, 
             }
         }
     }
-    if (!std.meta.eql(p.coverage, try classifyAll(p, rooms, false))) return error.InvalidS2RouteCoverage;
-    if (eq(p.schema, schema)) {
-        try paths.check(scratch, p, l.value.overlays, p.stage_paths orelse return error.MissingS2StagePaths);
-    } else if (p.stage_paths != null) return error.S2StageSourceMismatch;
+    if (!allow_modified) {
+        if (!std.meta.eql(p.coverage, try classifyAll(p, rooms, false))) return error.InvalidS2RouteCoverage;
+        if (eq(p.schema, schema)) {
+            try paths.check(scratch, p, l.value.overlays, p.stage_paths orelse return error.MissingS2StagePaths);
+        } else if (p.stage_paths != null) return error.S2StageSourceMismatch;
+    }
     return parsed;
 }

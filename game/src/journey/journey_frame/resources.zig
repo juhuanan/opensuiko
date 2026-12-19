@@ -20,6 +20,7 @@ const war_view = @import("war_view");
 const war_view_platform = @import("war_view_platform");
 const war_manifest_data = @import("war_manifest_data");
 const post_shader_mod = @import("post_shader");
+const settings_platform = @import("settings_platform");
 const dialogue_presentation = journey.field_dialogue_view.presentation;
 
 pub const WarRenderer = struct {
@@ -256,7 +257,8 @@ pub const Resources = struct {
 
         const war_renderer = try WarRenderer.init(path);
         const utf8_font = if (boot_state.bundle.ui) |ui_meta| (if (ui_meta.isUtf8()) loadUtf8Font(allocator, path, boot_state) else null) else null;
-        var post_shader = try post_shader_mod.Pipeline.init(init_ctx.io, allocator, init_ctx.environ_map, state.menu.preferences.shader.slice());
+        const shader_overrides = settings_platform.loadShaderOverrides(init_ctx, boot_state.save_path);
+        var post_shader = try post_shader_mod.Pipeline.initWithOverrides(init_ctx.io, allocator, init_ctx.environ_map, state.menu.preferences.shader.slice(), shader_overrides);
         errdefer post_shader.deinit();
         const field_scratch = try allocator.create(field_view.FieldScratch);
         errdefer allocator.destroy(field_scratch);

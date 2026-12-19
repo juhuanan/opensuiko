@@ -82,3 +82,52 @@ test "shader, scaling, and refresh rate roundtrip cleanly and preserve old setti
     next.adjust(7, true);
     try std.testing.expectEqualStrings("crt-glow", next.shader.slice());
 }
+
+test "shader parameter overrides roundtrip as ZON, update per shader, and clear on reset" {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+
+    var overrides: settings.ShaderOverrides = .{};
+    try std.testing.expectEqual(@as(?f32, null), overrides.get("crt-lottes", "u_hard_scan"));
+
+    overrides.set("crt-lottes", "u_hard_scan", -6.5);
+    overrides.set("crt-lottes", "u_mask_dark", 0.7);
+    overrides.set("crt-glow", "u_bloom", 0.45);
+    // Updating an existing uniform overwrites in place rather than duplicating.
+    overrides.set("crt-lottes", "u_hard_scan", -5.0);
+    // "none" and non-finite values are ignored.
+    overrides.set("none", "u_foo", 1.0);
+    overrides.set("crt-lottes", "u_nan", std.math.nan(f32));
+
+    try std.testing.expectApproxEqAbs(@as(f32, -5.0), overrides.get("crt-lottes", "u_hard_scan").?, 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.7), overrides.get("crt-lottes", "u_mask_dark").?, 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.45), overrides.get("crt-glow", "u_bloom").?, 1e-5);
+    try std.testing.expectEqual(@as(?f32, null), overrides.get("crt-lottes", "u_nan"));
+
+    try settings.writeShaderOverrides(io, allocator, temp.dir, &overrides);
+    const loaded = try settings.readShaderOverrides(io, allocator, temp.dir);
+    try std.testing.expectApproxEqAbs(@as(f32, -5.0), loaded.get("crt-lottes", "u_hard_scan").?, 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.7), loaded.get("crt-lottes", "u_mask_dark").?, 1e-5);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.45), loaded.get("crt-glow", "u_bloom").?, 1e-5);
+
+    // Clearing one shader (R reset) leaves other shaders intact and persists cleanly.
+    var cleared = loaded;
+    cleared.clearShader("crt-lottes");
+    try std.testing.expectEqual(@as(?f32, null), cleared.get("crt-lottes", "u_hard_scan"));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.45), cleared.get("crt-glow", "u_bloom").?, 1e-5);
+    try settings.writeShaderOverrides(io, allocator, temp.dir, &cleared);
+    const reloaded = try settings.readShaderOverrides(io, allocator, temp.dir);
+    try std.testing.expectEqual(@as(?f32, null), reloaded.get("crt-lottes", "u_hard_scan"));
+    try std.testing.expectApproxEqAbs(@as(f32, 0.45), reloaded.get("crt-glow", "u_bloom").?, 1e-5);
+
+    // Unsupported schema and malformed ZON are refused.
+    try temp.dir.writeFile(io, .{
+        .sub_path = settings.shader_overrides_filename,
+        .data = ".{ .schema = \"opensuiko-shader-overrides/99\", .shaders = .{} }",
+    });
+    try std.testing.expectError(error.UnsupportedShaderOverrides, settings.readShaderOverrides(io, allocator, temp.dir));
+    try temp.dir.writeFile(io, .{ .sub_path = settings.shader_overrides_filename, .data = ".{" });
+    try std.testing.expectError(error.ParseZon, settings.readShaderOverrides(io, allocator, temp.dir));
+}

@@ -126,9 +126,14 @@ pub const Packet = struct {
         if (!equal(&roster.sha(&ordered), "de0602513f9a6362d0274980c6e98735a71a16d99e170f9704e5a8b55f3f3c5e")) return error.S2ColdBagMismatch;
     }
     pub fn bind(p: *const Packet, identities: *const roster.Packet, catalogue: *const items.Packet) !void {
+        return p.bindInner(identities, catalogue, false);
+    }
+    fn bindInner(p: *const Packet, identities: *const roster.Packet, catalogue: *const items.Packet, allow_modified: bool) !void {
         if (p.name_copy) |copy| try copy.bind(identities);
         const dogu = catalogue.banks[0].source;
-        if (!equal(p.executable_sha256, identities.executable_sha256) or !equal(p.executable_sha256, catalogue.executable_sha256) or !equal(dogu.sha256, p.source[2].sha256) or dogu.lba != p.source[2].lba) return error.S2ColdCatalogueMismatch;
+        if (!allow_modified) {
+            if (!equal(p.executable_sha256, identities.executable_sha256) or !equal(p.executable_sha256, catalogue.executable_sha256) or !equal(dogu.sha256, p.source[2].sha256) or dogu.lba != p.source[2].lba) return error.S2ColdCatalogueMismatch;
+        }
         for (p.actors) |r| {
             const role = identities.bank(.active, r.cid); // named registration, NOT the initial party
             if ((role != null) != (p.actor(r.cid) != null)) return error.S2ColdIdentityMismatch;
@@ -162,17 +167,20 @@ pub const Packet = struct {
     }
 };
 pub fn load(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet) !zon.Parsed(Packet) {
-    return loadInner(a, bytes, expected, seed, identities, cat, false);
+    return loadInner(a, bytes, expected, seed, identities, cat, false, false);
 }
 pub fn loadRegional(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet) !zon.Parsed(Packet) {
-    return loadInner(a, bytes, expected, seed, identities, cat, true);
+    return loadInner(a, bytes, expected, seed, identities, cat, true, false);
 }
-fn loadInner(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet, regional: bool) !zon.Parsed(Packet) {
-    if (bytes.len > max_bytes or !equal(&roster.sha(bytes), expected)) return error.InvalidS2InitialPartyHash;
+pub fn loadModified(a: std.mem.Allocator, bytes: []const u8, identities: *const roster.Packet, cat: *const items.Packet) !zon.Parsed(Packet) {
+    return loadInner(a, bytes, "", "", identities, cat, true, true);
+}
+fn loadInner(a: std.mem.Allocator, bytes: []const u8, expected: []const u8, seed: []const u8, identities: *const roster.Packet, cat: *const items.Packet, regional: bool, allow_modified: bool) !zon.Parsed(Packet) {
+    if (bytes.len > max_bytes or (!allow_modified and !equal(&roster.sha(bytes), expected))) return error.InvalidS2InitialPartyHash;
     const r = try zon.parseWire(Packet, a, bytes, .{});
     errdefer r.deinit();
-    if (!equal(r.value.shared_seed_sha256, seed)) return error.S2SharedHeroMismatch;
+    if (!allow_modified and !equal(r.value.shared_seed_sha256, seed)) return error.S2SharedHeroMismatch;
     if (regional) try r.value.verifySourceRegional() else try r.value.verifySource();
-    try r.value.bind(identities, cat);
+    try r.value.bindInner(identities, cat, allow_modified);
     return r;
 }

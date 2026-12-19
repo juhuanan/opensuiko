@@ -326,7 +326,8 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
             return err;
         };
     }
-    var bundle = try journey_content.Bundle.loadNative(allocator, init.io, directory, diagnostic);
+    const load_opts: journey_content.LoadOptions = .{ .allow_modified = allow_modified };
+    var bundle = try journey_content.Bundle.loadWithOptions(allocator, init.io, directory, diagnostic, load_opts);
     errdefer bundle.deinit();
     const is_s2 = bundle.data.isSuikoden2();
     var s2_opening_media = false;
@@ -341,9 +342,9 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
         if (check_journey_files) {
             try validateAudio(allocator, init.io, directory, diagnostic);
             if (!pc_profile) {
-                try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+                try journey_content.checkMoviesWithOptions(allocator, init.io, directory, diagnostic, load_opts);
             } else if (directory.access(init.io, "video/movies.zon", .{})) |_| {
-                try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+                try journey_content.checkMoviesWithOptions(allocator, init.io, directory, diagnostic, load_opts);
             } else |err| switch (err) {
                 error.FileNotFound => {},
                 else => {
@@ -358,7 +359,7 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
                 diagnostic.* = .{ .path = journey_content.s2_startup_logo_path, .cause = error.PreviewCannotLoadRetailStartupLogo };
                 return error.PreviewCannotLoadRetailStartupLogo;
             }
-            try journey_content.checkS2StartupLogo(allocator, init.io, directory, diagnostic);
+            try journey_content.checkS2StartupLogoWithOptions(allocator, init.io, directory, diagnostic, load_opts);
             s2_startup_logo = true;
         } else |err| switch (err) {
             error.FileNotFound => {},
@@ -372,7 +373,7 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
                 diagnostic.* = .{ .path = journey_content.s2_opening_movie_path, .cause = error.PreviewCannotLoadRetailOpeningMovie };
                 return error.PreviewCannotLoadRetailOpeningMovie;
             }
-            try journey_content.checkS2OpeningMovie(allocator, init.io, directory, diagnostic);
+            try journey_content.checkS2OpeningMovieWithOptions(allocator, init.io, directory, diagnostic, load_opts);
             s2_opening_media = true;
         } else |err| switch (err) {
             error.FileNotFound => {},
@@ -383,7 +384,7 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
         }
         if (check_journey_files) {
             if (directory.access(init.io, "video/movies.zon", .{})) |_| {
-                try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+                try journey_content.checkMoviesWithOptions(allocator, init.io, directory, diagnostic, load_opts);
             } else |err| switch (err) {
                 error.FileNotFound => {},
                 else => {
@@ -391,10 +392,10 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
                     return err;
                 },
             }
-            try validateOptionalS2Audio(allocator, init.io, directory, diagnostic);
+            try validateOptionalS2Audio(allocator, init.io, directory, diagnostic, allow_modified);
         }
     }
-    const seed = loadSeedForJourney(allocator, init.io, directory, bundle.package, bundle.data) catch |err| {
+    const seed = loadSeedForJourneyWithOptions(allocator, init.io, directory, bundle.package, bundle.data, allow_modified) catch |err| {
         diagnostic.* = .{ .path = new_game.Config.path, .cause = err };
         return err;
     };
@@ -452,22 +453,28 @@ pub fn loadSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir,
 }
 
 pub fn loadSeedForJourney(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, data: journey.Data) !new_game.Parsed {
+    return loadSeedForJourneyWithOptions(allocator, io, directory, package, data, false);
+}
+
+pub fn loadSeedForJourneyWithOptions(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, data: journey.Data, allow_modified: bool) !new_game.Parsed {
     const bytes = try directory.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes));
     defer allocator.free(bytes);
     if (data.isSuikoden2()) {
-        try new_game.verifyCanonicalFor(bytes, data.new_game_sha256 orelse return error.CanonicalSeedMismatch);
+        if (!allow_modified) {
+            try new_game.verifyCanonicalFor(bytes, data.new_game_sha256 orelse return error.CanonicalSeedMismatch);
+        }
         return new_game.load(allocator, bytes, package);
     } else {
         const parsed = try new_game.load(allocator, bytes, package);
         errdefer parsed.deinit();
-        if (!parsed.value.isPcProfile()) {
+        if (!allow_modified and !parsed.value.isPcProfile()) {
             try new_game.verifyCanonical(bytes);
         }
         return parsed;
     }
 }
 
-fn validateOptionalS2Audio(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *journey_content.Diagnostic) !void {
+fn validateOptionalS2Audio(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *journey_content.Diagnostic, allow_modified: bool) !void {
     if (audio_route.readNativeManifest(directory, io, allocator, audio_route.battle_manifest_path, 4096)) |raw| {
         defer allocator.free(raw);
         const parsed = audio_route.loadBattle(allocator, raw) catch |err| {
@@ -478,14 +485,21 @@ fn validateOptionalS2Audio(allocator: std.mem.Allocator, io: std.Io, directory: 
         for (parsed.value.tracks) |track| {
             const rel = try std.fs.path.join(allocator, &.{ "audio", track.path });
             defer allocator.free(rel);
-            const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024)) catch |err| {
-                diagnostic.* = .{ .path = rel, .cause = err };
-                return err;
-            };
-            defer allocator.free(wave_bytes);
-            if (!track.matches(wave_bytes)) {
-                diagnostic.* = .{ .path = rel, .cause = error.BattleAudioResourceMismatch };
-                return error.BattleAudioResourceMismatch;
+            if (allow_modified) {
+                directory.access(io, rel, .{}) catch |err| {
+                    diagnostic.* = .{ .path = rel, .cause = err };
+                    return err;
+                };
+            } else {
+                const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024)) catch |err| {
+                    diagnostic.* = .{ .path = rel, .cause = err };
+                    return err;
+                };
+                defer allocator.free(wave_bytes);
+                if (!track.matches(wave_bytes)) {
+                    diagnostic.* = .{ .path = rel, .cause = error.BattleAudioResourceMismatch };
+                    return error.BattleAudioResourceMismatch;
+                }
             }
         }
     } else |err| switch (err) {
@@ -506,14 +520,21 @@ fn validateOptionalS2Audio(allocator: std.mem.Allocator, io: std.Io, directory: 
         const track = parsed.value.track();
         const rel = try std.fs.path.join(allocator, &.{ "audio", track.path });
         defer allocator.free(rel);
-        const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024)) catch |err| {
-            diagnostic.* = .{ .path = rel, .cause = err };
-            return err;
-        };
-        defer allocator.free(wave_bytes);
-        if (!track.matches(wave_bytes)) {
-            diagnostic.* = .{ .path = rel, .cause = error.BattleAudioResourceMismatch };
-            return error.BattleAudioResourceMismatch;
+        if (allow_modified) {
+            directory.access(io, rel, .{}) catch |err| {
+                diagnostic.* = .{ .path = rel, .cause = err };
+                return err;
+            };
+        } else {
+            const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024)) catch |err| {
+                diagnostic.* = .{ .path = rel, .cause = err };
+                return err;
+            };
+            defer allocator.free(wave_bytes);
+            if (!track.matches(wave_bytes)) {
+                diagnostic.* = .{ .path = rel, .cause = error.BattleAudioResourceMismatch };
+                return error.BattleAudioResourceMismatch;
+            }
         }
     } else |err| switch (err) {
         error.FileNotFound => {},
@@ -533,14 +554,21 @@ fn validateOptionalS2Audio(allocator: std.mem.Allocator, io: std.Io, directory: 
         for (parsed.value.cues) |cue| {
             const rel = try std.fs.path.join(allocator, &.{ "audio/sfx", cue.path });
             defer allocator.free(rel);
-            const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, cue.frames) * 4 + 1024)) catch |err| {
-                diagnostic.* = .{ .path = rel, .cause = err };
-                return err;
-            };
-            defer allocator.free(wave_bytes);
-            if (!cue.matches(wave_bytes)) {
-                diagnostic.* = .{ .path = rel, .cause = error.BattleSoundResourceMismatch };
-                return error.BattleSoundResourceMismatch;
+            if (allow_modified) {
+                directory.access(io, rel, .{}) catch |err| {
+                    diagnostic.* = .{ .path = rel, .cause = err };
+                    return err;
+                };
+            } else {
+                const wave_bytes = directory.readFileAlloc(io, rel, allocator, .limited(@as(usize, cue.frames) * 4 + 1024)) catch |err| {
+                    diagnostic.* = .{ .path = rel, .cause = err };
+                    return err;
+                };
+                defer allocator.free(wave_bytes);
+                if (!cue.matches(wave_bytes)) {
+                    diagnostic.* = .{ .path = rel, .cause = error.BattleSoundResourceMismatch };
+                    return error.BattleSoundResourceMismatch;
+                }
             }
         }
     } else |err| switch (err) {

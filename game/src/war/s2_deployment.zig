@@ -344,6 +344,10 @@ pub const Packet = struct {
             return error.S2WarContentMismatch;
     }
 
+    pub fn validateModified(p: *const Packet) !void {
+        try p.checkSourcesInner(true);
+    }
+
     /// Format fixed byte arrays as arrays (not opaque strings) for strict ZON
     /// round-trips. The caller decides whether to install the returned bytes.
     pub fn encode(p: *const Packet, allocator: std.mem.Allocator) ![]u8 {

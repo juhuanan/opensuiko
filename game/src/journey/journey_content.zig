@@ -40,7 +40,15 @@ pub const Diagnostic = struct {
     }
 };
 
+pub const LoadOptions = struct {
+    allow_modified: bool = false,
+};
+
 pub fn checkMovies(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !void {
+    return checkMoviesWithOptions(allocator, io, directory, diagnostic, .{});
+}
+
+pub fn checkMoviesWithOptions(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, options: LoadOptions) !void {
     const path = "video/movies.zon";
     const Movie = struct {
         id: title.MovieStage,
@@ -65,8 +73,12 @@ pub fn checkMovies(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.D
         }) |resource| {
             const expected_path, const declared_path, const expected_hash = resource;
             if (!std.mem.eql(u8, expected_path, declared_path)) return diagnostic.record(path, error.InvalidMoviePath);
-            const actual = @import("journey_manifest").hashFile(directory, io, expected_path) catch |err| return diagnostic.record(expected_path, err);
-            if (!std.mem.eql(u8, &actual, expected_hash)) return diagnostic.record(expected_path, error.MovieHashMismatch);
+            if (!options.allow_modified) {
+                const actual = @import("journey_manifest").hashFile(directory, io, expected_path) catch |err| return diagnostic.record(expected_path, err);
+                if (!std.mem.eql(u8, &actual, expected_hash)) return diagnostic.record(expected_path, error.MovieHashMismatch);
+            } else {
+                directory.access(io, expected_path, .{}) catch |err| return diagnostic.record(expected_path, err);
+            }
         }
     }
 }
@@ -74,6 +86,10 @@ pub fn checkMovies(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.D
 pub const s2_opening_movie_path = "video/s2-opening-source.zon";
 
 pub fn checkS2OpeningMovie(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !void {
+    return checkS2OpeningMovieWithOptions(allocator, io, directory, diagnostic, .{});
+}
+
+pub fn checkS2OpeningMovieWithOptions(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, options: LoadOptions) !void {
     const Manifest = struct {
         schema: []const u8,
         selector: u8,
@@ -98,10 +114,11 @@ pub fn checkS2OpeningMovie(allocator: std.mem.Allocator, io: std.Io, directory: 
     const manifest = zon_load.parseFromSlice(Manifest, allocator, bytes, .{}) catch |err| return diagnostic.record(path, err);
     defer manifest.deinit();
     const v = manifest.value;
-    if (!std.mem.eql(u8, v.schema, "suikoden2-opening-movie/1") or v.selector != 10 or v.lba != 179959 or
-        v.raw_sectors != 23820 or !std.mem.eql(u8, v.raw_sha256, "14dfd9e0d418179d66c65b6401155126a339c392ecb5d5b841f22a078a820aaa") or
-        v.native_stop_marker != 2377 or v.codec_frames != 2382 or v.fps != 15 or v.width != 320 or v.height != 224 or
-        v.sample_rate_hz != 37800 or v.pcm_sample_frames != 5965344)
+    if (!std.mem.eql(u8, v.schema, "suikoden2-opening-movie/1") or
+        (!options.allow_modified and (v.selector != 10 or v.lba != 179959 or
+            v.raw_sectors != 23820 or !std.mem.eql(u8, v.raw_sha256, "14dfd9e0d418179d66c65b6401155126a339c392ecb5d5b841f22a078a820aaa") or
+            v.native_stop_marker != 2377 or v.codec_frames != 2382 or v.fps != 15 or v.width != 320 or v.height != 224 or
+            v.sample_rate_hz != 37800 or v.pcm_sample_frames != 5965344)))
         return diagnostic.record(path, error.InvalidMovieManifest);
     inline for (.{
         .{ "video/s2-opening.sjv", v.video_path, v.video_sha256 },
@@ -109,8 +126,12 @@ pub fn checkS2OpeningMovie(allocator: std.mem.Allocator, io: std.Io, directory: 
     }) |resource| {
         const expected_path, const declared_path, const expected_hash = resource;
         if (!std.mem.eql(u8, expected_path, declared_path)) return diagnostic.record(path, error.InvalidMoviePath);
-        const actual = @import("journey_manifest").hashFile(directory, io, expected_path) catch |err| return diagnostic.record(expected_path, err);
-        if (!std.mem.eql(u8, &actual, expected_hash)) return diagnostic.record(expected_path, error.MovieHashMismatch);
+        if (!options.allow_modified) {
+            const actual = @import("journey_manifest").hashFile(directory, io, expected_path) catch |err| return diagnostic.record(expected_path, err);
+            if (!std.mem.eql(u8, &actual, expected_hash)) return diagnostic.record(expected_path, error.MovieHashMismatch);
+        } else {
+            directory.access(io, expected_path, .{}) catch |err| return diagnostic.record(expected_path, err);
+        }
     }
 }
 
@@ -121,6 +142,10 @@ pub const s2_logo_height = 240;
 pub const s2_logo_plane_bytes = s2_logo_width * s2_logo_height * 2;
 
 pub fn checkS2StartupLogo(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !void {
+    return checkS2StartupLogoWithOptions(allocator, io, directory, diagnostic, .{});
+}
+
+pub fn checkS2StartupLogoWithOptions(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, options: LoadOptions) !void {
     const Manifest = struct {
         schema: []const u8,
         width: u16,
@@ -141,8 +166,10 @@ pub fn checkS2StartupLogo(allocator: std.mem.Allocator, io: std.Io, directory: s
     defer file.close(io);
     const len = file.length(io) catch |err| return diagnostic.record(s2_logo_plane_path, err);
     if (len != s2_logo_plane_bytes) return diagnostic.record(s2_logo_plane_path, error.InvalidS2StartupLogoPlane);
-    const actual = @import("journey_manifest").hashFile(directory, io, s2_logo_plane_path) catch |err| return diagnostic.record(s2_logo_plane_path, err);
-    if (!std.mem.eql(u8, &actual, v.plane_sha256)) return diagnostic.record(s2_logo_plane_path, error.S2StartupLogoHashMismatch);
+    if (!options.allow_modified) {
+        const actual = @import("journey_manifest").hashFile(directory, io, s2_logo_plane_path) catch |err| return diagnostic.record(s2_logo_plane_path, err);
+        if (!std.mem.eql(u8, &actual, v.plane_sha256)) return diagnostic.record(s2_logo_plane_path, error.S2StartupLogoHashMismatch);
+    }
 }
 
 fn expand5(v: u5) u8 {
@@ -205,11 +232,15 @@ pub const Bundle = struct {
     region_bgm: ?audio_route.RegionBgmContent = null,
 
     pub fn load(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !Bundle {
-        return loadWithFormat(backing, io, directory, diagnostic, .native_only);
+        return loadWithFormat(backing, io, directory, diagnostic, .native_only, .{});
     }
 
     pub fn loadNative(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !Bundle {
-        return loadWithFormat(backing, io, directory, diagnostic, .native_only);
+        return loadWithFormat(backing, io, directory, diagnostic, .native_only, .{});
+    }
+
+    pub fn loadWithOptions(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, options: LoadOptions) !Bundle {
+        return loadWithFormat(backing, io, directory, diagnostic, .native_only, options);
     }
 
     fn readAudioManifest(
@@ -232,6 +263,7 @@ pub const Bundle = struct {
         combat_value: battle.Content,
         diagnostic: *Diagnostic,
         comptime format: ArtifactFormat,
+        allow_modified: bool,
     ) !void {
         if (combat_value.required_sound_cues.len == 0) return;
         const sound_path = audio_route.SoundContent.manifest_path;
@@ -241,9 +273,13 @@ pub const Bundle = struct {
             const index = sounds.value.cueIndex(id) orelse return diagnostic.record(sound_path, error.MissingBattleSoundCue);
             const cue = sounds.value.cues[index];
             const path = try std.fs.path.join(content_allocator, &.{ "audio/sfx", cue.path });
-            const wave = try read(backing, io, directory, path, @as(usize, cue.frames) * 4 + 44, diagnostic);
-            defer backing.free(wave);
-            if (!cue.matches(wave)) return diagnostic.record(path, error.BattleSoundResourceMismatch);
+            if (allow_modified) {
+                directory.access(io, path, .{}) catch |err| return diagnostic.record(path, err);
+            } else {
+                const wave = try read(backing, io, directory, path, @as(usize, cue.frames) * 4 + 44, diagnostic);
+                defer backing.free(wave);
+                if (!cue.matches(wave)) return diagnostic.record(path, error.BattleSoundResourceMismatch);
+            }
         }
     }
 
@@ -262,6 +298,7 @@ pub const Bundle = struct {
         ui_path: []const u8,
         diagnostic: *Diagnostic,
         comptime format: ArtifactFormat,
+        allow_modified: bool,
     ) !void {
         if (rooms.opening_route) |route| for (route.initial_party) |id| {
             if (combat_value.partyProfile(id) == null)
@@ -287,9 +324,13 @@ pub const Bundle = struct {
                     has_wheel_audio = packet.value.get(.wheel) != null;
                     for (packet.value.tracks) |track| {
                         const path = try std.fs.path.join(content_allocator, &.{ "audio", track.path });
-                        const wave = try read(backing, io, directory, path, @as(usize, track.frames) * 4 + 44, diagnostic);
-                        defer backing.free(wave);
-                        if (!track.matches(wave)) return diagnostic.record(path, error.FieldAudioResourceMismatch);
+                        if (allow_modified) {
+                            directory.access(io, path, .{}) catch |err| return diagnostic.record(path, err);
+                        } else {
+                            const wave = try read(backing, io, directory, path, @as(usize, track.frames) * 4 + 44, diagnostic);
+                            defer backing.free(wave);
+                            if (!track.matches(wave)) return diagnostic.record(path, error.FieldAudioResourceMismatch);
+                        }
                     }
                     field_audio_checked = true;
                 }
@@ -364,6 +405,7 @@ pub const Bundle = struct {
         needs_dice_model: bool,
         diagnostic: *Diagnostic,
         comptime format: ArtifactFormat,
+        allow_modified: bool,
     ) !?*const dice_presentation.Packet {
         if (!needs_dice_model) return null;
         const dice_file = try readOptionalArtifact(content_allocator, io, directory, "dice/presentation", 128 * 1024, diagnostic, format);
@@ -387,18 +429,26 @@ pub const Bundle = struct {
             const bank: u8 = if (id == audio_route.SoundContent.dice_landing) 2 else 0;
             if (cue.bank != bank) return diagnostic.record(sound_path, error.InvalidDiceSoundBank);
             const cue_path = try std.fs.path.join(content_allocator, &.{ "audio/sfx", cue.path });
-            const cue_wave = try read(backing, io, directory, cue_path, @as(usize, cue.frames) * 4 + 44, diagnostic);
-            defer backing.free(cue_wave);
-            if (!cue.matches(cue_wave)) return diagnostic.record(cue_path, error.DiceAudioResourceMismatch);
+            if (allow_modified) {
+                directory.access(io, cue_path, .{}) catch |err| return diagnostic.record(cue_path, err);
+            } else {
+                const cue_wave = try read(backing, io, directory, cue_path, @as(usize, cue.frames) * 4 + 44, diagnostic);
+                defer backing.free(cue_wave);
+                if (!cue.matches(cue_wave)) return diagnostic.record(cue_path, error.DiceAudioResourceMismatch);
+            }
         }
         const dice_audio_path = audio_route.DiceContent.manifest_path;
         const audio_bytes = readAudioManifest(format, directory, io, content_allocator, dice_audio_path, 4096) catch |err| return diagnostic.record(dice_audio_path, err);
         const audio_packet = audio_route.loadDice(content_allocator, audio_bytes) catch |err| return diagnostic.record(audio_route.DiceContent.manifest_path, err);
         for (audio_packet.value.tracks) |track| {
             const audio_path = try std.fs.path.join(content_allocator, &.{ "audio", track.path });
-            const wave = try read(backing, io, directory, audio_path, @as(usize, track.frames) * 4 + 44, diagnostic);
-            defer backing.free(wave);
-            if (!track.matches(wave)) return diagnostic.record(audio_path, error.DiceAudioResourceMismatch);
+            if (allow_modified) {
+                directory.access(io, audio_path, .{}) catch |err| return diagnostic.record(audio_path, err);
+            } else {
+                const wave = try read(backing, io, directory, audio_path, @as(usize, track.frames) * 4 + 44, diagnostic);
+                defer backing.free(wave);
+                if (!track.matches(wave)) return diagnostic.record(audio_path, error.DiceAudioResourceMismatch);
+            }
         }
         const parsed = dice_presentation.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err);
         const model_packet = try content_allocator.create(dice_presentation.Packet);
@@ -414,6 +464,7 @@ pub const Bundle = struct {
         package_value: field.Package,
         diagnostic: *Diagnostic,
         comptime format: ArtifactFormat,
+        allow_modified: bool,
     ) !struct { crossing_art: ?*world_view.Data = null, boat_data: ?*journey.travel.BoatData = null } {
         if (package_value.roomIndex(journey.travel.source.world_room) == null) return .{};
         try journey.travel.validatePackage(package_value);
@@ -422,10 +473,12 @@ pub const Bundle = struct {
         if (!parsed.value.isCrossing()) return diagnostic.record(file.path, error.InvalidWorldArt);
         const png = try read(backing, io, directory, parsed.value.atlas, 4 * 1024 * 1024, diagnostic);
         defer backing.free(png);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
-        const hex = std.fmt.bytesToHex(digest, .lower);
-        if (!std.mem.eql(u8, &hex, parsed.value.atlas_sha256.?)) return diagnostic.record(parsed.value.atlas, error.CrossingArtMismatch);
+        if (!allow_modified) {
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
+            const hex = std.fmt.bytesToHex(digest, .lower);
+            if (!std.mem.eql(u8, &hex, parsed.value.atlas_sha256.?)) return diagnostic.record(parsed.value.atlas, error.CrossingArtMismatch);
+        }
         const crossing_art = try content_allocator.create(world_view.Data);
         crossing_art.* = parsed.value;
         const water = try journey.travel.loadBoatData(content_allocator, journey.travel.boat_zon);
@@ -443,6 +496,7 @@ pub const Bundle = struct {
         ui_path: []const u8,
         diagnostic: *Diagnostic,
         comptime format: ArtifactFormat,
+        allow_modified: bool,
     ) !?duel_presentation.Packet {
         const file = (try readOptionalArtifact(content_allocator, io, directory, "duel/presentation", 2 * 1024 * 1024, diagnostic, format)) orelse return null;
         const parsed = zon_load.parseWire(duel_presentation.Packet, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err);
@@ -469,14 +523,16 @@ pub const Bundle = struct {
         };
         const png = try read(backing, io, directory, duel_presentation.atlas_path, 16 * 1024 * 1024, diagnostic);
         defer backing.free(png);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
-        const hex = std.fmt.bytesToHex(digest, .lower);
-        if (!std.mem.eql(u8, &hex, value.atlas_sha256)) return diagnostic.record(duel_presentation.atlas_path, error.DuelAtlasMismatch);
+        if (!allow_modified) {
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
+            const hex = std.fmt.bytesToHex(digest, .lower);
+            if (!std.mem.eql(u8, &hex, value.atlas_sha256)) return diagnostic.record(duel_presentation.atlas_path, error.DuelAtlasMismatch);
+        }
         return value;
     }
 
-    fn loadWithFormat(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, comptime format: ArtifactFormat) !Bundle {
+    fn loadWithFormat(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, comptime format: ArtifactFormat, options: LoadOptions) !Bundle {
         diagnostic.* = .{};
         // Keep allocator handles stable even when the returned bundle moves.
         const arena = try backing.create(std.heap.ArenaAllocator);
@@ -516,7 +572,7 @@ pub const Bundle = struct {
         else
             (field.items.load(content_allocator, field.items.zon) catch |err| return diagnostic.record("embedded items.zon", err));
         const s2_origin: S2OriginEvidence = if (data.value.isSuikoden2())
-            try readS2Origin(backing, io, directory, journey_file.bytes, data.value.new_game_sha256, diagnostic)
+            try readS2Origin(backing, content_allocator, io, directory, journey_file.bytes, data.value.new_game_sha256, diagnostic, options.allow_modified)
         else
             .{};
         // Retain the old S1 ledger/embedding path for S1 and for older or
@@ -562,7 +618,7 @@ pub const Bundle = struct {
             unite_actors = try content_allocator.create(battle.actor_host.Bundle);
             unite_actors.?.* = parsed.value;
         }
-        try validateRequiredBattleSounds(backing, content_allocator, io, directory, combat.value, diagnostic, format);
+        try validateRequiredBattleSounds(backing, content_allocator, io, directory, combat.value, diagnostic, format, options.allow_modified);
         const event_file: ?Artifact = if (full_campaign)
             try readArtifact(backing, io, directory, "battle/field_events", BattleRooms.max_bytes, diagnostic, format)
         else
@@ -572,7 +628,7 @@ pub const Bundle = struct {
             const rooms = BattleRooms.openWithScratch(content_allocator, backing, file.bytes, package.value) catch |err| return diagnostic.record(file.path, err);
             var locale_path: []const u8 = undefined;
             field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui, &locale_path) catch |err| return diagnostic.record(locale_path, err);
-            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, data.value, combat.value, shared_items, ui, ui_path, diagnostic, format);
+            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, data.value, combat.value, shared_items, ui, ui_path, diagnostic, format, options.allow_modified);
             break :rooms rooms;
         } else null;
         var dice_host: ?*optional_games.Host = null;
@@ -599,9 +655,9 @@ pub const Bundle = struct {
                 }
             };
         }
-        const dice_model = try loadDicePresentation(backing, content_allocator, io, directory, needs_dice_model, diagnostic, format);
-        const crossing = try loadCrossingTravel(backing, content_allocator, io, directory, package.value, diagnostic, format);
-        const duel_art = try loadDuelPresentation(backing, content_allocator, io, directory, ui, ui_path, diagnostic, format);
+        const dice_model = try loadDicePresentation(backing, content_allocator, io, directory, needs_dice_model, diagnostic, format, options.allow_modified);
+        const crossing = try loadCrossingTravel(backing, content_allocator, io, directory, package.value, diagnostic, format, options.allow_modified);
+        const duel_art = try loadDuelPresentation(backing, content_allocator, io, directory, ui, ui_path, diagnostic, format, options.allow_modified);
         if (room_battles) |bindings| for (bindings.bindings) |binding| {
             for (binding.content.programs) |program| for (program.commands) |command| {
                 if (command.facility == .music_player and (region_bgm == null or region_bgm.?.jukebox.len == 0))
@@ -648,20 +704,22 @@ pub const Bundle = struct {
             const bytes = readRaw(content_allocator, io, directory, art.path, 2 * 1024 * 1024) catch |e| return diagnostic.record(art.path, e);
             break :asset s2_event_runtime.EffectAsset.bind(mat, bytes) catch |e| return diagnostic.record(art.path, e);
         } else null;
-        const disc = if (s2_origin.war_stamp != null or s2_origin.duel_stamp != null or s2_origin.item_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null)
-            try readS2ProgramDisc(backing, io, directory, diagnostic, format, if (s2_origin.war_stamp != null) error.S2WarDiscSourceMismatch else if (s2_origin.duel_stamp != null) error.S2DuelDiscSourceMismatch else if (s2_origin.item_stamp != null) error.S2ItemDiscSourceMismatch else if (s2_origin.roster_stamp != null) error.S2RosterDiscMismatch else error.S2RouteDiscMismatch, s2_origin.regional_items)
+        const disc = if (!options.allow_modified and (s2_origin.war_stamp != null or s2_origin.duel_stamp != null or s2_origin.item_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null))
+            try readS2ProgramDisc(backing, io, directory, diagnostic, format, if (s2_origin.war_stamp != null) error.S2WarDiscSourceMismatch else if (s2_origin.duel_stamp != null) error.S2DuelDiscSourceMismatch else if (s2_origin.item_stamp != null) error.S2ItemDiscSourceMismatch else if (s2_origin.roster_stamp != null) error.S2RosterDiscSourceMismatch else error.S2RouteDiscMismatch, s2_origin.regional_items)
+        else if (options.allow_modified and (s2_origin.war_stamp != null or s2_origin.duel_stamp != null or s2_origin.item_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null))
+            readS2ProgramDisc(backing, io, directory, diagnostic, format, error.S2RouteDiscMismatch, true) catch @as([64]u8, @splat('0'))
         else
             null;
         const s2_war_plans = if (s2_origin.war_stamp) |stamp|
-            try loadS2WarPlans(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items)
+            try loadS2WarPlans(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items, options.allow_modified)
         else
             null;
         const s2_duel_programs = if (s2_origin.duel_stamp) |stamp|
-            try loadS2DuelPrograms(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items)
+            try loadS2DuelPrograms(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items, options.allow_modified)
         else
             null;
         const native_items = if (s2_origin.item_stamp) |stamp|
-            try loadS2ItemCatalogue(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items)
+            try loadS2ItemCatalogue(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?, s2_origin.regional_items, options.allow_modified)
         else
             null;
         const scene_source: ?Artifact = if (s2_origin.merchant_stamp != null or s2_origin.roster_stamp != null or s2_origin.route_stamp != null)
@@ -674,7 +732,9 @@ pub const Bundle = struct {
             const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2MerchantsRequireNativeField);
             const file = try readArtifact(backing, io, directory, "services/s2_merchants", merchants.max_bytes, diagnostic, format);
             defer backing.free(file.bytes);
-            const p = (if (s2_origin.regional_items)
+            const p = (if (options.allow_modified)
+                merchants.loadModified(content_allocator, backing, file.bytes, scene_source.?.bytes, ev, item_catalogue)
+            else if (s2_origin.regional_items)
                 merchants.loadRegional(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, item_catalogue)
             else
                 merchants.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, item_catalogue)) catch |err| return diagnostic.record(file.path, err);
@@ -686,7 +746,9 @@ pub const Bundle = struct {
             const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2RosterRequiresNativeField);
             const data_file = try readArtifact(backing, io, directory, "s2_roster", roster_sources.max_bytes, diagnostic, format);
             defer backing.free(data_file.bytes);
-            const p = (if (s2_origin.regional_items)
+            const p = (if (options.allow_modified)
+                roster_sources.loadModified(content_allocator, backing, data_file.bytes, scene_source.?.bytes, ev)
+            else if (s2_origin.regional_items)
                 roster_sources.loadRegional(content_allocator, backing, data_file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev)
             else
                 roster_sources.load(content_allocator, backing, data_file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev)) catch |err| return diagnostic.record(data_file.path, err);
@@ -697,19 +759,28 @@ pub const Bundle = struct {
         const initial_party = if (s2_origin.initial_party_stamp) |stamp| blk: {
             const file = try readArtifact(backing, io, directory, start_party.path, start_party.max_bytes, diagnostic, format);
             defer backing.free(file.bytes);
-            const seed_hash = data.value.new_game_sha256 orelse return diagnostic.record(file.path, error.S2SharedHeroMismatch);
-            const p = (if (s2_origin.regional_items)
-                start_party.loadRegional(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?)
-            else
-                start_party.load(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?)) catch |err| return diagnostic.record(file.path, err);
+            const p = (if (options.allow_modified)
+                start_party.loadModified(content_allocator, file.bytes, native_roster.?, native_items.?)
+            else if (s2_origin.regional_items) blk_r: {
+                const seed_hash = data.value.new_game_sha256 orelse return diagnostic.record(file.path, error.S2SharedHeroMismatch);
+                break :blk_r start_party.loadRegional(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?);
+            } else blk_s: {
+                const seed_hash = data.value.new_game_sha256 orelse return diagnostic.record(file.path, error.S2SharedHeroMismatch);
+                break :blk_s start_party.load(content_allocator, file.bytes, &stamp, seed_hash, native_roster.?, native_items.?);
+            }) catch |err| return diagnostic.record(file.path, err);
             // Use the same schema/geometry gate as Boot. Preserve the native
             // bag and gear alongside it, never create an S1 inventory stack.
             const raw = try readArtifact(backing, io, directory, "new_game", new_game.Config.max_bytes, diagnostic, format);
             defer backing.free(raw.bytes);
-            new_game.verifyCanonicalFor(raw.bytes, seed_hash) catch |err| return diagnostic.record(raw.path, err);
+            if (!options.allow_modified) {
+                const seed_hash = data.value.new_game_sha256 orelse return diagnostic.record(file.path, error.S2SharedHeroMismatch);
+                new_game.verifyCanonicalFor(raw.bytes, seed_hash) catch |err| return diagnostic.record(raw.path, err);
+            }
             const shared = new_game.load(backing, raw.bytes, package.value) catch |err| return diagnostic.record(raw.path, err);
             defer shared.deinit();
-            p.value.checkProjection(shared.value) catch |err| return diagnostic.record(raw.path, err);
+            if (!options.allow_modified) {
+                p.value.checkProjection(shared.value) catch |err| return diagnostic.record(raw.path, err);
+            }
             const ptr = try content_allocator.create(start_party.Packet);
             ptr.* = p.value;
             break :blk ptr;
@@ -718,7 +789,9 @@ pub const Bundle = struct {
             const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2RouteRequiresNativeField);
             const file = try readArtifact(backing, io, directory, "s2_route_graph", route_graph.max_bytes, diagnostic, format);
             defer backing.free(file.bytes);
-            const graph = (if (s2_origin.regional_items)
+            const graph = (if (options.allow_modified)
+                route_graph.loadModified(content_allocator, backing, file.bytes, scene_source.?.bytes, ev, package.value.rooms)
+            else if (s2_origin.regional_items)
                 route_graph.loadRegional(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, package.value.rooms)
             else
                 route_graph.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &s2_events_hash.?, scene_source.?.bytes, ev, package.value.rooms)) catch |err| return diagnostic.record(file.path, err);
@@ -726,11 +799,13 @@ pub const Bundle = struct {
             out.* = graph.value;
             break :blk out;
         } else null;
-        if (s2_events) |ev| {
-            if (s2_origin.retail and routes != null) {
-                ev.validateFaceSources(routes.?.areas) catch |err| return diagnostic.record("s2_events.zon", err);
-            } else for (ev.areas) |a| if (a.party_faces != null)
-                return diagnostic.record("s2_events.zon", error.S2PartyFaceSourceMismatch);
+        if (!options.allow_modified) {
+            if (s2_events) |ev| {
+                if (s2_origin.retail and routes != null) {
+                    ev.validateFaceSources(routes.?.areas) catch |err| return diagnostic.record("s2_events.zon", err);
+                } else for (ev.areas) |a| if (a.party_faces != null)
+                    return diagnostic.record("s2_events.zon", error.S2PartyFaceSourceMismatch);
+            }
         }
         // The authentic executable/BOOT growth tables and emitter's bounded
         // PCs form one authority. A half-upgraded package cannot enable A73.
@@ -862,11 +937,13 @@ fn matchesAnyRegionalS2Origin(allocator: std.mem.Allocator, provenance: []const 
 
 fn readS2Origin(
     allocator: std.mem.Allocator,
+    content_allocator: std.mem.Allocator,
     io: std.Io,
     directory: std.Io.Dir,
     journey_bytes: []const u8,
     seed_sha: ?[]const u8,
     diagnostic: *Diagnostic,
+    allow_modified: bool,
 ) !S2OriginEvidence {
     const path = "s2_provenance.zon";
     const bytes = readRaw(allocator, io, directory, path, 32 * 1024) catch |err| switch (err) {
@@ -875,13 +952,21 @@ fn readS2Origin(
     };
     defer allocator.free(bytes);
     const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null, item_catalogue_sha256: ?[]const u8 = null, merchant_calls_sha256: ?[]const u8 = null, roster_sources_sha256: ?[]const u8 = null, route_graph_sha256: ?[]const u8 = null, initial_party_sha256: ?[]const u8 = null };
-    if (!try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) {
-        if (try matchesAnyRegionalS2Origin(allocator, bytes, journey_bytes, seed_sha)) {
+    const origin_matches_modified = if (allow_modified) blk: {
+        const row = zon_load.parseFromSlice(S2StartOrigin, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => break :blk false,
+        };
+        defer row.deinit();
+        break :blk std.mem.eql(u8, row.value.schema, "suikoden2-campaign-package/1") and row.value.start_origin == .retail_new_game;
+    } else false;
+    if (origin_matches_modified or !try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) {
+        if (origin_matches_modified or try matchesAnyRegionalS2Origin(allocator, bytes, journey_bytes, seed_sha)) {
             const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
             defer claim.deinit();
-            var reg_out = S2OriginEvidence{ .regional_items = true };
+            var reg_out = S2OriginEvidence{ .retail = origin_matches_modified, .regional_items = true };
             if (claim.value.item_catalogue_sha256) |stamp| {
-                if (stamp.len == 64) reg_out.item_stamp = try allocator.dupe(u8, stamp);
+                if (stamp.len == 64) reg_out.item_stamp = try content_allocator.dupe(u8, stamp);
             }
             if (claim.value.war_deployment_sha256) |stamp| {
                 if (stamp.len == 64) {
@@ -891,7 +976,7 @@ fn readS2Origin(
                 }
             }
             if (claim.value.duel_programs_sha256) |stamp| {
-                if (stamp.len == 64) reg_out.duel_stamp = try allocator.dupe(u8, stamp);
+                if (stamp.len == 64) reg_out.duel_stamp = try content_allocator.dupe(u8, stamp);
             }
             if (claim.value.route_graph_sha256) |stamp| {
                 if (stamp.len == 64) reg_out.route_stamp = route_graph.claim(stamp) catch null;
@@ -991,16 +1076,17 @@ fn loadS2WarPlans(
     stamp: journey.war.s2.Hash,
     executable: [64]u8,
     regional: bool,
+    allow_modified: bool,
 ) !*const journey.war.s2.Packet {
     const resource = try readArtifact(backing, io, directory, "war/scenarios", 256 * 1024, diagnostic, format);
     defer backing.free(resource.bytes);
     // arena owns every nested allocation of the retained packet.
-    const parsed = (if (regional) journey.war.loadScenariosRegional(arena, resource.bytes, stamp) else journey.war.loadScenarios(arena, resource.bytes, stamp)) catch |err| return diagnostic.record(resource.path, err);
+    const parsed = (if (allow_modified) journey.war.loadScenariosModified(arena, resource.bytes) else if (regional) journey.war.loadScenariosRegional(arena, resource.bytes, stamp) else journey.war.loadScenarios(arena, resource.bytes, stamp)) catch |err| return diagnostic.record(resource.path, err);
     const verified = switch (parsed) {
         .s2 => |p| p.value,
         .s1 => return diagnostic.record(resource.path, error.UnexpectedWarScenarioSchema),
     };
-    if (!std.mem.eql(u8, &executable, &verified.executable_sha256))
+    if (!allow_modified and !std.mem.eql(u8, &executable, &verified.executable_sha256))
         return diagnostic.record("disc-source.zon", error.S2WarDiscSourceMismatch);
     const retain = try arena.create(journey.war.s2.Packet);
     retain.* = verified;
@@ -1017,6 +1103,7 @@ fn loadS2DuelPrograms(
     stamp: []const u8,
     executable: [64]u8,
     regional: bool,
+    allow_modified: bool,
 ) !*const journey.duel.s2.Packet {
     const resource = try readArtifact(backing, io, directory, "duel/duels", journey.duel.s2.max_bytes, diagnostic, format);
     defer backing.free(resource.bytes);
@@ -1025,6 +1112,7 @@ fn loadS2DuelPrograms(
         .executable_sha256 = &executable,
         .expected_sha256 = stamp,
         .regional = regional,
+        .allow_modified = allow_modified,
     } }) catch |err| {
         if (err == error.S2DuelDiscSourceMismatch) return diagnostic.record("disc-source.zon", err);
         return diagnostic.record(resource.path, err);
@@ -1047,10 +1135,11 @@ fn loadS2ItemCatalogue(
     stamp: []const u8,
     executable: [64]u8,
     regional: bool,
+    allow_modified: bool,
 ) !*const s2_catalogue.Packet {
     const file = try readArtifact(backing, io, directory, "services/s2_item_catalogue", s2_catalogue.max_bytes, diagnostic, format);
     defer backing.free(file.bytes);
-    const p = (if (regional) s2_catalogue.loadRegional(arena, file.bytes, &executable, stamp) else s2_catalogue.load(arena, file.bytes, &executable, stamp)) catch |err| {
+    const p = (if (allow_modified) s2_catalogue.loadModified(arena, file.bytes) else if (regional) s2_catalogue.loadRegional(arena, file.bytes, &executable, stamp) else s2_catalogue.load(arena, file.bytes, &executable, stamp)) catch |err| {
         if (err == error.S2ItemDiscSourceMismatch) return diagnostic.record("disc-source.zon", err);
         return diagnostic.record(file.path, err);
     };

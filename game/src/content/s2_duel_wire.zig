@@ -194,7 +194,7 @@ pub const Origin = enum { unverified, selected_area_preview, retail_new_game };
 /// Supplied by an independent, already validated package owner. A filename
 /// or idat_00..06 list does not witness the BOOT+journey+new_game origin.
 /// The existing s2_provenance.zon has no claim on legacy packages.
-pub const Pair = struct { origin: Origin, executable_sha256: ?[]const u8, expected_sha256: ?[]const u8, regional: bool = false };
+pub const Pair = struct { origin: Origin, executable_sha256: ?[]const u8, expected_sha256: ?[]const u8, regional: bool = false, allow_modified: bool = false };
 pub const Binding = union(enum) { s1, s2: Pair };
 pub fn Parsed(comptime S1: type) type {
     return union(enum) {
@@ -221,6 +221,12 @@ pub fn decode(comptime S1: type, a: std.mem.Allocator, bytes: []const u8, bindin
     if (!std.mem.eql(u8, tag, schema) or binding != .s2) return error.WrongDuelPackageKind;
     const pair = binding.s2;
     if (pair.origin != .retail_new_game) return error.UnverifiedDuelPackageOrigin;
+    if (pair.allow_modified) {
+        const p = try zon.parseWire(Packet, a, bytes, .{});
+        errdefer p.deinit();
+        _ = try p.value.contentHashRegional(a);
+        return .{ .s2 = p };
+    }
     const boot = pair.executable_sha256 orelse return error.MissingDuelPackageProvenance;
     const expected = pair.expected_sha256 orelse return error.MissingDuelPackageProvenance;
     _ = unhex(boot) catch return error.UnrecognizedDuelClaim;
