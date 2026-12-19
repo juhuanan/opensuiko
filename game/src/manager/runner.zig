@@ -14,6 +14,7 @@ pub const Snapshot = struct {
 pub const JobRunner = struct {
     gpa: std.mem.Allocator,
     io: std.Io,
+    base_env: ?*const std.process.Environ.Map = null,
     mutex: std.atomic.Mutex = .unlocked,
     status: JobStatus = .idle,
     exit_code: u8 = 0,
@@ -25,8 +26,8 @@ pub const JobRunner = struct {
     log_len: usize = 0,
     worker: ?std.Thread = null,
 
-    pub fn init(gpa: std.mem.Allocator, io: std.Io) JobRunner {
-        return .{ .gpa = gpa, .io = io };
+    pub fn init(gpa: std.mem.Allocator, io: std.Io, base_env: ?*const std.process.Environ.Map) JobRunner {
+        return .{ .gpa = gpa, .io = io, .base_env = base_env };
     }
 
     pub fn deinit(self: *JobRunner) void {
@@ -97,10 +98,13 @@ pub const JobRunner = struct {
                     r.gpa.free(c.argv);
                     r.gpa.destroy(c);
                 }
+                var child_env = buildChildEnv(r.io, r.gpa, r.base_env) catch null;
+                defer if (child_env) |*m| m.deinit();
                 const res = std.process.run(r.gpa, r.io, .{
                     .argv = c.argv,
-                    .stdout_limit = .limited(256 * 1024),
-                    .stderr_limit = .limited(256 * 1024),
+                    .environ_map = if (child_env) |*m| m else null,
+                    .stdout_limit = .limited(4 * 1024 * 1024),
+                    .stderr_limit = .limited(4 * 1024 * 1024),
                 }) catch |err| {
                     r.lock();
                     defer r.unlock();
@@ -140,6 +144,44 @@ pub const JobRunner = struct {
         return true;
     }
 };
+
+/// Build a child environment whose `PATH` includes the executable's own folder
+/// (for optional bundled `ffmpeg`) plus standard Homebrew/local prefixes on macOS
+/// so double-clicking `OpenSuiko.app` from Finder still finds `ffmpeg`.
+pub fn buildChildEnv(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    base: ?*const std.process.Environ.Map,
+) !std.process.Environ.Map {
+    var env = if (base) |b| try b.clone(allocator) else std.process.Environ.Map.init(allocator);
+    errdefer env.deinit();
+    const sep = if (@import("builtin").os.tag == .windows) ";" else ":";
+    const cur_path = env.get("PATH") orelse "";
+    const exe_dir = std.process.executableDirPathAlloc(io, allocator) catch null;
+    defer if (exe_dir) |d| allocator.free(d);
+
+    var parts: std.ArrayList(u8) = .empty;
+    defer parts.deinit(allocator);
+    if (exe_dir) |d| {
+        try parts.appendSlice(allocator, d);
+    }
+    if (@import("builtin").os.tag == .macos) {
+        for ([_][]const u8{ "/opt/homebrew/bin", "/usr/local/bin" }) |extra| {
+            if (std.mem.indexOf(u8, cur_path, extra) == null) {
+                if (parts.items.len > 0) try parts.appendSlice(allocator, sep);
+                try parts.appendSlice(allocator, extra);
+            }
+        }
+    }
+    if (cur_path.len > 0) {
+        if (parts.items.len > 0) try parts.appendSlice(allocator, sep);
+        try parts.appendSlice(allocator, cur_path);
+    }
+    if (parts.items.len > 0) {
+        try env.put("PATH", parts.items);
+    }
+    return env;
+}
 
 pub fn resolveToolPath(io: std.Io, allocator: std.mem.Allocator, exe_name: []const u8) ![]u8 {
     const ext = if (@import("builtin").os.tag == .windows) ".exe" else "";
@@ -197,6 +239,20 @@ pub fn buildInstallArgv(
         try list.append(allocator, try allocator.dupe(u8, "--opening-movie"));
     }
     return try list.toOwnedSlice(allocator);
+}
+
+test "buildChildEnv augments minimal macOS PATH with Homebrew prefixes" {
+    var base = std.process.Environ.Map.init(std.testing.allocator);
+    defer base.deinit();
+    try base.put("PATH", "/usr/bin:/bin");
+    var env = try buildChildEnv(std.testing.io, std.testing.allocator, &base);
+    defer env.deinit();
+    const path = env.get("PATH") orelse return error.MissingPath;
+    if (@import("builtin").os.tag == .macos) {
+        try std.testing.expect(std.mem.indexOf(u8, path, "/opt/homebrew/bin") != null);
+        try std.testing.expect(std.mem.indexOf(u8, path, "/usr/local/bin") != null);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, path, "/usr/bin:/bin") != null);
 }
 
 test "buildInstallArgv emits clean CLI arguments for S2 and PSP S1" {

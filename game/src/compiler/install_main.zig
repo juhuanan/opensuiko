@@ -452,6 +452,14 @@ fn installPs1S1(
 
     var env_map = try init.environ_map.clone(arena);
     try env_map.put("SUIKODEN_DISC", abs_src);
+    if (@import("builtin").os.tag == .macos) {
+        const cur_path = env_map.get("PATH") orelse "";
+        if (std.mem.indexOf(u8, cur_path, "/opt/homebrew/bin") == null) {
+            const exe_dir = std.process.executableDirPathAlloc(io, arena) catch "";
+            const aug = try std.fmt.allocPrint(arena, "{s}:/opt/homebrew/bin:/usr/local/bin:{s}", .{ exe_dir, cur_path });
+            try env_map.put("PATH", aug);
+        }
+    }
 
     // 1. Disc source receipt
     const receipt_path = try std.fs.path.join(arena, &.{ abs_out, "disc-source.zon" });

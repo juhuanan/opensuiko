@@ -42,6 +42,7 @@ const App = struct {
     // Subprocess job runner (detect / install / check-content)
     job: runner.JobRunner,
     last_job_status: runner.JobStatus = .idle,
+    pending_install_out: ?[]u8 = null,
     detected: ?library.DetectedSource = null,
     detected_arena: ?std.heap.ArenaAllocator = null,
 
@@ -118,7 +119,7 @@ const App = struct {
     fn initApp(init_ctx: std.process.Init) !App {
         const gpa = init_ctx.gpa;
         const io = init_ctx.io;
-        const root = try library.defaultLibraryRoot(io, gpa);
+        const root = try library.defaultLibraryRoot(io, gpa, init_ctx.environ_map);
         rl.initAudioDevice();
         const audio_ok = rl.isAudioDeviceReady();
 
@@ -127,7 +128,7 @@ const App = struct {
             .gpa = gpa,
             .io = io,
             .lib_root = root,
-            .job = runner.JobRunner.init(gpa, io),
+            .job = runner.JobRunner.init(gpa, io, init_ctx.environ_map),
             .audio_device_ok = audio_ok,
         };
         app.out_field.set("s2-custom");
@@ -152,6 +153,7 @@ const App = struct {
         if (self.pg) |pg| pg.deinit();
         if (self.asset_index) |*idx| idx.deinit();
         if (self.active_pkg_path) |p| self.gpa.free(p);
+        if (self.pending_install_out) |p| self.gpa.free(p);
         if (self.detected_arena) |*a| a.deinit();
         if (self.lib) |*l| l.deinit();
         self.job.deinit();
@@ -350,8 +352,38 @@ const App = struct {
             self.gpa.free(out_dir);
             return;
         };
-        self.gpa.free(out_dir);
+        if (self.pending_install_out) |old| self.gpa.free(old);
+        self.pending_install_out = out_dir;
         _ = self.job.startOwnedArgv("Installing campaign package...", argv, false) catch {};
+    }
+
+    fn chooseLibraryFolder(self: *App) void {
+        const os_tag = @import("builtin").os.tag;
+        const argv: []const []const u8 = switch (os_tag) {
+            .macos => &.{ "osascript", "-e", "POSIX path of (choose folder with prompt \"Choose OpenSuiko Library Folder\")" },
+            .windows => &.{
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }",
+            },
+            else => &.{ "zenity", "--file-selection", "--directory", "--title=Choose OpenSuiko Library Folder" },
+        };
+        const res = std.process.run(self.gpa, self.io, .{
+            .argv = argv,
+            .stdout_limit = .limited(8192),
+            .stderr_limit = .limited(4096),
+        }) catch return;
+        defer self.gpa.free(res.stdout);
+        defer self.gpa.free(res.stderr);
+        if (res.term != .exited or res.term.exited != 0) return;
+        const chosen = std.mem.trim(u8, res.stdout, " \t\r\n");
+        if (chosen.len == 0) return;
+        const next_root = self.gpa.dupe(u8, chosen) catch return;
+        self.gpa.free(self.lib_root);
+        self.lib_root = next_root;
+        self.rescanLibrary() catch {};
+        self.setStatus("Switched library folder.");
     }
 
     fn startValidateActive(self: *App) void {
@@ -507,8 +539,30 @@ const App = struct {
             } else if (self.last_job_status == .running and snap.status != .running) {
                 if (snap.status == .succeeded) {
                     self.rescanLibrary() catch {};
-                    self.setStatus("Job completed successfully.");
+                    if (self.pending_install_out) |installed_path| {
+                        defer {
+                            self.gpa.free(installed_path);
+                            self.pending_install_out = null;
+                        }
+                        const pkg_name = std.fs.path.basename(installed_path);
+                        self.openPackage(installed_path, pkg_name) catch {};
+                        if (self.lib) |lib| {
+                            for (lib.entries, 0..) |entry, idx| {
+                                if (std.mem.eql(u8, entry.name, pkg_name)) {
+                                    self.lib_selected = idx;
+                                    break;
+                                }
+                            }
+                        }
+                        self.setStatus("Rip complete -- ready to Play Game!");
+                    } else {
+                        self.setStatus("Job completed successfully.");
+                    }
                 } else {
+                    if (self.pending_install_out) |p| {
+                        self.gpa.free(p);
+                        self.pending_install_out = null;
+                    }
                     self.setStatus("Job exited with errors -- check log.");
                 }
             }
@@ -629,6 +683,9 @@ const App = struct {
         // Left: Package Library
         gui.panel(left, gui.panel_bg);
         gui.drawTextSlice("Installed Library", left.x + 10, left.y + 10, 16, gui.accent_col);
+        if (gui.button(.{ .x = left.x + left_w - 178, .y = left.y + 6, .w = 78, .h = 26 }, "Folder...", true)) {
+            self.chooseLibraryFolder();
+        }
         if (gui.button(.{ .x = left.x + left_w - 94, .y = left.y + 6, .w = 84, .h = 26 }, "Refresh", true)) {
             self.rescanLibrary() catch {};
         }
@@ -1496,7 +1553,7 @@ const App = struct {
 fn runSmoke(init: std.process.Init, maybe_pkg_dir: ?[]const u8) !void {
     const gpa = init.gpa;
     const io = init.io;
-    const root = try library.defaultLibraryRoot(io, gpa);
+    const root = try library.defaultLibraryRoot(io, gpa, init.environ_map);
     defer gpa.free(root);
 
     var lib = try library.scanLibrary(io, gpa, root);

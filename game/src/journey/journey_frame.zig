@@ -191,6 +191,8 @@ const App = struct {
 
     fn resetSession(self: *App, next: journey.State, clear_edges: bool) void {
         const preferences = self.state.menu.preferences;
+        self.resources.movie_player.stop();
+        self.resources.syncPartyBackground(false) catch {};
         self.state.releaseRestoredSave();
         self.state = next;
         self.state.s2_live_battles = true;

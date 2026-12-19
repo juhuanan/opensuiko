@@ -29,6 +29,10 @@ pub fn deinitActiveModes(state: *journey.State) void {
         active.parsed.deinit();
         state.active_ending = null;
     }
+    state.active_movie = null;
+    state.s2_minigame = null;
+    state.s2_naming = null;
+    state.s2_teleport = null;
 }
 
 pub fn startDuelById(state: *journey.State, allocator: std.mem.Allocator, duel_id: []const u8) !void {

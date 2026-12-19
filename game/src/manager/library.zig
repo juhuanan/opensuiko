@@ -62,7 +62,13 @@ pub fn checkProtectedOutPath(requested: []const u8) !void {
     }
 }
 
-pub fn defaultLibraryRoot(io: std.Io, allocator: std.mem.Allocator) ![]u8 {
+pub fn defaultLibraryRoot(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+    if (environ.get("OPENSUIKO_LIBRARY")) |override| {
+        if (override.len > 0) {
+            std.Io.Dir.cwd().createDirPath(io, override) catch {};
+            return allocator.dupe(u8, override);
+        }
+    }
     const candidates = [_][]const u8{
         "kit/work/scratch",
         "../kit/work/scratch",
@@ -77,6 +83,28 @@ pub fn defaultLibraryRoot(io: std.Io, allocator: std.mem.Allocator) ![]u8 {
                 return allocator.dupe(u8, real);
             } else |_| {}
         } else |_| {}
+    }
+    // Standalone app fallback (e.g. double-clicked /Applications/OpenSuiko.app where cwd is '/'):
+    // use a writable per-user application-support library folder and create it automatically.
+    const user_lib: ?[]u8 = switch (@import("builtin").os.tag) {
+        .macos => if (environ.get("HOME")) |home|
+            try std.fs.path.join(allocator, &.{ home, "Library", "Application Support", "OpenSuiko", "library" })
+        else
+            null,
+        .windows => if (environ.get("LOCALAPPDATA")) |appdata|
+            try std.fs.path.join(allocator, &.{ appdata, "OpenSuiko", "library" })
+        else
+            null,
+        else => if (environ.get("XDG_DATA_HOME")) |xdg|
+            try std.fs.path.join(allocator, &.{ xdg, "opensuiko", "library" })
+        else if (environ.get("HOME")) |home|
+            try std.fs.path.join(allocator, &.{ home, ".local", "share", "opensuiko", "library" })
+        else
+            null,
+    };
+    if (user_lib) |path| {
+        std.Io.Dir.cwd().createDirPath(io, path) catch {};
+        return path;
     }
     return allocator.dupe(u8, "kit/work/scratch");
 }
@@ -369,6 +397,15 @@ test "looksLikeSuikodenMount detects PS1, PSP, PC, and Saturn disc markers" {
     try std.testing.expect(!looksLikeSuikodenMount(io, tmp.dir));
     try tmp.dir.writeFile(io, .{ .sub_path = "SYSTEM.CNF", .data = "BOOT = cdrom:\\SLUS_002.92;1\n" });
     try std.testing.expect(looksLikeSuikodenMount(io, tmp.dir));
+}
+
+test "defaultLibraryRoot respects OPENSUIKO_LIBRARY override" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("OPENSUIKO_LIBRARY", "kit/work/scratch/custom-lib-test");
+    const root = try defaultLibraryRoot(std.testing.io, std.testing.allocator, &env);
+    defer std.testing.allocator.free(root);
+    try std.testing.expectEqualStrings("kit/work/scratch/custom-lib-test", root);
 }
 
 test "scanLibrary discovers S2, S1, and PSP packages in directory" {
