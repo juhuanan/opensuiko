@@ -15,7 +15,7 @@ fn resolve(session: *demo.Session) !void {
     }
     return error.RoundDidNotFinish;
 }
-fn choose(state: *battle.State, command: @import("game").Command) !void {
+fn choose(state: *battle.State, command: @import("battle_menu").Command) !void {
     if (state.phase == .battle_menu) state.tick(.{ .confirm = true });
     for (0..5) |_| {
         if (state.picker.selected == command) {
@@ -492,7 +492,7 @@ test "Viktor's back-row short weapon disables Attack in manual and suggested com
     try equal(@as(usize, 3), session.battle.actor);
     try equal(battle.Row.back, session.battle.partyRow(3));
     try expect(!session.battle.picker.enabled[0]);
-    try equal(@import("game").Command.defend, session.battle.picker.selected);
+    try equal(@import("battle_menu").Command.defend, session.battle.picker.selected);
     try expect(session.battle.picker.enabled[1] and !session.battle.picker.enabled[2] and session.battle.picker.enabled[3]);
     session.battle.queue(.{ .attack = 0 });
     try expect(session.battle.actions[3] == null);

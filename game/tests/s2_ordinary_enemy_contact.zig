@@ -4,6 +4,7 @@
 //! to have travelled to VC02 or VI03 with these levels or equipment.
 const std = @import("std");
 const battle = @import("battle");
+const s2_research = @import("s2_research/root.zig");
 const forms = @import("s2_ordinary_formations");
 const phy = forms.strike;
 const io = std.testing.io;
@@ -723,7 +724,7 @@ test "KO command 9 queues one observed type-13 node; the shared actor host, not 
             continue;
         }
         try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null and q.phase == .list_exhausted);
-        const playback = battle.s2_ko_playback;
+        const playback = s2_research.ko_playback;
         const host = battle.actor_host;
         var act: [4]host.Actor = @splat(host.Actor.anchor(.{ 0, 0, 0 }, .{ 0, 0, 0 }, null));
         var rt: host.Runtime = .{ .actors = &act };
@@ -971,8 +972,8 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
     const s = try Sources.read(a, actors);
     const pow = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
     const fst = try original(a, overlays, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
-    const ph = battle.s2_contact;
-    const ko = battle.s2_ko_playback;
+    const ph = s2_research.contact;
+    const ko = s2_research.ko_playback;
     const ah = battle.actor_host;
     for ([_]enum { vc, vi, vb, vc_full, vb_full, vb_one, vb_no_depth, vb_tail, vb_digit_wait }{ .vc, .vi, .vb, .vc_full, .vb_full, .vb_one, .vb_no_depth, .vb_tail, .vb_digit_wait }) |site| {
         const vb = site == .vb or site == .vb_full or site == .vb_one or site == .vb_no_depth or site == .vb_tail or site == .vb_digit_wait;
@@ -1157,7 +1158,7 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
     }
 }
 
-fn originalChildCamera(a: A, files: std.Io.Dir) !battle.s2_contact.attachment.camera.ActorController {
+fn originalChildCamera(a: A, files: std.Io.Dir) !s2_research.contact.attachment.camera.ActorController {
     const d = try files.readFileAlloc(io, "areas/VB17.BIN", a, .limited(1024 * 1024));
     var h: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(d, &h, .{});
@@ -1184,13 +1185,13 @@ test "S2 native contact projection uses both entire original trigonometric table
     try std.testing.expectEqualStrings("7775119b84e9467a510a62f31543cc346b112a5b788943d535f28179b657f7d1", &std.fmt.bytesToHex(hash, .lower));
     const base = std.mem.readInt(u32, raw[24..28], .little);
     for (0..4096) |i| {
-        const sp = battle.s2_contact.attachment.sincos(@intCast(i));
+        const sp = s2_research.contact.attachment.sincos(@intCast(i));
         for (sp, 0..) |v, k| try std.testing.expectEqual(v, @as(i32, std.mem.readInt(i16, raw[2048 + 0x80103110 - base + 4 * i + 2 * k ..][0..2], .little)));
         if (i <= 1024) try std.testing.expectEqual(sp[0], @as(i32, std.mem.readInt(i16, raw[2048 + 0x801022c0 - base + 2 * i ..][0..2], .little)));
     }
 }
 
-fn verifyChildBurst(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.View, rng: anytype, accepted: u8) !void {
+fn verifyChildBurst(p: *s2_research.contact.Contact, v: *s2_research.ko_playback.View, rng: anytype, accepted: u8) !void {
     const q = v.list;
     const prior = rng.*;
     const cells = p.cells.*;
@@ -1272,7 +1273,7 @@ fn verifyChildBurst(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.Vie
 
 // The surrounding BC440 coordinator and other actors are deliberately scoped
 // inputs; this is not an end-to-end gameplay-cursor or whole-frame receipt.
-fn verifyMissReturn(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.View, q: *acts.Actions, full: bool) !void {
+fn verifyMissReturn(p: *s2_research.contact.Contact, v: *s2_research.ko_playback.View, q: *acts.Actions, full: bool) !void {
     const prior = p.receipt.?;
     const ticket = p.ticket;
     const src = p.resource;
@@ -1364,8 +1365,8 @@ fn verifyMissReturn(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.Vie
     try std.testing.expectError(error.S2ActorCallbackOrder, p.graphicsTail());
 }
 
-fn verifyHitTail(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.View, rng: anytype, delayed: bool) !void {
-    const ph = battle.s2_contact;
+fn verifyHitTail(p: *s2_research.contact.Contact, v: *s2_research.ko_playback.View, rng: anytype, delayed: bool) !void {
+    const ph = s2_research.contact;
     const q = v.list;
     const receipt = p.receipt.?;
     const working = [2]u16{ q.people[0].hp, q.people[1].hp };
@@ -1530,7 +1531,7 @@ test "real VD06 plain recipient owns distinct 32-row strip and plume families in
     var old = q.b.child_bank.?;
     old.resident = null;
     try old.validate();
-    var bank = battle.s2_contact.primitives.Bank.clear(&q);
+    var bank = s2_research.contact.primitives.Bank.clear(&q);
     // Clinical material/allocator witness on a separately chosen legal
     // cursor and controlled world point; not a performed VD06 contact.
     const pt = [3]i16{ -80, 17, -4 };
@@ -1646,10 +1647,10 @@ fn runResidentCasesObserved(scope: ResidentScope, observer: ?loss_handoff.Observ
     }
     var handoff_inputs: ?loss_handoff.Inputs = if (scope == .defeat_callback) try loss_handoff.Inputs.fromOriginal(a, s.all, slus, overlays) else null;
     if (handoff_inputs) |*bound| bound.observer = observer;
-    const ko = battle.s2_ko_playback;
-    const ph = battle.s2_contact;
+    const ko = s2_research.ko_playback;
+    const ph = s2_research.contact;
     const ah = battle.actor_host;
-    const Resident = battle.s2_resident_list;
+    const Resident = s2_research.resident_list;
     const party = [2]forms.PartyTarget{ try armedHuman(&s, pow, 1, 1), try armedHuman(&s, pow, 80, 2) };
     const Case = enum { vb17, vc02, vb17_critical, vc02_without_sec };
     var legacy_dir = try dir(a, "SUIKODEN_TEST_S2_PROGRAM_FORMATIONS");
@@ -1892,7 +1893,7 @@ fn runResidentCasesObserved(scope: ResidentScope, observer: ?loss_handoff.Observ
     }
 }
 
-fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, bag: *forms.second_pilot.Bag, old: acts.Ticket, vb: bool, want_loss: bool, loss_inputs: ?*const loss_handoff.Inputs) !void {
+fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *s2_research.resident_list, bag: *forms.second_pilot.Bag, old: acts.Ticket, vb: bool, want_loss: bool, loss_inputs: ?*const loss_handoff.Inputs) !void {
     const sheet = forms.second_pilot.sheet;
     const q = runner.source;
     const ns = &runner.continuation.?;
@@ -1914,7 +1915,7 @@ fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, ba
     surface.setWord(0, 0, 0x1234);
     const base_pages = backing.occupied_pages;
     const base_cluts = backing.occupied_cluts;
-    const in = battle.s2_resident_list.MenuInput{ .sheet = &ready_words, .backing = &backing, .flow_flags = 0x20 };
+    const in = s2_research.resident_list.MenuInput{ .sheet = &ready_words, .backing = &backing, .flow_flags = 0x20 };
     var bad = in;
     bad.flow_flags |= 0x800;
     try std.testing.expectError(error.UnboundS2SecondFlow, runner.attachMenu(bad));
@@ -2045,7 +2046,7 @@ fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, ba
     const pages = try sheet.RecordReady.load(rep, io, battle_dir, a);
     try verifyLossList(runner, &pages, &surface, &backing, initial_bag, old_list, vb, loss_inputs);
 }
-fn verifyLossList(runner: *battle.s2_resident_list, pages: *const forms.second_pilot.sheet.RecordReady, surface: anytype, backing: *forms.second_pilot.sheet.Backing, bag: forms.second_pilot.Bag, old_list: anytype, vb: bool, loss_inputs: ?*const loss_handoff.Inputs) !void {
+fn verifyLossList(runner: *s2_research.resident_list, pages: *const forms.second_pilot.sheet.RecordReady, surface: anytype, backing: *forms.second_pilot.sheet.Backing, bag: forms.second_pilot.Bag, old_list: anytype, vb: bool, loss_inputs: ?*const loss_handoff.Inputs) !void {
     const q = runner.source;
     const ns = &runner.continuation.?;
     const num = ns.numbers.?;
@@ -2129,7 +2130,7 @@ fn verifyLossList(runner: *battle.s2_resident_list, pages: *const forms.second_p
     std.debug.print("SEC loss-list {s}: generation {d}, consumed original nodes {d}/{d}, first page {d}, next {d}, first poses {d}/{d}, party corpse+106 {any}, disposed {d} stream {d}:{x}. Separate terminal requests; no award or field return.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", runner.generation, q.round, l.freed_nodes, l.admitted, l.second_page_at.?, runner.traces[0].?.pose.?, runner.traces[1].?.pose.?, l.corpse_at, end, runner.draws.cursor, runner.draws.bios_state.? });
 }
 
-fn advanceToMenu(runner: *battle.s2_resident_list, comptime phase: battle.s2_resident_list.MenuPhase, held: u16) !void {
+fn advanceToMenu(runner: *s2_research.resident_list, comptime phase: s2_research.resident_list.MenuPhase, held: u16) !void {
     var i: usize = 0;
     while (i < 100) : (i += 1) {
         if (runner.continuation.?.menu) |m| if (m.phase == phase) return;

@@ -1,6 +1,6 @@
 //! Save/load slot orchestration for the journey launcher.
 const std = @import("std");
-const engine = @import("engine");
+const engine = @import("journey");
 const pause = @import("pause_menu");
 
 pub const CheckPhase = enum { write, load, recover };

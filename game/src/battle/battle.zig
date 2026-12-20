@@ -1,16 +1,12 @@
 const character = @import("character");
 const std = @import("std");
 const field = @import("field");
-const menu = @import("game");
+const menu = @import("battle_menu");
 const battle_systems = @import("battle_systems");
 const camera = @import("battle_camera");
 const unite_systems = battle_systems.unite;
 const combat_effects = @import("combat_systems").effects;
 
-const s2_research = @import("s2_research/root.zig");
-pub const s2_resident_list = s2_research.resident_list;
-pub const s2_contact = s2_research.contact;
-pub const s2_ko_playback = s2_research.ko_playback;
 pub const actor_host = @import("battle_actor_host.zig");
 pub const physical = @import("battle_physical.zig");
 pub const counter = @import("battle_counter.zig");

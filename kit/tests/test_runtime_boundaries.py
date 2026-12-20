@@ -13,7 +13,7 @@ RUNTIME = GAME / "src"
 RAYLIB_FILES = frozenset("""
     audio_player.zig battle/battle_effect_palette.zig battle/battle_ground_view.zig
     battle/battle_spell_view.zig battle/battle_trial_view.zig battle/battle_world_view.zig
-    battle/s2_research/s2_material_view.zig completed_canvas.zig
+    completed_canvas.zig
     controller_platform.zig dice/dice_view.zig field/field_view.zig item_overload_view.zig
     journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
     journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_frame/s2_views.zig journey/journey_main.zig
@@ -93,7 +93,7 @@ def test_raylib_imports_stay_in_platform_adapters() -> None:
 def test_headless_runtime_cannot_reach_the_platform() -> None:
     modules = registered_modules()
     platform = {RUNTIME / name for name in RAYLIB_FILES} | {GAME / 'raylib'}
-    for name in ('engine', 'journey_boot', 'field', 'battle', 'event_runtime'):
+    for name in ('journey', 'journey_boot', 'field', 'battle', 'event_runtime'):
         for chain in dependency_paths(modules[name], modules):
             assert chain[-1] not in platform, show_chain(chain)
 
@@ -143,7 +143,7 @@ def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
         & modules.keys()
     )
     forbidden = {modules[name] for name in ('opening_assets', 'opening_data')}
-    for entry in (RUNTIME / 'journey/journey_main.zig', modules['engine'], modules['journey_boot']):
+    for entry in (RUNTIME / 'journey/journey_main.zig', modules['journey'], modules['journey_boot']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden and not chain[-1].is_relative_to(RUNTIME / 'opening'), show_chain(chain)
 
@@ -152,7 +152,7 @@ def test_runtime_cannot_reach_room2_json_witness_loaders() -> None:
     modules = registered_modules()
     assert not ({'room2_text', 'field_text_data'} & modules.keys())
     retired = GAME / 'assets/campaign/field_text_data.zig'
-    for entry in (RUNTIME / 'journey/journey_main.zig', modules['engine'], modules['journey_boot'], modules['field_events']):
+    for entry in (RUNTIME / 'journey/journey_main.zig', modules['journey'], modules['journey_boot'], modules['field_events']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] != retired, show_chain(chain)
 

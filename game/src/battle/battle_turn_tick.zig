@@ -1,5 +1,5 @@
 const std = @import("std");
-const menu = @import("game");
+const menu = @import("battle_menu");
 const layout = @import("battle_layout.zig");
 const presentation = @import("battle_presentation.zig");
 const systems = @import("battle_rules");

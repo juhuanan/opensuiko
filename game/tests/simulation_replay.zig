@@ -1,6 +1,6 @@
 //! Drive the same simulation boundary as the native frame loop from recorded inputs.
 const std = @import("std");
-const engine = @import("engine");
+const engine = @import("journey");
 const journey = @import("journey");
 const battle = @import("battle");
 const field = @import("field");

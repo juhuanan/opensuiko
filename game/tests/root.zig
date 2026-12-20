@@ -1,5 +1,5 @@
 const std = @import("std");
-const menu = @import("game");
+const menu = @import("battle_menu");
 const campaign = @import("campaign");
 
 test {

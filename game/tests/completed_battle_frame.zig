@@ -6,7 +6,8 @@ const rl = @import("raylib");
 const platform = @import("raylib_app");
 const canvas = platform.completed_canvas;
 const battle = @import("battle");
-const frames = battle.s2_resident_list.loss_phase.frames;
+const s2_research = @import("s2_research/root.zig");
+const frames = s2_research.resident_list.loss_phase.frames;
 const views = @import("platform_views");
 const io = std.testing.io;
 
@@ -168,9 +169,9 @@ test "completed composed shared battle canvas copies both original rectangles bu
     _ = try left.observe(submitted[0]);
 }
 
-const Resident = battle.s2_resident_list;
+const Resident = s2_research.resident_list;
 const material = Resident.loss_phase.material;
-const fv = views.s2_material_view;
+const fv = @import("s2_research/s2_material_view.zig");
 const wf = @import("s2_ordinary_formations");
 const Sha = std.crypto.hash.sha2.Sha256;
 const MaterialProbe = struct {

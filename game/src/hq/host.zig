@@ -25,7 +25,7 @@
 //! rebuilds the first from the second on every state change instead of caching
 //! an actor list across a recruit.
 const std = @import("std");
-const owner_state = @import("owner_state_hq");
+const owner_state = @import("hq_state");
 const field = @import("field");
 const stage_mod = @import("stage.zig");
 const scene_mod = @import("scene.zig");

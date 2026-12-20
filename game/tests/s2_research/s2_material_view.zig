@@ -3,7 +3,7 @@
 //! measurable independently of unresolved background projection and draw OT.
 const std = @import("std");
 const rl = @import("raylib");
-const form = @import("battle").s2_resident_list.loss_phase.material;
+const form = @import("s2_resident_list.zig").loss_phase.material;
 fn bgr555OpaqueRgba(word: u16) [4]u8 {
     if (word == 0) return .{ 0, 0, 0, 0 };
     return .{

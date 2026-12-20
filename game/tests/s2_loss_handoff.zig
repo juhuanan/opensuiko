@@ -3,7 +3,7 @@
 //! original-layout RAM and RNG input are explicitly controlled test state.
 const std = @import("std");
 const battle = @import("battle");
-const Resident = battle.s2_resident_list;
+const Resident = @import("s2_research/root.zig").resident_list;
 const phase = Resident.loss_phase;
 const xp = phase.io;
 const slots = phase.party;

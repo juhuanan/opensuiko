@@ -14,7 +14,7 @@ fn fightTrial(state: *battle.State) !void {
             .intro, .target, .item, .item_target, .confirm_round => state.tick(.{ .confirm = true }),
             .command => {
                 const member = state.progress.party.at(state.actor).*;
-                const command: @import("game").Command = if (member.hp < 70 and member.inventory.count() > 0) .item else if (state.encounter == 1 and state.round == 1) .defend else .attack;
+                const command: @import("battle_menu").Command = if (member.hp < 70 and member.inventory.count() > 0) .item else if (state.encounter == 1 and state.round == 1) .defend else .attack;
                 try choose(state, command);
             },
             .resolving => state.tick(.{}),
@@ -73,7 +73,7 @@ test "cancel target, item target, earlier actor, round and quit without mutating
     bag.slots = @splat(null);
     bag.slots[0] = .{ .id = .bandanna, .uses = 0 };
     state.tick(.{ .confirm = true });
-    try std.testing.expect(!state.picker.enabled[@backingInt(@import("game").Command.item)]);
+    try std.testing.expect(!state.picker.enabled[@backingInt(@import("battle_menu").Command.item)]);
     bag.slots[1] = original.slots[0];
     bag.slots[2] = .{ .id = .sacrificial_buddha, .uses = 0 };
     bag.slots[3] = original.slots[1];
