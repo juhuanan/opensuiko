@@ -3,6 +3,7 @@ const std = @import("std");
 const packet = @import("packet.zig");
 const types = @import("types.zig");
 const RoomEvents = packet.RoomEvents;
+const PredicateOp = packet.PredicateOp;
 const max_actors = packet.max_actors;
 const dirToPsx = types.dirToPsx;
 const predicateOperandLen = types.predicateOperandLen;
@@ -28,21 +29,21 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
         const args = pred[pos + 1 .. pos + 1 + n_args];
         pos += 1 + n_args;
 
-        switch (op) {
-            0x00 => {},
-            0x01 => { // Hero X half-cell in [lo, hi]
+        switch (@as(PredicateOp, @fromBackingInt(@intCast(op)))) {
+            .always => {},
+            .hero_x_between => { // Hero X half-cell in [lo, hi]
                 if (psx_hx < args[0] or psx_hx > args[1]) return false;
             },
-            0x02 => { // Hero Y half-cell in [lo, hi]
+            .hero_y_between => { // Hero Y half-cell in [lo, hi]
                 if (psx_hy < args[0] or psx_hy > args[1]) return false;
             },
-            0x03 => { // story[idx] & mask != 0
+            .story_flag_set => { // story[idx] & mask != 0
                 if ((self.story[args[0]] & args[1]) == 0) return false;
             },
-            0x04 => { // story[idx] & mask == 0
+            .story_flag_clear => { // story[idx] & mask == 0
                 if ((self.story[args[0]] & args[1]) != 0) return false;
             },
-            0x05 => { // Hero confirms facing actor slot
+            .talk_to_actor => { // Hero confirms facing actor slot
                 if (!input.action) return false;
                 const slot = args[0];
                 if (slot >= max_actors) return false;
@@ -63,40 +64,40 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                 if (@abs((input.hero_x + dx) - ax) > 16 or @abs((input.hero_y + dy) - ay) > 16) return false;
                 out_talker.* = slot;
             },
-            0x06 => { // local_flags & mask != 0
+            .local_flag_set => { // local_flags & mask != 0
                 if ((self.local_flags & args[0]) == 0) return false;
             },
-            0x07 => { // local_flags & mask == 0
+            .local_flag_clear => { // local_flags & mask == 0
                 if ((self.local_flags & args[0]) != 0) return false;
             },
-            0x09 => { // Hero facing direction
+            .hero_facing_eq => { // Hero facing direction
                 if (psx_dir != args[0]) return false;
             },
-            0x0A => { // Hero X >= val
+            .hero_x_ge => { // Hero X >= val
                 if (psx_hx < args[0]) return false;
             },
-            0x0B => { // Hero Y >= val
+            .hero_y_ge => { // Hero Y >= val
                 if (psx_hy < args[0]) return false;
             },
-            0x0C => { // Hero X <= val
+            .hero_x_le => { // Hero X <= val
                 if (psx_hx > args[0]) return false;
             },
-            0x0D => { // Hero Y <= val
+            .hero_y_le => { // Hero Y <= val
                 if (psx_hy > args[0]) return false;
             },
-            0x0E => { // Actor X half-cell in [lo, hi] (`SLUS_009.58 @ 0x8009D268`)
+            .actor_x_between => { // Actor X half-cell in [lo, hi] (`SLUS_009.58 @ 0x8009D268`)
                 const slot = args[0];
                 if (slot >= max_actors or !self.actors[slot].present) return false;
                 const ax_hx = @divTrunc(self.actors[slot].x, 8);
                 if (ax_hx < args[1] or ax_hx > args[2]) return false;
             },
-            0x0F => { // Actor Y half-cell in [lo, hi] (`SLUS_009.58 @ 0x8009D2B4`)
+            .actor_y_between => { // Actor Y half-cell in [lo, hi] (`SLUS_009.58 @ 0x8009D2B4`)
                 const slot = args[0];
                 if (slot >= max_actors or !self.actors[slot].present) return false;
                 const ay_hy = @divTrunc(self.actors[slot].y, 8);
                 if (ay_hy < args[1] or ay_hy > args[2]) return false;
             },
-            0x10 => { // Active party/guest slot membership (`SLUS_009.58 @ 0x8009D334 -> 0x80072F24`)
+            .party_member_present => { // Active party/guest slot membership (`SLUS_009.58 @ 0x8009D334 -> 0x80072F24`)
                 const slots = input.party_slots orelse return false;
                 const cid = args[1];
                 const in_party = cid != 0 and std.mem.indexOfScalar(u8, &slots, cid) != null;
@@ -106,8 +107,8 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     if (in_party) return false;
                 }
             },
-            0x11 => return false, // Always false (`SLUS_009.58 @ 0x8009DB60`)
-            0x12 => { // Potch threshold in 100-bit units (`SLUS_009.58 @ 0x8009D36C -> 0x80072E58`)
+            .never => return false, // Always false (`SLUS_009.58 @ 0x8009DB60`)
+            .potch_at_least => { // Potch threshold in 100-bit units (`SLUS_009.58 @ 0x8009D36C -> 0x80072E58`)
                 const threshold: u32 = @as(u32, args[1]) * 100;
                 const enough = input.potch >= threshold;
                 if (args[0] == 1) {
@@ -116,21 +117,21 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     if (enough) return false;
                 }
             },
-            0x13 => { // aux_flags & mask != 0
+            .aux_flag_set => { // aux_flags & mask != 0
                 if ((self.aux_flags & args[0]) == 0) return false;
             },
-            0x14 => { // aux_flags & mask == 0
+            .aux_flag_clear => { // aux_flags & mask == 0
                 if ((self.aux_flags & args[0]) != 0) return false;
             },
-            0x16 => { // Hero facing != dir (`SLUS_009.58 @ 0x8009D4F0`)
+            .hero_facing_ne => { // Hero facing != dir (`SLUS_009.58 @ 0x8009D4F0`)
                 if (psx_dir == args[0]) return false;
             },
-            0x17, 0x18 => {
+            .character_status_set, .character_status_clear => {
                 const status = self.character_status orelse return false;
                 const result = status.query(args[0], args[1], input.party_slots) orelse return false;
-                if (result != (op == 0x17)) return false;
+                if (result != (op == @backingInt(PredicateOp.character_status_set))) return false;
             },
-            0x1A => { // Item-in-bag / storage count (`SLUS_009.58 @ 0x8009D5B0`: cmp_mode, cat_hi, item_idx, count, skip_storage)
+            .item_count_cmp => { // Item-in-bag / storage count (`SLUS_009.58 @ 0x8009D5B0`: cmp_mode, cat_hi, item_idx, count, skip_storage)
                 const cat: u8 = args[1] >> 4;
                 const item_idx: u8 = args[2];
                 const threshold: u32 = args[3];
@@ -150,29 +151,29 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     if (total >= threshold) return false;
                 }
             },
-            0x1B => { // event_flags[idx] & mask != 0 (`save + 0x9FDF`)
+            .event_flag_set => { // event_flags[idx] & mask != 0 (`save + 0x9FDF`)
                 if ((self.event_flags[args[0]] & args[1]) == 0) return false;
             },
-            0x1C => { // event_flags[idx] & mask == 0
+            .event_flag_clear => { // event_flags[idx] & mask == 0
                 if ((self.event_flags[args[0]] & args[1]) != 0) return false;
             },
-            0x1D => { // temp_flags[idx] & mask != 0 (`glob + 0x12B0`)
+            .temp_flag_set => { // temp_flags[idx] & mask != 0 (`glob + 0x12B0`)
                 if ((self.temp_flags[args[0]] & args[1]) == 0) return false;
             },
-            0x1E => { // temp_flags[idx] & mask == 0
+            .temp_flag_clear => { // temp_flags[idx] & mask == 0
                 if ((self.temp_flags[args[0]] & args[1]) != 0) return false;
             },
-            0x1F => { // World map X base-100 inclusive half-cell bounds
+            .world_x_between => { // World map X base-100 inclusive half-cell bounds
                 const min_x = @as(i32, args[0]) * 100 + args[1];
                 const max_x = @as(i32, args[2]) * 100 + args[3];
                 if (psx_hx < min_x or psx_hx > max_x) return false;
             },
-            0x20 => { // World map Y base-100 inclusive half-cell bounds
+            .world_y_between => { // World map Y base-100 inclusive half-cell bounds
                 const min_y = @as(i32, args[0]) * 100 + args[1];
                 const max_y = @as(i32, args[2]) * 100 + args[3];
                 if (psx_hy < min_y or psx_hy > max_y) return false;
             },
-            0x21 => { // Castle level (`save + 0x98F8`, `SLUS_009.58 @ 0x8009D7A0`)
+            .castle_level_cmp => { // Castle level (`save + 0x98F8`, `SLUS_009.58 @ 0x8009D7A0`)
                 const lvl = self.castle_level;
                 switch (args[0]) {
                     0 => if (lvl != args[1]) return false,
@@ -181,13 +182,13 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     else => {},
                 }
             },
-            0x22 => { // recruit_flags[idx] & mask != 0 (`save + 0x98FE`)
+            .recruit_flag_set => { // recruit_flags[idx] & mask != 0 (`save + 0x98FE`)
                 if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) == 0) return false;
             },
-            0x23 => { // recruit_flags[idx] & mask == 0
+            .recruit_flag_clear => { // recruit_flags[idx] & mask == 0
                 if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) != 0) return false;
             },
-            0x24 => { // Actor facing == / != dir (`SLUS_009.58 @ 0x8009D890`)
+            .actor_facing_cmp => { // Actor facing == / != dir (`SLUS_009.58 @ 0x8009D890`)
                 const slot = args[1];
                 if (slot >= max_actors or !self.actors[slot].present) return false;
                 const actor_dir = dirToPsx(self.actors[slot].facing);
@@ -197,7 +198,7 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     if (actor_dir == args[2]) return false;
                 }
             },
-            0x25 => { // Event timer elapsed seconds (`save + 0x9D72`, `SLUS_009.58 @ 0x8009D8F0`)
+            .timer_elapsed => { // Event timer elapsed seconds (`save + 0x9D72`, `SLUS_009.58 @ 0x8009D8F0`)
                 const slot = args[1];
                 if (slot >= self.timers.len) return false;
                 const threshold: u32 = @as(u32, args[2]) * 3600 + @as(u32, args[3]) * 60 + @as(u32, args[4]);
@@ -208,7 +209,7 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     if (elapsed > threshold) return false;
                 }
             },
-            0x26 => { // Active party member count (`SLUS_009.58 @ 0x8009D994`)
+            .party_count_cmp => { // Active party member count (`SLUS_009.58 @ 0x8009D994`)
                 const slots = input.party_slots orelse return false;
                 var count: u8 = 0;
                 for (slots[0..6]) |cid| if (cid != 0) {
@@ -221,7 +222,7 @@ pub fn evalPredicate(self: anytype, room: *const RoomEvents, pred: []const u8, i
                     else => {},
                 }
             },
-            0x28 => { // Weather / global field byte (`save + 0x94FC`, `SLUS_009.58 @ 0x8009DAF8`)
+            .weather_cmp => { // Weather / global field byte (`save + 0x94FC`, `SLUS_009.58 @ 0x8009DAF8`)
                 if (args[0] == 0) {
                     if (self.weather_state != args[1]) return false;
                 } else if (args[0] == 1) {

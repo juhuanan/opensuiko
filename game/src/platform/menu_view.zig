@@ -187,10 +187,11 @@ fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Contex
         menuText(context, "Party Bag", 174, 100, 18, .sky_blue);
         const bag = menu.s2BagItems();
         const start = menu.slot -| 7;
+        const rows = context.menuList(168, 142, 23, 15);
         if (bag.len == 0) menuText(context, "No items.", 174, 142, 18, .light_gray);
         for (start..@min(bag.len, start + 9)) |i| {
             const offer = bag[i];
-            context.numberText("{s}{s}", .{ if (i == menu.slot) "> " else "  ", offer.name }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 15, if (offer.category == 4) .ray_white else .gray);
+            rows.row(i - start, i == menu.slot, offer.name, if (offer.category == 4) .ray_white else .gray);
         }
         if (menu.phase == .confirm_appraisal and menu.slot < bag.len) {
             frame(context, layout.dialog);
@@ -204,8 +205,9 @@ fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Contex
     }
     const inventory = game.progress.party.at(menu.member).inventory;
     context.numberText("< {s} >", .{context.memberName(game.progress.party.at(menu.member))}, 174, 100, 18, .sky_blue);
+    const rows = context.menuList(168, 142, 23, 15);
     for (inventory.slots, 0..) |slot, i| if (slot) |item| {
-        context.numberText("{s}{s}", .{ if (i == menu.slot) "> " else "  ", stackName(context, item) }, 168, 142 + @as(i32, @intCast(i)) * 23, 15, if (item.identified) .gray else .ray_white);
+        rows.row(i, i == menu.slot, stackName(context, item), if (item.identified) .gray else .ray_white);
     };
     if (menu.phase == .confirm_appraisal) {
         const item = inventory.slots[menu.slot].?;
@@ -225,7 +227,10 @@ fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Contex
 fn drawStorage(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Storage", 174, 65, 22, .gold);
-    for ([_][]const u8{ "Deposit", "Withdraw", "End" }, 0..) |label, i| context.numberText("{s}{s}", .{ if (menu.service_action == i) "> " else "  ", context.label(.menu, label, label) }, 174, 130 + @as(i32, @intCast(i)) * 48, 20, .ray_white);
+    const rows = context.menuList(174, 130, 48, 20);
+    for ([_][]const u8{ "Deposit", "Withdraw", "End" }, 0..) |label, i| {
+        rows.row(i, menu.service_action == i, context.label(.menu, label, label), .ray_white);
+    }
     menuText(context, "254 bundles per item type.", 174, 304, 15, .sky_blue);
     menuText(context, "Supplies withdraw at full uses.", 174, 330, 15, .light_gray);
 }
@@ -233,6 +238,7 @@ fn drawStorage(menu: pause.State, context: *const ui.Context) void {
 fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, if (menu.storage_withdraw) "Withdraw" else "Deposit", 174, 65, 22, .gold);
+    const rows = context.menuList(168, 142, 23, 14);
     if (menu.is_s2) {
         menuText(context, if (menu.storage_withdraw) "Warehouse" else "Party Bag", 174, 103, 18, .sky_blue);
         const items = if (menu.storage_withdraw) menu.s2StorageItems() else menu.s2BagItems();
@@ -240,7 +246,7 @@ fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Con
         if (items.len == 0) menuText(context, "No items.", 174, 153, 18, .light_gray);
         for (start..@min(items.len, start + 9)) |i| {
             const offer = items[i];
-            context.numberText("{s}{s}  {d}p", .{ if (i == menu.slot) "> " else "  ", offer.name, offer.price }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 14, .ray_white);
+            rows.rowFmt(i - start, i == menu.slot, "{s}  {d}p", .{ offer.name, offer.price }, .ray_white);
         }
         if (menu.phase == .confirm_storage and menu.slot < items.len) {
             frame(context, layout.dialog);
@@ -258,7 +264,11 @@ fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Con
     if (count == 0) menuText(context, "No items.", 174, 153, 18, .light_gray);
     for (start..@min(count, start + 9)) |i| {
         const item = if (menu.storage_withdraw) game.progress.storage.itemAt(i).? else game.progress.party.at(menu.member).inventory.slots[i].?.id;
-        context.numberText("{s}{s}  x{d}", .{ if (i == menu.slot) "> " else "  ", if (menu.storage_withdraw) context.label(.item, @tagName(item), item.name()) else stackName(context, game.progress.party.at(menu.member).inventory.slots[i].?), game.progress.storage.quantity(item) }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 14, .ray_white);
+        const label = if (menu.storage_withdraw)
+            context.label(.item, @tagName(item), item.name())
+        else
+            stackName(context, game.progress.party.at(menu.member).inventory.slots[i].?);
+        rows.rowFmt(i - start, i == menu.slot, "{s}  x{d}", .{ label, game.progress.storage.quantity(item) }, .ray_white);
     }
     if (menu.phase == .confirm_storage) {
         frame(context, layout.dialog);
@@ -346,9 +356,13 @@ fn drawFormation(menu: pause.State, game: field.State, context: *const ui.Contex
     frame(context, layout.list);
     menuText(context, "Formation", 174, 64, 22, .gold);
     menuText(context, if (menu.phase == .formation) "Choose a position to swap." else "Choose its new position.", 174, 98, 15, .ray_white);
+    const rows = context.menuList(174, 134, 27, 18);
+    const active_cursor = if (menu.phase == .formation) menu.member else menu.target;
     for (0..game.progress.party.len) |slot| {
         const member = combat.formationMember(slot);
-        context.numberText("{s}{d} {s}  {s}", .{ if ((if (menu.phase == .formation) menu.member else menu.target) == slot) "> " else "  ", slot + 1, if (slot < 3) "Front" else "Back", context.memberName(combat.progress.party.at(member)) }, 174, 134 + @as(i32, @intCast(slot)) * 27, 18, if (menu.phase == .formation_target and slot == menu.member) .sky_blue else .ray_white);
+        const row_label = if (slot < 3) "Front" else "Back";
+        const color: rl.Color = if (menu.phase == .formation_target and slot == menu.member) .sky_blue else .ray_white;
+        rows.rowFmt(slot, active_cursor == slot, "{d} {s}  {s}", .{ slot + 1, row_label, context.memberName(combat.progress.party.at(member)) }, color);
     }
     menuText(context, "Up/Down: position   Enter: select", 174, 318, 14, .light_gray);
 }
@@ -360,16 +374,18 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
     context.numberText("{s}: {s}", .{ context.label(.menu, "Equipment", "Equipment"), context.memberName(combat.progress.party.at(menu.member)) }, 174, 64, 20, .gold);
     const names = [_][]const u8{ "Head", "Body", "Shield", "Accessory 1", "Accessory 2" };
     if (menu.phase == .equipment) {
+        const slot_rows = context.menuList(174, 110, 31, 16);
         for (std.enums.values(@TypeOf(menu.equipment_slot)), 0..) |slot, i| {
             const current = combat.characterAt(menu.member).loadout.get(slot);
             const name = if (current) |id| context.label(.item, rules.equipment[id].id, rules.equipment[id].name) else context.label(.menu, "None", "None");
-            context.numberText("{s}{s}: {s}", .{ if (slot == menu.equipment_slot) "> " else "  ", context.label(.menu, names[i], names[i]), name }, 174, 110 + @as(i32, @intCast(i)) * 31, 16, .ray_white);
+            slot_rows.rowFmt(i, slot == menu.equipment_slot, "{s}: {s}", .{ context.label(.menu, names[i], names[i]), name }, .ray_white);
         }
         menuText(context, "Left/Right: member   Up/Down: slot", 174, 303, 14, .light_gray);
         menuText(context, "Z: select slot   X: back", 174, 331, 14, .light_gray);
         return;
     }
     context.numberText("{s} - choose carried item", .{names[@backingInt(menu.equipment_slot)]}, 174, 99, 16, .gold);
+    const item_rows = context.menuList(174, 133, 23, 16);
     if (menu.is_s2) {
         const bag = menu.s2BagItems();
         const start = menu.slot -| 5;
@@ -380,7 +396,8 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
                 combat.checkEquipment(menu.member, menu.equipment_slot, gear) catch break :available false;
                 break :available true;
             } else false;
-            context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) context.label(.menu, "Remove", "Remove") else bag[index - 1].name }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
+            const label = if (index == 0) context.label(.menu, "Remove", "Remove") else bag[index - 1].name;
+            item_rows.row(index - start, index == menu.slot, label, if (enabled) .ray_white else .gray);
         }
         const selected = if (menu.slot == 0 or menu.slot > bag.len) null else pause.State.s2EquipmentIndex(combat, bag[menu.slot - 1]);
         const available = if (menu.slot == 0 or selected != null) checked: {
@@ -402,7 +419,8 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
             combat.checkEquipment(menu.member, menu.equipment_slot, gear) catch break :available false;
             break :available true;
         } else false;
-        context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) context.label(.menu, "Remove", "Remove") else stackName(context, inventory.slots[index - 1].?) }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
+        const label = if (index == 0) context.label(.menu, "Remove", "Remove") else stackName(context, inventory.slots[index - 1].?);
+        item_rows.row(index - start, index == menu.slot, label, if (enabled) .ray_white else .gray);
     }
     const selected = if (menu.slot == 0) null else combat.gearIndex(inventory.slots[menu.slot - 1].?.id);
     const available = if (menu.slot == 0 or selected != null) checked: {
@@ -580,16 +598,20 @@ fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) vo
     if (menu.s2_shop_len > 0) {
         menuText(context, menu.s2_shop_title, 24, 64, 22, .gold);
         if (menu.phase == .shop) {
-            for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.shop_choice == index) "> " else "  ", context.label(.menu, label, label) }, 28, 112 + @as(i32, @intCast(index)) * 36, 20, .ray_white);
+            const choices = context.menuList(28, 112, 36, 20);
+            for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| {
+                choices.row(index, menu.shop_choice == index, context.label(.menu, label, label), .ray_white);
+            }
             context.numberText("Bag {d}/32   Potch: {d}", .{ menu.s2_bag_len, game.progress.money }, 28, 246, 17, .ray_white);
             menuText(context, "Z: choose    X: back", 28, 344, 14, .light_gray);
             return;
         }
         const offers = menu.s2ShopOffers();
         const stock_start = menu.stock_slot -| 2;
+        const rows = context.menuList(28, 110, 27, 17);
         for (stock_start..@min(stock_start + 4, offers.len)) |index| {
             const offer = offers[index];
-            context.numberText("{s}{s}  {d} Potch", .{ if (index == menu.stock_slot) "> " else "  ", offer.name, offer.price }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
+            rows.rowFmt(index - stock_start, index == menu.stock_slot, "{s}  {d} Potch", .{ offer.name, offer.price }, .ray_white);
         }
         context.numberText("Bag {d}/32   Potch: {d}", .{ menu.s2_bag_len, game.progress.money }, 28, 234, 17, .gold);
         if (menu.phase == .confirm_buy) {
@@ -601,7 +623,10 @@ fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) vo
     }
     menuText(context, "Item Shop", 24, 64, 22, .gold);
     if (menu.phase == .shop) {
-        for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.shop_choice == index) "> " else "  ", context.label(.menu, label, label) }, 28, 112 + @as(i32, @intCast(index)) * 36, 20, .ray_white);
+        const choices = context.menuList(28, 112, 36, 20);
+        for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| {
+            choices.row(index, menu.shop_choice == index, context.label(.menu, label, label), .ray_white);
+        }
         menuText(context, "Supplies and rune crystals available.", 28, 246, 17, .ray_white);
         menuText(context, "Nine inventory slots per member.", 28, 276, 15, .light_gray);
         menuText(context, "Z: choose    X: back", 28, 344, 14, .light_gray);
@@ -611,11 +636,17 @@ fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) vo
     const rules = game.item_rules.?;
     const stock = menu.shopStock(rules);
     const stock_start = menu.stock_slot -| 2;
+    const rows = context.menuList(28, 110, 27, 17);
     for (stock_start..@min(stock_start + 3, stock.len)) |index| {
         const id = stock[index];
         const item = rules.offerGood(id).?;
         const currency = context.label(.menu, "bits", "bits");
-        if (item.uses > 0) context.numberText("{s}{s}  {d} {s} / {d} uses", .{ if (index == menu.stock_slot) "> " else "  ", context.label(.item, @tagName(id), item.name), item.price, currency, item.uses }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white) else context.numberText("{s}{s}  {d} {s}", .{ if (index == menu.stock_slot) "> " else "  ", context.label(.item, @tagName(id), item.name), item.price, currency }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
+        const item_label = context.label(.item, @tagName(id), item.name);
+        if (item.uses > 0) {
+            rows.rowFmt(index - stock_start, index == menu.stock_slot, "{s}  {d} {s} / {d} uses", .{ item_label, item.price, currency, item.uses }, .ray_white);
+        } else {
+            rows.rowFmt(index - stock_start, index == menu.stock_slot, "{s}  {d} {s}", .{ item_label, item.price, currency }, .ray_white);
+        }
     }
     context.text(context.memberName(member), 28, 204, 20, .gold);
     context.numberText("Inventory {d}/9", .{member.inventory.count()}, 28, 234, 17, .ray_white);

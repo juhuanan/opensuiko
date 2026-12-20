@@ -3,6 +3,29 @@ const rl = @import("raylib");
 const ui_font = @import("ui_font");
 const WindowAppearance = @import("field").game_state.event_runtime.WindowAppearance;
 
+/// Declarative vertical cursor-list helper for menu screens (`> label`).
+pub const MenuList = struct {
+    context: *const Context,
+    x: i32,
+    y: i32,
+    row_step: i32,
+    size: i32,
+
+    pub fn rowY(self: MenuList, offset: usize) i32 {
+        return self.y + @as(i32, @intCast(offset)) * self.row_step;
+    }
+
+    pub fn row(self: MenuList, offset: usize, selected: bool, text_label: []const u8, color: rl.Color) void {
+        self.context.numberText("{s}{s}", .{ if (selected) "> " else "  ", text_label }, self.x, self.rowY(offset), self.size, color);
+    }
+
+    pub fn rowFmt(self: MenuList, offset: usize, selected: bool, comptime fmt: []const u8, args: anytype, color: rl.Color) void {
+        var buf: [512]u8 = undefined;
+        const formatted = std.fmt.bufPrint(&buf, fmt, args) catch "";
+        self.row(offset, selected, formatted, color);
+    }
+};
+
 /// Borrows the content font and the renderer's atlas for one frame.
 pub const Context = struct {
     source: ?struct { font: *const ui_font.Font, atlas: rl.Texture2D } = null,
@@ -70,6 +93,10 @@ pub const Context = struct {
 
     pub fn selectedText(self: *const Context, bytes: []const u8, x: i32, y: i32, size: i32, color: rl.Color) void {
         self.text(bytes, x, y - 1, size, color);
+    }
+
+    pub fn menuList(self: *const Context, x: i32, y: i32, row_step: i32, size: i32) MenuList {
+        return .{ .context = self, .x = x, .y = y, .row_step = row_step, .size = size };
     }
 
     pub fn panel(self: *const Context, x: i32, y: i32, w: i32, h: i32) void {

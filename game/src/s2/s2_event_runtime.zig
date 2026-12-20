@@ -160,28 +160,27 @@ pub const State = struct {
     portable_stages: bool = false, // installed by a qualified package host, not a save flag
     unsaved_stage: bool = false, // typed bank state has no disk/legacy representation
     current_room: ?*const RoomEvents = null,
-    // A dropped/unowned resident program may change scene positions, timers
-    // or actor+10. A later direct worker cannot assume those are still idle.
+    // Plain rule: true while no unknown/unhandled script has moved NPCs or timers
+    // behind our back in this room, so direct actor walk scripts stay deterministic.
+    // PS1 note: a dropped/unowned resident program may mutate scene positions or actor+10.
     direct_quiet: bool = false,
     hero_speed: ?u8 = null,
     reserved_single: bool = false,
     actor_hold: ?anyerror = null,
     camera: Camera = .{},
-    // Transient proof of the original eight physical +9465 slots, guests
-    // included. Only qualified New Game seeds it; shared roster padding,
-    // room actor projection and Checkpoint do not establish those bytes.
+    // Plain rule: exact 8-slot party/guest IDs carried from a verified New Game start.
+    // PS1 note: transient proof of original save+0x9465 slots (guests included).
     party_origin_slots: ?[8]u8 = null,
-    // The Bundle-owned dictionary survives restores; observed current values
-    // do not. Never use a retail default in place of a missing saved name.
+    // Plain rule: character name lookup dictionary from the game package (survives saves);
+    // `current_names` holds any runtime hero/castle/alias renames.
     name_table: ?*const NameRoster = null,
     current_names: names.Current = .{},
     // Per-field VM byte +9, NOT manager+9 used by A1F staging.
     face_override: ?u8 = null,
     character_status: ?CharacterStatus = null,
-    // Keep unbound effects pending rather than continuing with fabricated state.
-    // A port observation of native shared scratch, never original card data.
-    // Other routines may use +12CA, so an unobserved owner invalidates
-    // knowledge (null), not physical memory (zero). No module is invoked.
+    // Plain rule: shared argument scratchpad used when a field script invokes an
+    // external overlay (shop, party-join worker, battle, or minigame).
+    // PS1 note: models shared scratch at +0x12CA; unobserved writers invalidate to unknown.
     program_args: program.Bank = program.unknown,
     party_args: ?Scratch = null,
     level_hold: ?anyerror = null,
@@ -190,11 +189,14 @@ pub const State = struct {
     /// A diagnostic field cursor is not part of a checked save. Do not allow
     /// a snapshot to retain its numerical effects and drop its stream.
     unsaved_level_draws: bool = false,
-    /// A physical party list is not evidence for the unformed numerical
-    /// VARIA rows. Only cold Boot grants this independent negative witness.
+    /// Plain rule: characters you have not met yet still have their default uninitialized
+    /// starting stats (known cleanly on a fresh New Game boot).
+    /// PS1 note: physical party list alone does not prove unformed VARIA rows.
     cold_unformed_varia: bool = false,
     program_hold: ?enum { unbound_write, unbound_callback } = null,
     program_caller: ?u8 = null,
+    /// Plain rule: pauses a fiber if a party/status script requests an unsupported mutation
+    /// instead of silently corrupting party membership.
     party_hold: ?PartyHold = null,
     story: [256]u8 = @splat(0),
     event_flags: [256]u8 = @splat(0),
