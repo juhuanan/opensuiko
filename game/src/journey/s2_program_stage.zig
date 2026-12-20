@@ -58,15 +58,15 @@ pub const Driver = struct {
         } };
     }
 
-    /// A State may be returned/moved before its first frame. Borrow only in
+    /// A State may be returned/moved before its first frame. Bind only in
     /// the actual pump; don't retain pointers into a temporary Boot State.
-    pub fn port(self: *Driver, geometry: *const field.Package, vm: *const vm_type.State) !vm_type.StagePort {
+    pub fn prepare(self: *Driver, geometry: *const field.Package, vm: *const vm_type.State) !void {
         if (self.package.events != vm.packet) return error.WrongS2ProgramPackage;
         if (self.bound_host) |owner| if (owner != self) return error.WrongS2ProgramVisit;
         const room = vm.current_room orelse return error.MissingS2StageRoom;
         if (self.session) |*s| {
             if (s.program_vm != vm or s.geometry != geometry) return error.WrongS2ProgramVisit;
-            if (s.visit == vm.room_visit and std.mem.eql(u8, s.room_id, room.room_id)) return self.interface();
+            if (s.visit == vm.room_visit and std.mem.eql(u8, s.room_id, room.room_id)) return;
         }
         var sample = stage.Sample{};
         if (self.next) |n| {
@@ -78,10 +78,6 @@ pub const Driver = struct {
         self.party_block = null;
         self.bound_host = self;
         self.session = try stage.Session.openWithPrograms(self.package.graph, geometry, .{ .region = room.region, .area = room.area }, room.scene_index, vm.room_visit, sample, vm);
-        return self.interface();
-    }
-    fn interface(self: *Driver) vm_type.StagePort {
-        return .{ .owner = self, .drive = drive, .ready = ready, .invalidate = invalidate, .scratch = scratchStage };
     }
 
     /// Native A0C changes the logical scene, not the area overlay. Carry
@@ -96,19 +92,14 @@ pub const Driver = struct {
         self.next = .{ .visit = vm.room_visit + 1, .room = target.room_id, .sample = .{ .banks = .{ s.banks[0].observed, s.banks[1].observed }, .complete = s.complete } };
     }
 
-    fn instance(raw: *anyopaque) *Driver {
-        return @ptrCast(@alignCast(raw));
-    }
-    fn ready(raw: *anyopaque, vm: *const vm_type.State) bool {
-        const self = instance(raw);
+    pub fn ready(self: *const Driver, vm: *const vm_type.State) bool {
         const s = if (self.session) |*v| v else return false;
         return self.package.events == vm.packet and s.program_vm == vm and s.visit == vm.room_visit and s.complete == true and s.pending == null;
     }
     // Only a presently published portable FAMILY in the selected bank can
     // lend an issue. A bank number, stale previous read or cached pair cannot.
-    fn scratchStage(raw: *anyopaque, vm: *const vm_type.State, call: @FieldType(stage.NormalizedProgram, "call")) ?vm_type.ScratchStage {
-        const self = instance(raw);
-        if (self.party_source == null or self.bound_host != self or !ready(raw, vm)) return null;
+    pub fn scratchStage(self: *const Driver, vm: *const vm_type.State, call: @FieldType(stage.NormalizedProgram, "call")) ?vm_type.ScratchStage {
+        if (self.party_source == null or self.bound_host != self or !self.ready(vm)) return null;
         const s = if (self.session) |*v| v else return null;
         const reg = s.modules orelse return null;
         if (reg.at(s.room_id, call.event, call.pc) != call or reg.party_in == null) return null;
@@ -122,8 +113,7 @@ pub const Driver = struct {
             !reg.party_in.?.workers[bank].matches(r)) return null;
         return .{ .owner = s, .visit = s.visit, .read = read.issue, .revision = s.serial };
     }
-    fn invalidate(raw: *anyopaque, vm: *const vm_type.State) void {
-        const self = instance(raw);
+    pub fn invalidate(self: *Driver, vm: *const vm_type.State) void {
         if (self.session) |*s| if (s.program_vm == vm and s.visit == vm.room_visit) self.revoke();
     }
     pub fn revoke(self: *Driver) void {
@@ -137,8 +127,8 @@ pub const Driver = struct {
             };
         };
     }
-    fn drive(raw: *anyopaque, vm: *const vm_type.State, fi: u8, pc: usize, args: [3]u8, prior: ?vm_type.StageToken) vm_type.StageStep {
-        return instance(raw).instruction(vm, fi, pc, args, prior) catch |e| .{ .held = e };
+    pub fn drive(self: *Driver, vm: *const vm_type.State, fi: u8, pc: usize, args: [3]u8, prior: ?vm_type.StageToken) vm_type.StageStep {
+        return self.instruction(vm, fi, pc, args, prior) catch |e| .{ .held = e };
     }
     fn instruction(self: *Driver, vm: *const vm_type.State, fi: u8, pc: usize, args: [3]u8, prior: ?vm_type.StageToken) !vm_type.StageStep {
         const s = if (self.session) |*v| v else return error.MissingS2StageHost;

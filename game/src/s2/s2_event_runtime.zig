@@ -94,20 +94,27 @@ const EffectSlot = struct {
 };
 const paths = program.actor_paths;
 
-pub const LevelPort = struct {
-    owner: *anyopaque,
-    apply: *const fn (*anyopaque, *const State, *const program.levels.Site) anyerror!?program.Bank,
+/// Default headless host used by `State.tick(input)` when no external Journey
+/// level-growth or program-stage driver is attached.
+pub const NoHost = struct {
+    pub fn hasStage(_: NoHost) bool {
+        return false;
+    }
+    pub fn applyLevel(_: NoHost, _: *const State, _: *const program.levels.Site) anyerror!?program.Bank {
+        return error.UnboundS2LevelCustody;
+    }
+    pub fn stageDrive(_: NoHost, _: *const State, _: u8, _: usize, _: [3]u8, _: ?StageToken) StageStep {
+        return .{ .held = error.MissingS2StageHost };
+    }
+    pub fn stageReady(_: NoHost, _: *const State) bool {
+        return false;
+    }
+    pub fn stageInvalidate(_: NoHost, _: *const State) void {}
+    pub fn stageScratch(_: NoHost, _: *const State, _: *const program.calls.Call) ?ScratchStage {
+        return null;
+    }
 };
 
-pub const StagePort = struct {
-    owner: *anyopaque,
-    drive: *const fn (*anyopaque, *const State, u8, usize, [3]u8, ?StageToken) StageStep,
-    ready: *const fn (*anyopaque, *const State) bool,
-    invalidate: *const fn (*anyopaque, *const State) void,
-    /// Optional immutable read identity from the actual selected normal
-    /// stage. Older/unqualified providers do not get a cross-frame carry.
-    scratch: ?*const fn (*anyopaque, *const State, *const program.calls.Call) ?ScratchStage = null,
-};
 const Scratch = struct {
     vm: *const State,
     stage: ScratchStage,
@@ -128,12 +135,10 @@ const Camera = struct {
 };
 
 pub const TickInput = struct {
-    levels: ?LevelPort = null,
     actor_port: ?ActorPort = null,
     /// Only for the original room-entry initializer. Normal A1C issues
     /// borrow the previous field pass, never these tick's position arguments.
     entry_view: ?FieldView = null,
-    stage: ?StagePort = null,
     hero_x: i32,
     hero_y: i32,
     hero_facing: field.Direction,
@@ -721,16 +726,15 @@ pub const State = struct {
         for (self.effects) |fx| if (fx.handle != null) return false;
         return true;
     }
-    pub fn partyArgSource(self: *const State, fi: u8, writer: *const program.Write, input: TickInput) ?Scratch {
-        const stage = input.stage orelse return null;
-        const take = stage.scratch orelse return null;
+    pub fn partyArgSource(self: *const State, fi: u8, writer: *const program.Write, host: anytype) ?Scratch {
+        if (!host.hasStage()) return null;
         const room = self.current_room orelse return null;
         const reg = if (self.packet.program_calls) |*v| v else return null;
         if (reg.party_in == null or !self.portable_stages or !self.plainPartyFrame() or writer.encoding != .bytes or writer.values_hex.len != 8 or
             self.fibers[fi].native_child != null or self.fibers[fi].event_index != writer.event) return null;
         const call = reg.at(room.room_id, writer.event, @intCast(writer.after())) orelse return null;
         if (call.mode != 0 or !call.matches(self.fibers[fi].script_hex)) return null;
-        const stamp = take(stage.owner, self, call) orelse return null;
+        const stamp = host.stageScratch(self, call) orelse return null;
         return .{ .vm = self, .fiber = fi, .writer = writer, .call = call, .stage = stamp, .phase = .written };
     }
     pub fn stillAdjacent(self: *const State, s: Scratch) bool {
@@ -755,11 +759,10 @@ pub const State = struct {
         const s = self.party_args orelse return false;
         return s.phase == .at_call and s.call == call and s.fiber == fi and self.stillAdjacent(s) and std.meta.eql(s.stage, stage);
     }
-    fn nextPartyArgFrame(self: *State, input: TickInput) bool {
+    fn nextPartyArgFrame(self: *State, host: anytype) bool {
         const s = if (self.party_args) |*v| v else return false;
-        const stage = input.stage orelse return false;
-        const take = stage.scratch orelse return false;
-        const stamp = take(stage.owner, self, s.call) orelse return false;
+        if (!host.hasStage()) return false;
+        const stamp = host.stageScratch(self, s.call) orelse return false;
         if (s.phase != .sealed or !self.stillAdjacent(s.*) or !std.meta.eql(stamp, s.stage)) return false;
         s.phase = .next_frame;
         return true;
@@ -784,6 +787,10 @@ pub const State = struct {
     }
 
     pub fn tick(self: *State, input: TickInput) void {
+        self.tickWithHost(input, NoHost{});
+    }
+
+    pub fn tickWithHost(self: *State, input: TickInput, host: anytype) void {
         if (self.current_room == null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
         self.timer_subtick += 1;
         if (self.timer_subtick >= 60) {
@@ -800,7 +807,7 @@ pub const State = struct {
             if (w.visit != self.room_visit or !f.active or f.event_index != w.event or f.pc != w.pc or f.peekByte(w.pc) != 0x73) return;
             self.level_wait = null;
             self.level_hold = null;
-            self.pumpFrom(self.current_room.?, f.trigger_mask, input, w.fiber);
+            self.pumpFrom(self.current_room.?, f.trigger_mask, input, w.fiber, host);
             return;
         }
 
@@ -813,7 +820,7 @@ pub const State = struct {
         // A new host frame may have run a native stat/UI owner. This is
         // evidence expiry, not an assertion that RAM was cleared. Adjacent
         // instructions in the same dispatch still share the exact prefix.
-        if (!self.nextPartyArgFrame(input)) {
+        if (!self.nextPartyArgFrame(host)) {
             self.expirePartyArgs();
             self.program_args = program.unknown;
         }
@@ -869,7 +876,7 @@ pub const State = struct {
         self.scanTriggers(0x80, input);
 
         // 3. Pump active fibers (`0x01 | 0x80`).
-        self.pumpFibers(0x81, input);
+        self.pumpFibersWithHost(0x81, input, host);
     }
 
     pub fn takeWarp(self: *State) ?WarpRequest {
@@ -1117,11 +1124,15 @@ pub const State = struct {
     }
 
     pub fn pumpFibers(self: *State, mask: u8, input: TickInput) void {
-        const room = self.current_room orelse return;
-        self.pumpFrom(room, mask, input, 0);
+        self.pumpFibersWithHost(mask, input, NoHost{});
     }
 
-    fn pumpFrom(self: *State, room: *const RoomEvents, mask: u8, input: TickInput, first: usize) void {
+    pub fn pumpFibersWithHost(self: *State, mask: u8, input: TickInput, host: anytype) void {
+        const room = self.current_room orelse return;
+        self.pumpFrom(room, mask, input, 0, host);
+    }
+
+    fn pumpFrom(self: *State, room: *const RoomEvents, mask: u8, input: TickInput, first: usize, host: anytype) void {
         for (first..max_fibers) |fi| {
             if (self.level_hold != null or self.program_hold != null or self.pending_party_change != null or self.party_hold != null) return;
             var safety: usize = 0;
@@ -1181,7 +1192,7 @@ pub const State = struct {
                 const keep_running = if (is_child and next_byte == 0x49)
                     stepNativeChildWait(f)
                 else
-                    self.execOpcode(room, @intCast(fi), input);
+                    self.execOpcodeWithHost(room, @intCast(fi), input, host);
                 if (is_child) {
                     const cursor = &f.native_child.?;
                     if (f.actor_hold != null or !f.active or f.pc < previous_pc or f.pc > cursor.span.end_pc - 2) {
@@ -1627,17 +1638,16 @@ pub const State = struct {
     // 800A22C4 → 80073E24/mode3: if below the floor, grow the
     // current VARIA record, then clear its EXP. The seven scratch writes
     // follow native per-stat refresh, not a roster membership mutation.
-    pub fn applyLevel(self: *State, room: *const RoomEvents, idx: u8, rows: []const program.levels.Site, port: ?LevelPort) !void {
+    pub fn applyLevel(self: *State, room: *const RoomEvents, idx: u8, rows: []const program.levels.Site, host: anytype) !void {
         const f = &self.fibers[idx];
         if (f.native_child != null or f.child_of != null or f.event_index >= room.events.len) return error.UnboundS2LevelSite;
         const source = room.events[f.event_index].script_hex;
         const site = program.levels.lookup(rows, room.room_id, f.event_index, f.pc) orelse return error.UnboundS2LevelSite;
         if (f.script_hex.ptr != source.ptr or f.script_hex.len != source.len or !site.matches(source, room.room_id, f.event_index, f.pc)) return error.UnboundS2LevelSite;
-        const host = port orelse return error.UnboundS2LevelCustody;
         if (self.executing_level != null) return error.UnboundS2LevelCustody;
         self.executing_level = site;
         defer self.executing_level = null;
-        if (try host.apply(host.owner, self, site)) |bank| {
+        if (try host.applyLevel(self, site)) |bank| {
             self.expirePartyArgs();
             self.program_args = bank;
             self.unsaved_level_draws = true;
@@ -1646,7 +1656,11 @@ pub const State = struct {
     }
 
     pub fn execOpcode(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) bool {
-        return opcodes_mod.execOpcode(self, room, fiber_idx, input);
+        return opcodes_mod.execOpcode(self, room, fiber_idx, input, NoHost{});
+    }
+
+    pub fn execOpcodeWithHost(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput, host: anytype) bool {
+        return opcodes_mod.execOpcode(self, room, fiber_idx, input, host);
     }
 };
 

@@ -38,13 +38,13 @@ pub fn jumpToLabel(f: *Fiber, target_label: u8) void {
     }
 }
 
-pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: anytype) bool {
+pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: anytype, host: anytype) bool {
     var f = &self.fibers[fiber_idx];
     const opcode_pc = f.pc;
     const op = readByte(f) orelse return false;
     if (op == 0x73) if (self.packet.level_floors) |rows| {
         f.pc = opcode_pc;
-        self.applyLevel(room, fiber_idx, rows, input.levels) catch |err| {
+        self.applyLevel(room, fiber_idx, rows, host) catch |err| {
             self.level_hold = err;
             self.level_wait = .{ .visit = self.room_visit, .fiber = fiber_idx, .event = f.event_index, .pc = opcode_pc };
             return false;
@@ -669,7 +669,7 @@ pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: 
             if (self.portable_stages) {
                 const after = f.pc;
                 f.pc = opcode_pc;
-                const step = if (input.stage) |port| port.drive(port.owner, self, fiber_idx, opcode_pc, raw, f.stage_token) else StageStep{ .held = error.MissingS2StageHost };
+                const step = if (host.hasStage()) host.stageDrive(self, fiber_idx, opcode_pc, raw, f.stage_token) else StageStep{ .held = error.MissingS2StageHost };
                 switch (step) {
                     .wait => |token| {
                         self.unsaved_stage = true;
@@ -865,7 +865,7 @@ pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: 
                 // verified program bank. This does not acknowledge or perform
                 // the audio request; preserve the existing unsupported stop.
                 if (self.portable_stages) {
-                    if (input.stage) |port| port.invalidate(port.owner, self);
+                    if (host.hasStage()) host.stageInvalidate(self);
                 }
                 f.active = false;
                 return false;
@@ -878,7 +878,7 @@ pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: 
             if (row) |r| {
                 if (r.apply(&self.program_args, f.script_hex, room.room_id, f.event_index, opcode_pc)) |_| {
                     f.pc = r.after();
-                    self.party_args = self.partyArgSource(fiber_idx, r, input);
+                    self.party_args = self.partyArgSource(fiber_idx, r, host);
                     return true;
                 } else |_| {}
             }
@@ -921,7 +921,7 @@ pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: 
             f.pc = opcode_pc;
             // A46's native +0B test precedes its operands. While a
             // stage issuer may still publish, yield only this fiber.
-            if (self.portable_stages and (input.stage == null or !input.stage.?.ready(input.stage.?.owner, self))) {
+            if (self.portable_stages and (!host.hasStage() or !host.stageReady(self))) {
                 f.stage_block = error.AwaitingS2ProgramStage;
                 return false;
             }
@@ -936,7 +936,7 @@ pub fn execOpcode(self: anytype, room: *const RoomEvents, fiber_idx: u8, input: 
             // A request does not invoke the original overlay. Keep the
             // witness only for an authentic pending site with the staged
             // host; that host must still qualify the *resident worker*.
-            if (!self.portable_stages or input.stage == null or self.pendingProgram() == null)
+            if (!self.portable_stages or !host.hasStage() or self.pendingProgram() == null)
                 self.invalidatePartyOrigin();
             return false;
         },

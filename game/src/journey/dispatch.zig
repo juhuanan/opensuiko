@@ -10,6 +10,7 @@ const exploration = @import("exploration.zig");
 const events_host = @import("events_host.zig");
 const modes = @import("modes.zig");
 const s2_battle_bridge = @import("s2_battle_bridge.zig");
+const s2_program_stage = @import("s2_program_stage.zig");
 const s2_services = @import("s2_services.zig");
 
 /// Priority order when overlapping modal or traversal states could otherwise compete:
@@ -251,14 +252,55 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     }
 }
 
-const FieldLevelHost = struct {
+/// Typed Journey host adapter for the S2 event VM: handles level-growth sites
+/// and optional staged-program drivers directly without `*anyopaque` vtables.
+const FieldVmHost = struct {
     state: *journey.State,
     draws: ?*battle.systems.Draws,
-    fn apply(raw: *anyopaque, vm: *const s2_event_runtime.State, site: *const s2_event_runtime.program.levels.Site) anyerror!?s2_event_runtime.program.Bank {
-        const h: *@This() = @ptrCast(@alignCast(raw));
-        if (h.state.s2.vm == null or vm != &h.state.s2.vm.?) return error.UnboundS2LevelCustody;
-        const session = if (h.state.s2.growth) |*s| s else return error.UnboundS2LevelCustody;
-        return session.apply(h.state, vm, site, h.draws);
+    stage: ?*s2_program_stage.Driver,
+
+    pub fn hasStage(self: FieldVmHost) bool {
+        return self.stage != null;
+    }
+
+    pub fn applyLevel(
+        self: FieldVmHost,
+        vm: *const s2_event_runtime.State,
+        site: *const s2_event_runtime.program.levels.Site,
+    ) anyerror!?s2_event_runtime.program.Bank {
+        if (self.state.s2.vm == null or vm != &self.state.s2.vm.?) return error.UnboundS2LevelCustody;
+        const session = if (self.state.s2.growth) |*s| s else return error.UnboundS2LevelCustody;
+        return session.apply(self.state, vm, site, self.draws);
+    }
+
+    pub fn stageDrive(
+        self: FieldVmHost,
+        vm: *const s2_event_runtime.State,
+        fi: u8,
+        pc: usize,
+        args: [3]u8,
+        prior: ?s2_event_runtime.StageToken,
+    ) s2_event_runtime.StageStep {
+        return if (self.stage) |driver|
+            driver.drive(vm, fi, pc, args, prior)
+        else
+            .{ .held = error.MissingS2StageHost };
+    }
+
+    pub fn stageReady(self: FieldVmHost, vm: *const s2_event_runtime.State) bool {
+        return if (self.stage) |driver| driver.ready(vm) else false;
+    }
+
+    pub fn stageInvalidate(self: FieldVmHost, vm: *const s2_event_runtime.State) void {
+        if (self.stage) |driver| driver.invalidate(vm);
+    }
+
+    pub fn stageScratch(
+        self: FieldVmHost,
+        vm: *const s2_event_runtime.State,
+        call: *const s2_event_runtime.program.calls.Call,
+    ) ?s2_event_runtime.ScratchStage {
+        return if (self.stage) |driver| driver.scratchStage(vm, call) else null;
     }
 };
 
@@ -347,8 +389,14 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             }
         }
         if (state.s2.vm) |*vm| {
-            const stage = if (state.s2.program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
-            var levels = FieldLevelHost{ .state = state, .draws = frame.s2_level_draws };
+            const stage_driver: ?*s2_program_stage.Driver = if (state.s2.program_stage) |*driver| blk: {
+                if (vm.current_room != null) {
+                    try driver.prepare(&state.package, vm);
+                    break :blk driver;
+                }
+                break :blk null;
+            } else null;
+            const vm_host = FieldVmHost{ .state = state, .draws = frame.s2_level_draws, .stage = stage_driver };
             var bag_buf: [64]s2_event_runtime.S2BagEntry = undefined;
             var bag_len: usize = 0;
             for (state.combat.progress.party.items()) |member| {
@@ -375,9 +423,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                     }
                 }
             }
-            vm.tick(.{
-                .levels = .{ .owner = &levels, .apply = FieldLevelHost.apply },
-                .stage = stage,
+            vm.tickWithHost(.{
                 .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
                 .hero_x = state.field_state.x,
                 .hero_y = state.field_state.y,
@@ -391,9 +437,8 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .bag = bag_buf[0..bag_len],
                 .storage = storage_buf[0..storage_len],
                 .live_services = state.s2.live_battles,
-            });
-            if (stage != null) {
-                const d = &state.s2.program_stage.?;
+            }, vm_host);
+            if (stage_driver) |d| {
                 try d.receive(vm);
                 d.tickParty(vm, s2_event_runtime.activePartySlots(&state.combat));
             }
