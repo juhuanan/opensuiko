@@ -69,8 +69,8 @@ const Slice = struct {
         self.packet.rooms = &self.room;
         // This synthetic packet has no native program registry. Keep the
         // real driver bound to the real package, not to this test slice.
-        s.s2_program_stage = null;
-        s.s2_vm.?.packet = &self.packet;
+        s.s2.program_stage = null;
+        s.s2.vm.?.packet = &self.packet;
     }
     // VC09 events 74/75 are otherwise identical at this condition.
     // Re-run their complete native predicates, with only the post-admission
@@ -79,7 +79,7 @@ const Slice = struct {
         const saved = self.events[0];
         defer self.events[0] = saved;
         self.events[0] = .{ .trigger_mask = 1, .predicate_hex = pred, .script_hex = "092704fffe" };
-        const vm = &s.s2_vm.?;
+        const vm = &s.s2.vm.?;
         const before = vm.story[0x27];
         defer vm.story[0x27] = before;
         const input: runtime.TickInput = .{ .hero_x = s.field_state.x, .hero_y = s.field_state.y, .hero_facing = s.field_state.facing, .party_slots = runtime.activePartySlots(&s.combat) };
@@ -91,7 +91,7 @@ const Slice = struct {
     }
     fn run(self: *@This(), s: *journey.State, script: []const u8) void {
         self.events[0].script_hex = script;
-        s.s2_vm.?.enterRoomAt(self.room[0].room_id, .{ .hero_x = s.field_state.x, .hero_y = s.field_state.y, .hero_facing = s.field_state.facing, .party_slots = runtime.activePartySlots(&s.combat) });
+        s.s2.vm.?.enterRoomAt(self.room[0].room_id, .{ .hero_x = s.field_state.x, .hero_y = s.field_state.y, .hero_facing = s.field_state.facing, .party_slots = runtime.activePartySlots(&s.combat) });
     }
 };
 
@@ -118,11 +118,11 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     var diagnostic: Slice = .{};
     diagnostic.attach(state);
     diagnostic.run(state, "fffe");
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     try expectCurrentName(vm, 1, "port_choice", "Asno");
     try expectCurrentName(vm, 153, "port_choice", "Asno");
     try expectCurrentName(vm, 80, "cold_table", "Jowy");
-    if (claimed.random_origin != null) try std.testing.expect(state.s2_random.status == .missing_title_return and !state.s2_random.unsaved());
+    if (claimed.random_origin != null) try std.testing.expect(state.s2.random.status == .missing_title_return and !state.s2.random.unsaved());
     const asno = try journey.Snapshot.capture(state.*);
     try journey.save(io, a, temp.dir, state.*);
     const bytes = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
@@ -135,7 +135,7 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     try std.testing.expect(std.mem.indexOf(u8, bytes, "random_origin") == null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "s2_random") == null);
     var controlled: host.LevelDraws = .{ .bios_state = 17 };
-    var prior = try state.s2_random.diagnostic(vm, vm.room_visit, &controlled);
+    var prior = try state.s2.random.diagnostic(vm, vm.room_visit, &controlled);
     _ = try prior.next();
 
     // Validate a different destination name through the same Snapshot owner;
@@ -146,8 +146,8 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     try different.apply(state);
     try expectCurrentName(vm, 1, "port_saved", "Other");
     try journey.restore(io, a, temp.dir, state);
-    try std.testing.expect(state.s2_random.status == .no_origin_after_restore and !state.s2_random.unsaved() and state.s2_random.entry == null);
-    try std.testing.expectError(error.StaleS2FieldDraws, state.s2_random.commit(vm, vm.room_visit, &prior));
+    try std.testing.expect(state.s2.random.status == .no_origin_after_restore and !state.s2.random.unsaved() and state.s2.random.entry == null);
+    try std.testing.expectError(error.StaleS2FieldDraws, state.s2.random.commit(vm, vm.room_visit, &prior));
     try std.testing.expect(controlled.cursor == 0 and controlled.bios_state == 17);
     try expectCurrentName(vm, 1, "port_saved", "Asno");
     try std.testing.expect(vm.currentName(153) == null);
@@ -162,12 +162,12 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     state.bind();
     diagnostic.attach(state);
     diagnostic.run(state, "fffe");
-    try std.testing.expect(state.s2_vm.?.currentName(1) == null);
+    try std.testing.expect(state.s2.vm.?.currentName(1) == null);
     try journey.restore(io, a, temp.dir, state);
     try std.testing.expectEqualStrings("Asno", state.combat.progress.party.at(0).name);
-    try std.testing.expect(state.s2_vm.?.currentName(1) == null);
-    try std.testing.expect(state.s2_vm.?.currentName(153) == null);
-    try std.testing.expect(state.s2_vm.?.currentName(80) == null);
+    try std.testing.expect(state.s2.vm.?.currentName(1) == null);
+    try std.testing.expect(state.s2.vm.?.currentName(153) == null);
+    try std.testing.expect(state.s2.vm.?.currentName(80) == null);
 }
 
 fn withBootInput(path: []const u8, canonical: bool, comptime check: anytype) !void {
@@ -196,7 +196,7 @@ fn withBootInput(path: []const u8, canonical: bool, comptime check: anytype) !vo
 fn campaign(boot: *host.Boot, dir: std.Io.Dir, canonical: bool) !void {
     const s = &boot.state;
     s.bind();
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     try std.testing.expect(vm.currentName(1) == null); // title skipped, even for retail Boot
     try std.testing.expect(vm.currentName(153) == null);
     try std.testing.expectEqual(canonical, vm.character_status != null);

@@ -44,10 +44,10 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     if (!std.mem.eql(u8, new_id, "world_a")) state.world_battle_ticks = 0;
     state.enterEncounterRoom();
     try events_host.initializeRoomVisit(state);
-    state.s2_bgm_override = null;
-    state.s2_encounter_steps = 0;
+    state.s2.bgm_override = null;
+    state.s2.encounter_steps = 0;
     if (state.s1_vm) |*vm| vm.enterRoom(new_id);
-    if (state.s2_vm) |*vm| {
+    if (state.s2.vm) |*vm| {
         vm.enterRoomAt(new_id, .{
             .entry_view = state.s2FollowView(),
             .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
@@ -57,7 +57,7 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
             .scene_ticks = state.field_state.scene_ticks,
             .party_slots = journey.s2_event_runtime.activePartySlots(&state.combat),
         });
-        if (state.s2_live_battles) _ = vm.maybeTriggerCutsceneMovie(new_id);
+        if (state.s2.live_battles) _ = vm.maybeTriggerCutsceneMovie(new_id);
     }
 }
 

@@ -50,7 +50,7 @@ pub const Boot = struct {
 
     pub fn applyS1ClearData(state: *engine.State, record: clear_data.Record) void {
         const carry = clear_data.buildS2Carryover(record);
-        if (state.s2_vm) |*vm| {
+        if (state.s2.vm) |*vm| {
             vm.applyS1Carryover(carry.hero_name, carry.castle_name, carry.full_108_stars);
         }
         for (0..state.combat.partyCount()) |i| {
@@ -209,27 +209,27 @@ pub const Boot = struct {
             state.s1_vm.?.enterRoom(journey.roomId(state.package, state.field_state.room));
         }
         if (self.bundle.s2_events) |packet| {
-            state.s2_duel_programs = self.bundle.s2_duel_programs;
-            state.s2_war_plans = self.bundle.s2_war_plans;
-            state.s2_merchants = self.bundle.s2_merchants;
-            state.s2_item_catalogue = self.bundle.s2_item_catalogue;
-            state.s2_vm = journey.s2_event_runtime.State.init(packet);
+            state.s2.duel_programs = self.bundle.s2_duel_programs;
+            state.s2.war_plans = self.bundle.s2_war_plans;
+            state.s2.merchants = self.bundle.s2_merchants;
+            state.s2.item_catalogue = self.bundle.s2_item_catalogue;
+            state.s2.vm = journey.s2_event_runtime.State.init(packet);
             if (self.hero_name_override) |hero_name| if (hero_name.len > 0) {
-                state.s2_vm.?.setHeroName(hero_name);
+                state.s2.vm.?.setHeroName(hero_name);
             };
-            state.s2_vm.?.effect_asset = if (retail_s2) self.bundle.s2_effect_asset else null;
-            state.s2_vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;
+            state.s2.vm.?.effect_asset = if (retail_s2) self.bundle.s2_effect_asset else null;
+            state.s2.vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;
             if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.level_growth) |*rates| {
-                state.s2_growth = try journey.field_growth.Session.init(p, rates);
-                state.s2_random = try journey.random_custody.Custody.fieldWithoutTitle(if (p.random_origin) |*v| v else null);
-                state.s2_vm.?.cold_unformed_varia = true;
+                state.s2.growth = try journey.field_growth.Session.init(p, rates);
+                state.s2.random = try journey.random_custody.Custody.fieldWithoutTitle(if (p.random_origin) |*v| v else null);
+                state.s2.vm.?.cold_unformed_varia = true;
             };
             if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.name_copy) |claim| {
-                try state.s2_vm.?.bindColdNames(claim, self.bundle.s2_roster orelse return error.UnboundS2ActorNames, choice);
+                try state.s2.vm.?.bindColdNames(claim, self.bundle.s2_roster orelse return error.UnboundS2ActorNames, choice);
             };
             const slots = journey.s2_event_runtime.activePartySlots(&state.combat);
-            if (retail_s2) state.s2_vm.?.character_status = try journey.s2_event_runtime.CharacterStatus.cold(slots);
-            const party_claim = if (state.s2_vm.?.portable_stages) blk: {
+            if (retail_s2) state.s2.vm.?.character_status = try journey.s2_event_runtime.CharacterStatus.cold(slots);
+            const party_claim = if (state.s2.vm.?.portable_stages) blk: {
                 const reg = if (packet.program_calls) |*v| v else return error.UnboundS2ProgramRegistry;
                 break :blk reg.party_in != null;
             } else false;
@@ -240,9 +240,9 @@ pub const Boot = struct {
                 // BOOT clears save[12F0..A000], skips the PARTY.BIN restore
                 // and installs CID1 before field entry. Room-init fibers may
                 // revoke this witness; never repopulate it after their work.
-                state.s2_vm.?.party_origin_slots = physical.physical_slots;
+                state.s2.vm.?.party_origin_slots = physical.physical_slots;
             }
-            state.s2_vm.?.enterRoomAt(journey.roomId(state.package, state.field_state.room), .{
+            state.s2.vm.?.enterRoomAt(journey.roomId(state.package, state.field_state.room), .{
                 .entry_view = state.s2FollowView(),
                 .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
                 .hero_x = state.field_state.x,
@@ -251,10 +251,10 @@ pub const Boot = struct {
                 .scene_ticks = state.field_state.scene_ticks,
                 .party_slots = slots,
             });
-            if (state.s2_vm.?.portable_stages) {
-                state.s2_program_stage = try journey.program_stage.Driver.cold(self.bundle.s2_program_package.?, &state.s2_vm.?);
+            if (state.s2.vm.?.portable_stages) {
+                state.s2.program_stage = try journey.program_stage.Driver.cold(self.bundle.s2_program_package.?, &state.s2.vm.?);
                 if (party_claim)
-                    state.s2_program_stage.?.party_source = .{ .seed = self.bundle.s2_initial_party.?, .identities = self.bundle.s2_roster orelse return error.UnboundS2PartyInIdentity };
+                    state.s2.program_stage.?.party_source = .{ .seed = self.bundle.s2_initial_party.?, .identities = self.bundle.s2_roster orelse return error.UnboundS2PartyInIdentity };
             }
         }
     }

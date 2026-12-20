@@ -178,7 +178,7 @@ const App = struct {
             .resources = try resources_mod.Resources.init(init_ctx, boot_state, &initial_state),
             .title = boot_state.prepareTitle(),
         };
-        app.state.s2_live_battles = true;
+        app.state.s2.live_battles = true;
         app.syncShaderChoices();
         _ = app.input.recovery.begin(.title);
         inspectTitleSaves(init_ctx, boot_state, &app.state, &app.title);
@@ -203,7 +203,7 @@ const App = struct {
         self.resources.syncPartyBackground(false) catch {};
         self.state.releaseRestoredSave();
         self.state = next;
-        self.state.s2_live_battles = true;
+        self.state.s2.live_battles = true;
         self.state.bind();
         self.state.menu.preferences = preferences;
         self.syncShaderChoices();
@@ -240,7 +240,7 @@ const App = struct {
             .load => if (self.boot_state.save_path) |save| {
                 self.state.menu.save_slot = self.title.slot;
                 if (persistence.apply(self.init_ctx, save, &self.state, .load)) |_| {
-                    self.state.s2_live_battles = true;
+                    self.state.s2.live_battles = true;
                     self.title.phase = .playing;
                     self.simulation_clock = .{};
                     self.title_clock = .{};

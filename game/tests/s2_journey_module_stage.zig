@@ -51,8 +51,8 @@ test "VA01 doorway and tent triggers stage normalized PARTYIN2 without completin
 fn verifyTent(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
-    const vm = if (state.s2_vm) |*live| live else return error.ExpectedS2VM;
-    try t.expect(state.s2_program_stage != null);
+    const vm = if (state.s2.vm) |*live| live else return error.ExpectedS2VM;
+    try t.expect(state.s2.program_stage != null);
     try t.expectEqualStrings("va01_room_0", vm.current_room.?.room_id);
     try t.expect(state.field_state.x == 392 and state.field_state.y == 304);
     const visits = vm.room_visit;
@@ -79,7 +79,7 @@ fn verifyTent(_: std.process.Init, boot: *boot_host.Boot) !void {
     // portable material this tick but only e39's resumed opcode can publish.
     vm.local_flags = 0x04;
     _ = try state.advanceSimulation(.{});
-    const driver = if (state.s2_program_stage) |*live| live else return error.ExpectedS2StageDriver;
+    const driver = if (state.s2.program_stage) |*live| live else return error.ExpectedS2StageDriver;
     const session = if (driver.session) |*live| live else return error.ExpectedS2StageSession;
     const pending = session.pending orelse return error.ExpectedS2StageRead;
     const read = pending.read;
@@ -228,8 +228,8 @@ fn verifyCold(init: std.process.Init, current: *boot_host.Boot) !void {
     var after = try current.newState();
     before.bind();
     after.bind();
-    const previous = &before.s2_vm.?;
-    const live = &after.s2_vm.?;
+    const previous = &before.s2.vm.?;
+    const live = &after.s2.vm.?;
     try t.expect(!previous.portable_stages and live.portable_stages);
     try t.expectEqualStrings("va01_room_0", live.current_room.?.room_id);
     const native = live.current_room.?.events[18];
@@ -299,7 +299,7 @@ fn verifyColdPanCase(boot: *boot_host.Boot, already_met: bool) !void {
         (already_met and boot.bundle.s2_events.?.level_floors == null)) return error.SkipZigTest;
     var state = try boot.newState(); // no modified seed, controller, flags, origin, or PC
     state.bind();
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     const room = state.package.rooms[state.field_state.room];
     try t.expectEqualStrings("va01_room_0", room.id);
     try t.expect(room.width == 960 and room.height == 960);
@@ -414,11 +414,11 @@ fn verifyColdLevelFloors(state: anytype, vm: anytype) !void {
     const old_formation = state.combat.formation;
     const old_roster = state.roster;
     const party_before = state.combat.partyCount();
-    const has_source = state.s2_growth.?.initial.random_origin != null;
-    if (has_source) try t.expect(state.s2_random.status == .missing_title_return and !state.s2_random.unsaved() and state.s2_random.entry == null);
-    const cid80 = state.s2_growth.?.initial.actor(80).?;
+    const has_source = state.s2.growth.?.initial.random_origin != null;
+    if (has_source) try t.expect(state.s2.random.status == .missing_title_return and !state.s2.random.unsaved() and state.s2.random.entry == null);
+    const cid80 = state.s2.growth.?.initial.actor(80).?;
     try t.expect(old_hero.level == 1 and old_hero.member.hp == 24 and old_hero.member.max_hp == 24);
-    try t.expect(cid80.level == 1 and cid80.current_hp == 20 and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
+    try t.expect(cid80.level == 1 and cid80.current_hp == 20 and state.s2.growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
     try t.expectEqualStrings("730102735002", room.events[10].script_hex[26..38]);
     for (0..128) |_| {
         _ = try state.advanceSimulation(.{});
@@ -428,7 +428,7 @@ fn verifyColdLevelFloors(state: anytype, vm: anytype) !void {
     try t.expectEqual(@as(?anyerror, error.UnboundS2FieldDraws), vm.level_hold);
     try t.expect(f.active and f.pc == 13 and f.peekByte(f.pc) == 0x73);
     try t.expect(std.meta.eql(old_hero, state.combat.ownedMember(0)));
-    try t.expect(!state.s2_growth.?.dirty() and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
+    try t.expect(!state.s2.growth.?.dirty() and state.s2.growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
     try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
     // A held retry is stable and does not retire the original A73.
     _ = try state.advanceSimulation(.{});
@@ -447,14 +447,14 @@ fn verifyColdLevelFloors(state: anytype, vm: anytype) !void {
     try t.expect(vm.level_hold == null and f.active and f.pc >= 19);
     try t.expectEqual(@as(usize, 16), diagnostic_bios.cursor);
     try t.expectEqual(@as(?u32, 1319521704), diagnostic_bios.bios_state);
-    if (has_source) try t.expect(state.s2_random.status == .missing_title_return and state.s2_random.unsaved() and state.s2_random.entry == null);
+    if (has_source) try t.expect(state.s2.random.status == .missing_title_return and state.s2.random.unsaved() and state.s2.random.entry == null);
     const riou = state.combat.ownedMember(0);
-    const jowy = (state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) orelse return error.MissingS2UnformedJowy).owned;
+    const jowy = (state.s2.growth.?.prejoin(&state.combat, &state.roster, vm, 80) orelse return error.MissingS2UnformedJowy).owned;
     try t.expectEqualStrings("hero", riou.member.id);
     try t.expectEqualStrings("jowy", jowy.member.id);
     try expectLevelTwo(riou, 32, .{ 17, 16, 15, 16, 18, 16, 18 });
     try expectLevelTwo(jowy, 28, .{ 16, 18, 16, 16, 18, 17, 16 });
-    try t.expect(state.s2_growth.?.dirty() and std.meta.eql(old_formation, state.combat.formation) and std.meta.eql(old_roster, state.roster));
+    try t.expect(state.s2.growth.?.dirty() and std.meta.eql(old_formation, state.combat.formation) and std.meta.eql(old_roster, state.roster));
     try t.expectEqual(party_before, state.combat.partyCount());
     try t.expect(vm.pending_party_change == null and vm.pendingProgram() == null);
     try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
@@ -490,7 +490,7 @@ fn verifyAlreadyMetColdFloor(state: anytype, vm: anytype) !void {
     for (0..2) |_| {
         try t.expect(std.meta.eql(owned, state.combat.ownedMember(0)));
         try t.expect(state.combat.partyCount() == 1 and std.meta.eql(formation, state.combat.formation) and std.meta.eql(roster, state.roster));
-        try t.expect(!state.s2_growth.?.dirty() and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
+        try t.expect(!state.s2.growth.?.dirty() and state.s2.growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
         try t.expect(vm.pending_party_change == null and vm.pendingProgram() == null);
         _ = try state.advanceSimulation(.{});
         try t.expect(f.active and f.pc == 16);
@@ -523,7 +523,7 @@ fn verifyNonOpeningLevelHold(_: std.process.Init, boot: *boot_host.Boot) !void {
     // predicate, not a positional check. No injected fiber or PC.
     try t.expect(state.package.rooms[index].canStand(32, 32));
     state.field_state.enterRoom(index, .{ .x = 32, .y = 32 });
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = 32, .hero_y = 32, .hero_facing = state.field_state.facing });
     const e = vm.current_room.?.events[39];
     try t.expect(e.trigger_mask == 0x80 and std.mem.eql(u8, e.predicate_hex, "0320800421010413800604ff"));
@@ -586,7 +586,7 @@ fn verifySleepHandoff(state: anytype, vm: anytype, issuing: anytype, visit: u64,
     try t.expectEqualStrings("0508", wake[104 * 2 .. 106 * 2]);
     try t.expectEqualStrings("480008", wake[121 * 2 .. 124 * 2]);
 
-    const session = &state.s2_program_stage.?.session.?;
+    const session = &state.s2.program_stage.?.session.?;
     const published = session.banks[1].content orelse return error.ExpectedS2EarlyStagePublication;
     const serial = session.serial;
     try t.expect(session.complete == true and session.pending == null and published.returned == .normalized);
@@ -774,7 +774,7 @@ fn verifySleepEffectHold(state: anytype, vm: anytype, visit: u64, money: anytype
             try t.expectEqualStrings("460200", f.script_hex[12..18]);
             try t.expect(vm.program_hold == .unbound_callback and session.pending == null and session.serial == serial);
             try t.expect(std.meta.eql(published, session.banks[1].content.?));
-            const resolved = try state.s2_program_stage.?.publishedFor(vm);
+            const resolved = try state.s2.program_stage.?.publishedFor(vm);
             try t.expect(resolved.call == call and resolved.image.selector == 28);
             if (vm.packet.program_calls.?.party_in != null) {
                 try verifyPendingPartyWindow(state, vm, fi, money, party);
@@ -817,7 +817,7 @@ fn verifyVc05HalfPixel(_: std.process.Init, boot: *boot_host.Boot) !void {
     // Actual (0x14,0x14) area default; supply only native trigger bits.
     // This isolates the source e2 background path, not the preceding story.
     state.field_state.enterRoom(idx, .{ .x = 160, .y = 160 });
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = 160, .hero_y = 160, .hero_facing = state.field_state.facing, .actor_port = .{ .hero = &state.field_state, .package = state.package } });
     const e = vm.current_room.?.events[2];
     try t.expect(e.trigger_mask == 0x80);
@@ -878,7 +878,7 @@ fn verifyVi15Fork(_: std.process.Init, boot: *boot_host.Boot) !void {
     // roster has no slots 1 and 2. Room init e0/e1 never projects either,
     // and the authored e4/e9 prerequisites are not satisfied here.
     state.field_state.enterRoom(idx, .{ .x = 416, .y = 704 });
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = 416, .hero_y = 704, .hero_facing = state.field_state.facing, .actor_port = .{ .hero = &state.field_state, .package = state.package } });
     const live = vm.current_room.?;
     try t.expectEqualStrings("56080c002158fffefffe", live.events[0].script_hex);
@@ -944,7 +944,7 @@ fn verifySidePan(_: std.process.Init, boot: *boot_host.Boot) !void {
     // Controlled non-cold room-entry precondition, not a claimed campaign
     // route. Both the actual field and its VM bind this real scene normally.
     state.field_state.enterRoom(index, .{ .x = 616, .y = 456 });
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = state.field_state.x, .hero_y = state.field_state.y, .hero_facing = state.field_state.facing });
     try t.expect(vm.cameraScroll() == null);
     const e = vm.current_room.?.events[55];
@@ -973,7 +973,7 @@ fn verifySidePan(_: std.process.Init, boot: *boot_host.Boot) !void {
 /// untouched retail Sleep visit, live A70 arguments, A1F publication and
 /// event-40 caller that produced the currently suspended A46.
 fn verifyPendingPartyWindow(state: anytype, vm: anytype, fi: u8, money: anytype, party_count: usize) !void {
-    const driver = &state.s2_program_stage.?;
+    const driver = &state.s2.program_stage.?;
     const caller = vm.pendingProgram().?;
     const read = (try driver.publishedFor(vm)).publication.read;
     const slots = vm.party_origin_slots;
@@ -1162,13 +1162,13 @@ test "native random: qualified normal Boot cannot invent a clock; controlled fin
 fn verifyRandomEntry(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     const source = if (boot.bundle.s2_initial_party.?.random_origin) |*s| s else return error.ExpectedS2RandomProgram;
-    try t.expectEqual(random.Status.missing_title_return, state.s2_random.status);
-    try t.expect(state.s2_random.source == source and !state.s2_random.unsaved());
+    try t.expectEqual(random.Status.missing_title_return, state.s2.random.status);
+    try t.expect(state.s2.random.source == source and !state.s2.random.unsaved());
     var stream: boot_host.LevelDraws = .{ .bios_state = 0 };
     for (0..3) |_| _ = try stream.next(); // controlled prior calls, NOT the length of title
     const prior = stream;
     var title: ObservedTitle = .{};
-    try t.expectError(error.StaleS2TitleReturn, state.s2_random.after98(&title, &stream)); // no late seed at camp
+    try t.expectError(error.StaleS2TitleReturn, state.s2.random.after98(&title, &stream)); // no late seed at camp
     var gate = try random.Custody.beforeNamedReturn(source);
     try t.expectError(error.MissingS2TitleReturn, gate.after98(&title, &stream));
     const reg = [_]u8{ 0, 0, 0, 0, 24, 0 };
@@ -1196,13 +1196,13 @@ fn verifyRandomEntry(_: std.process.Init, boot: *boot_host.Boot) !void {
     try t.expectEqual(@as(u32, 33240), receipt.seed); // independent resident instruction oracle
     try t.expect(stream.cursor == prior.cursor and stream.bios_state == 33240 and receipt.request.stream == &stream);
     try t.expectError(error.StaleS2TitleReturn, gate.atMode8(&title, ticket, &stream));
-    try t.expectError(error.UnobservedS2FieldCallbacks, gate.diagnostic(&state.s2_vm.?, state.s2_vm.?.room_visit, &stream));
+    try t.expectError(error.UnobservedS2FieldCallbacks, gate.diagnostic(&state.s2.vm.?, state.s2.vm.?.room_visit, &stream));
     // The comparison of native output is separate from admitting a field draw.
     var oracle = stream;
     for ([_]u15{ 27863, 31965, 27954, 29159 }) |expected| try t.expectEqual(expected, try oracle.next());
     try t.expectEqual(@as(?u32, 0xf1e7e384), oracle.bios_state);
-    try t.expectEqual(random.Status.missing_title_return, state.s2_random.status);
-    try t.expect(!state.s2_random.unsaved() and !boot.state.s2_random.unsaved());
+    try t.expectEqual(random.Status.missing_title_return, state.s2.random.status);
+    try t.expect(!state.s2.random.unsaved() and !boot.state.s2.random.unsaved());
     std.debug.print("RNG Boot: actual field has no final title sample. Controlled BOOT98 -> post33 -> mode8 writes 33240 without consuming draw4; no field admission.\n", .{});
 }
 
@@ -1240,7 +1240,7 @@ fn verifyFieldRandom(_: std.process.Init, boot: *boot_host.Boot) !void {
     // A diagnostic observation at a different ORIGINAL field, not a walk
     // from camp or the state resulting from the controlled mode8 example.
     var state = try boot.newState();
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoom("vd05_room_0");
     const src = vm.current_room.?.random_source.?;
     try t.expect(src.actor_count == 44 and src.flags == 0 and src.encounter_min == 0 and src.candidates.len == 11);
@@ -1248,25 +1248,25 @@ fn verifyFieldRandom(_: std.process.Init, boot: *boot_host.Boot) !void {
     try t.expect(actor.mode == 2 and actor.initial_active == 0 and src.candidate(24).?.initial_active == 1);
     var stream: boot_host.LevelDraws = .{ .bios_state = 0x12345678 };
     var w: FieldWitness = .{};
-    try t.expectError(error.MissingS2FieldObservation, random.FieldTail.open(&state.s2_random, vm, &w, &stream));
+    try t.expectError(error.MissingS2FieldObservation, random.FieldTail.open(&state.s2.random, vm, &w, &stream));
     w.observed = .{ .visit = vm.room_visit, .ordinal = 12, .phase = 2, .events_after_pump = 0, .parent_phase = 2 };
-    const pass = try random.FieldTail.open(&state.s2_random, vm, &w, &stream);
+    const pass = try random.FieldTail.open(&state.s2.random, vm, &w, &stream);
     const inactive: random.frames.IdleObservation = .{ .actor = .{ .active = 0, .remaining = 0, .flags = 0, .activation_flags = 0, .motion_bits = 0, .drawable_flags = null, .idle_mode = null }, .facing = null };
     w.idle = inactive;
     w.slot = 1;
     var same_word = stream;
-    try t.expectError(error.StaleS2FieldDraws, pass.idle(&state.s2_random, vm, w.slot, &w, &same_word));
+    try t.expectError(error.StaleS2FieldDraws, pass.idle(&state.s2.random, vm, w.slot, &w, &same_word));
     for (1..12) |i| {
         w.slot = @intCast(i);
-        _ = try pass.idle(&state.s2_random, vm, w.slot, &w, &stream);
+        _ = try pass.idle(&state.s2.random, vm, w.slot, &w, &stream);
     }
     // Native visits of inactive rows were not inferred from the packet.
     var copied_w = w;
-    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2_random, vm, 12, &copied_w, &stream));
+    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2.random, vm, 12, &copied_w, &stream));
     w.observed.?.ordinal += 1;
-    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2_random, vm, 12, &w, &stream));
+    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2.random, vm, 12, &w, &stream));
     w.observed.?.ordinal -= 1;
-    try t.expectError(error.UnboundS2IdleActor, pass.idle(&state.s2_random, vm, 12, &w, &stream));
+    try t.expectError(error.UnboundS2IdleActor, pass.idle(&state.s2.random, vm, 12, &w, &stream));
     var live = inactive;
     live.actor.active = 1;
     live.actor.activation_flags = actor.flags;
@@ -1274,38 +1274,38 @@ fn verifyFieldRandom(_: std.process.Init, boot: *boot_host.Boot) !void {
     live.facing = actor.facing();
     w.slot = 12;
     w.idle = live;
-    try t.expectError(error.UnboundS2IdleActor, pass.idle(&state.s2_random, vm, 12, &w, &stream));
+    try t.expectError(error.UnboundS2IdleActor, pass.idle(&state.s2.random, vm, 12, &w, &stream));
     live.actor.drawable_flags = 0;
     w.idle = live;
-    const choice = (try pass.idle(&state.s2_random, vm, 12, &w, &stream)).?;
+    const choice = (try pass.idle(&state.s2.random, vm, 12, &w, &stream)).?;
     try t.expectEqual(@as(?u2, 1), choice.movement_callback); // mode2, original draw 2929
     const copy = pass;
-    try t.expectError(error.UnexpectedS2IdleSlot, copy.idle(&state.s2_random, vm, 12, &w, &stream));
+    try t.expectError(error.UnexpectedS2IdleSlot, copy.idle(&state.s2.random, vm, 12, &w, &stream));
     w.idle = inactive;
     for (13..52) |i| {
         w.slot = @intCast(i);
-        _ = try pass.idle(&state.s2_random, vm, w.slot, &w, &stream);
+        _ = try pass.idle(&state.s2.random, vm, w.slot, &w, &stream);
     }
     // Source room flag is zero, so the tent's suppression may not be borrowed.
     var obs: random.frames.PresentationObservation = .{ .scene_flags = 0xc000, .counter19_before_arm = 5, .field_movement_flags = null, .hero_velocity = null, .slots = null, .hero_coordinates = null };
     w.paint = obs;
-    try t.expectError(error.UnboundS2FieldRandomRoom, pass.presentation(&state.s2_random, vm, &w, &stream));
+    try t.expectError(error.UnboundS2FieldRandomRoom, pass.presentation(&state.s2.random, vm, &w, &stream));
     obs.scene_flags = 0;
     w.paint = obs;
-    try t.expectError(error.UnboundS2FieldPresentation, pass.presentation(&state.s2_random, vm, &w, &stream));
+    try t.expectError(error.UnboundS2FieldPresentation, pass.presentation(&state.s2.random, vm, &w, &stream));
     obs.slots = @splat(.{ .live_flag = 0, .drawable_ready = true });
     obs.hero_coordinates = .{ 56, 64 };
     w.paint = obs;
-    const pair = (try pass.presentation(&state.s2_random, vm, &w, &stream)).?;
+    const pair = (try pass.presentation(&state.s2.random, vm, &w, &stream)).?;
     try t.expectEqual(@as(u2, 0), pair.slot);
     try t.expectEqual([2]u16{ 59, 63 }, pair.raw_coordinates);
     try t.expectEqual(@as(usize, 3), stream.cursor);
     try t.expectEqual(@as(?u32, 0x2e1d6ab7), stream.bios_state);
-    try t.expectError(error.StaleS2FieldObservation, random.FieldTail.open(&state.s2_random, vm, &w, &stream));
-    try t.expectError(error.UnexpectedS2FieldPresentation, pass.presentation(&state.s2_random, vm, &w, &stream));
+    try t.expectError(error.StaleS2FieldObservation, random.FieldTail.open(&state.s2.random, vm, &w, &stream));
+    try t.expectError(error.UnexpectedS2FieldPresentation, pass.presentation(&state.s2.random, vm, &w, &stream));
     vm.enterRoom("vg01_room_0");
-    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2_random, vm, 1, &w, &stream));
-    try t.expect(stream.cursor == 3 and state.s2_random.unsaved());
+    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2.random, vm, 1, &w, &stream));
+    try t.expect(stream.cursor == 3 and state.s2.random.unsaved());
     std.debug.print("RNG VD05/0: 44 original actors; controlled live slot12 mode2 + two presentation draws, word 2e1d6ab7; VG01/0 retains 135 (56 rendered). Not a camp timeline.\n", .{});
 }
 
@@ -1314,7 +1314,7 @@ test "native random: legacy A73 package and unqualified preview retain no title 
     try withBootInput("SUIKODEN_TEST_S2_CALL_PREVIEW", verifyNoRandomSource);
 }
 fn verifyNoRandomSource(_: std.process.Init, boot: *boot_host.Boot) !void {
-    try t.expect(boot.state.s2_random.status == .no_source and boot.state.s2_random.source == null);
+    try t.expect(boot.state.s2.random.status == .no_source and boot.state.s2.random.source == null);
     for (boot.bundle.s2_events.?.rooms) |r| try t.expect(r.random_source == null);
     if (boot.bundle.s2_initial_party) |s| try t.expect(s.random_origin == null);
 }

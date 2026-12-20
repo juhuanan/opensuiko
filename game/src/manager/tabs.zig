@@ -748,7 +748,7 @@ pub fn drawPlaygroundTab(self: anytype, area: gui.Rect) void {
             }
         },
         .war => {
-            const labels = if (pg.state.s2_active_war != null)
+            const labels = if (pg.state.s2.active_war != null)
                 [_][]const u8{ "Advance", "Hold", "Charge", "Retreat" }
             else
                 [_][]const u8{ "Charge", "Bow", "Magic", "Special" };

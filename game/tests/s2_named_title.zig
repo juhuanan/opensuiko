@@ -111,7 +111,7 @@ fn toImport(boot: *host.Boot, menu: *title.State, keys: []const u16, expected: [
 }
 
 fn currentName(state: *const journey.State, cid: u16, origin: []const u8, expected: []const u8) !void {
-    const sample = state.s2_vm.?.currentName(cid) orelse return error.MissingCurrentTitleName;
+    const sample = state.s2.vm.?.currentName(cid) orelse return error.MissingCurrentTitleName;
     try t.expectEqualStrings(origin, @tagName(sample.origin));
     try t.expectEqualStrings(expected, sample.text.slice());
 }
@@ -134,7 +134,7 @@ fn roundTrip(boot: *host.Boot) !void {
     try currentName(&state, 1, "port_choice", "Az9+");
     try currentName(&state, 153, "port_choice", "Az9+");
     try currentName(&state, 80, "cold_table", "Jowy");
-    try t.expect(state.s2_random.status == .missing_title_return and !state.s2_random.unsaved());
+    try t.expect(state.s2.random.status == .missing_title_return and !state.s2.random.unsaved());
 
     // Diagnostic isolation of a savable boundary: retain the actual
     // accepted title/party/NAME data but replace initial camp fibers with
@@ -143,9 +143,9 @@ fn roundTrip(boot: *host.Boot) !void {
     const events = [_]vm.EventEntry{.{ .trigger_mask = 2, .predicate_hex = "00ff", .script_hex = "fffe" }};
     const rooms = [_]vm.RoomEvents{.{ .room_id = room_id, .area_id = "test", .region = 0, .area = 0, .scene_index = 0, .actors = &.{}, .events = &events }};
     const packet: vm.Packet = .{ .schema = vm.schema_id, .rooms = &rooms };
-    state.s2_program_stage = null;
-    state.s2_vm.?.packet = &packet;
-    state.s2_vm.?.enterRoomAt(room_id, .{ .hero_x = state.field_state.x, .hero_y = state.field_state.y, .hero_facing = state.field_state.facing, .party_slots = vm.activePartySlots(&state.combat) });
+    state.s2.program_stage = null;
+    state.s2.vm.?.packet = &packet;
+    state.s2.vm.?.enterRoomAt(room_id, .{ .hero_x = state.field_state.x, .hero_y = state.field_state.y, .hero_facing = state.field_state.facing, .party_slots = vm.activePartySlots(&state.combat) });
     var save_dir = t.tmpDir(.{});
     defer save_dir.cleanup();
     try journey.save(io, a, save_dir.dir, state);
@@ -155,8 +155,8 @@ fn roundTrip(boot: *host.Boot) !void {
     try currentName(&state, 1, "port_saved", "Other");
     try journey.restore(io, a, save_dir.dir, &state);
     try currentName(&state, 1, "port_saved", "Az9+");
-    try t.expect(state.s2_vm.?.currentName(153) == null and state.s2_vm.?.currentName(80) == null);
-    try t.expect(state.s2_random.status == .no_origin_after_restore and !state.s2_random.unsaved());
+    try t.expect(state.s2.vm.?.currentName(153) == null and state.s2.vm.?.currentName(80) == null);
+    try t.expect(state.s2.random.status == .no_origin_after_restore and !state.s2.random.unsaved());
 }
 
 test "normal S2 title: high punctuation bytes and copied profile refuse final acceptance" {
@@ -234,7 +234,7 @@ fn throughCold(boot: *host.Boot) !void {
     defer state.releaseRestoredSave();
     state.bind();
     try currentName(&state, 1, "port_choice", "FA");
-    const v = &state.s2_vm.?;
+    const v = &state.s2.vm.?;
     for (0..1280) |_| {
         if (v.level_hold != null) break;
         _ = try state.advanceSimulation(.{});
@@ -243,7 +243,7 @@ fn throughCold(boot: *host.Boot) !void {
     try t.expect(v.level_hold == @as(?anyerror, error.UnboundS2FieldDraws));
     for (&v.fibers) |*f| if (f.active and f.event_index == 10 and f.pc == 13 and f.peekByte(13) == 0x73) {
         try t.expectError(error.GameBusy, v.checkpoint(v.current_room.?.room_id));
-        try t.expect(state.s2_random.status == .missing_title_return and state.s2_random.entry == null and !state.s2_random.unsaved());
+        try t.expect(state.s2.random.status == .missing_title_return and state.s2.random.entry == null and !state.s2.random.unsaved());
         try t.expect(state.combat.ownedMember(0).level == 1 and state.combat.ownedMember(0).member.hp == 24);
         try currentName(&state, 1, "port_choice", "FA");
         return;

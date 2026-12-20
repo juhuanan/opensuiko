@@ -107,7 +107,7 @@ pub const SandboxRenderer = struct {
         };
 
         if (pg.state.mode == .war) {
-            if (pg.state.s2_active_war == null) if (pg.state.active_war) |*aw| {
+            if (pg.state.s2.active_war == null) if (pg.state.active_war) |*aw| {
                 self.loadWarScenarioResources(pg.boot.path, aw.session.engine.scenario.id) catch {};
                 if (self.war_platform != null and self.war_view_model != null) {
                     rl.beginTextureMode(self.war_canvas);
@@ -203,7 +203,7 @@ pub const SandboxRenderer = struct {
     }
 
     fn drawWar(self: *SandboxRenderer, ui_ctx: *const ui.Context, pg: *const playground.Playground) void {
-        if (pg.state.s2_active_war) |*s2_war| {
+        if (pg.state.s2.active_war) |*s2_war| {
             ui_ctx.window(12, 6, 616, 38);
             ui_ctx.numberText("S2 Tactical War #{d}   Turn {d}   Allies {d} vs Enemies {d}", .{
                 s2_war.selector,

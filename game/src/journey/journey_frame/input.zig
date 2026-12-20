@@ -37,7 +37,7 @@ pub const InputState = struct {
         const pad = self.controller.poll(frame_seconds);
         self.recovery.device(self.controller.device != null, self.controller.device);
         self.dice_input.merge(dice_view.poll(&self.dice_sampler, title_phase == .playing and state.dice_game != null, self.controller.device));
-        const s2_naming = title_phase == .playing and state.s2_naming != null;
+        const s2_naming = title_phase == .playing and state.s2.naming != null;
         const gameplay_naming = state.menu.phase == .name_save or s2_naming;
         const naming = gameplay_naming or title_phase == .hero_name;
         while (true) {

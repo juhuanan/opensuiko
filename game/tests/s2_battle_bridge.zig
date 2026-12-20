@@ -80,7 +80,7 @@ fn triggerVa01EventBattle(s: *journey.State) !void {
     const index = s.package.roomIndex("va01_room_0") orelse return error.MissingVa01Room;
     s.field_state.enterRoom(index, .{ .x = 32, .y = 32 });
     try s.initializeRoomVisit();
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.enterRoom("va01_room_0");
     const room = vm.current_room orelse return error.MissingVa01Scene;
     if (room.events.len <= 37) return error.MissingVa01BattleEvent;
@@ -109,13 +109,13 @@ test "s2_battle_bridge: default s2_live_battles=false preserves A53 diagnostic h
     boot.state = try boot.newState();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = false;
+    s.s2.live_battles = false;
     try triggerVa01EventBattle(s);
 
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.field, s.mode);
-    try std.testing.expect(s.s2_vm.?.pending_battle != null);
-    try std.testing.expect(s.s2_vm.?.pending_battle.?.result == .needs_native_draw);
+    try std.testing.expect(s.s2.vm.?.pending_battle != null);
+    try std.testing.expect(s.s2.vm.?.pending_battle.?.result == .needs_native_draw);
 }
 
 test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays to victory, and resumes Event VM" {
@@ -129,7 +129,7 @@ test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays
     boot.state = try boot.newState();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
     const orig_enemies = s.combat.content.enemies;
     const orig_encounters = s.combat.content.encounters;
@@ -139,7 +139,7 @@ test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays
     // Tick 1: VM fires A53 and s2_battle_bridge launches a live S2 battle.
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.battle, s.mode);
-    try std.testing.expect(s.s2_active_battle != null);
+    try std.testing.expect(s.s2.active_battle != null);
     try std.testing.expect(s.combat.enemyCount() >= 1);
     try std.testing.expect(s.combat.enemy(0).max_hp > 0);
     try std.testing.expect(s.combat.enemy(0).name.len > 0);
@@ -160,8 +160,8 @@ test "s2_battle_bridge: live VA01 opening battle launches with S2 enemies, plays
     }
 
     try std.testing.expectEqual(journey.Mode.field, s.mode);
-    try std.testing.expect(s.s2_active_battle == null);
-    try std.testing.expect(s.s2_vm.?.pending_battle == null);
+    try std.testing.expect(s.s2.active_battle == null);
+    try std.testing.expect(s.s2.vm.?.pending_battle == null);
     try std.testing.expectEqual(orig_enemies.ptr, s.combat.content.enemies.ptr);
     try std.testing.expectEqual(orig_encounters.ptr, s.combat.content.encounters.ptr);
     try std.testing.expect(s.progress().money >= money_before);
@@ -178,13 +178,13 @@ test "s2 live duel request launches playable duel with disc opponent stats and r
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const programs = s.s2_duel_programs orelse return error.MissingS2DuelPrograms;
+    const programs = s.s2.duel_programs orelse return error.MissingS2DuelPrograms;
     const opp = (programs.program(0) orelse return error.MissingS2DuelProgram0).rules.material.opponent;
     const expected_max_hp: i32 = @max(@as(i32, 1), @as(i32, opp.maximum_hp));
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.active_dialogue = null;
     vm.active_choice = null;
@@ -231,7 +231,7 @@ test "s2 live duel request launches playable duel with disc opponent stats and r
     try std.testing.expect(saw_victory_while_opp_alive);
     try std.testing.expectEqual(journey.Mode.field, s.mode);
     try std.testing.expect(s.active_duel == null);
-    try std.testing.expect(s.s2_vm.?.pending_battle == null);
+    try std.testing.expect(s.s2.vm.?.pending_battle == null);
 }
 
 test "s2 live war request launches playable war and warps to war_return on victory" {
@@ -245,9 +245,9 @@ test "s2 live war request launches playable war and warps to war_return on victo
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     const target_room = for (vm.packet.rooms) |room| {
         if (std.mem.eql(u8, room.room_id, "va01_room_1")) break room;
     } else return error.MissingVa01Room1;
@@ -276,29 +276,29 @@ test "s2 live war request launches playable war and warps to war_return on victo
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.war, s.mode);
     try std.testing.expect(s.active_war == null);
-    try std.testing.expect(s.s2_active_war != null);
-    try std.testing.expect(s.s2_active_war.?.activeCount(0) > 0);
-    try std.testing.expect(s.s2_active_war.?.activeCount(1) > 0);
+    try std.testing.expect(s.s2.active_war != null);
+    try std.testing.expect(s.s2.active_war.?.activeCount(0) > 0);
+    try std.testing.expect(s.s2.active_war.?.activeCount(1) > 0);
 
     // Boost allied vanguard attack to guarantee a deterministic tactical victory in a few turns.
-    for (&s.s2_active_war.?.units[0]) |*u| {
+    for (&s.s2.active_war.?.units[0]) |*u| {
         if (u.active) u.attack = 50;
     }
 
     var steps: usize = 0;
-    while (s.s2_active_war != null and s.s2_active_war.?.phase == .command and steps < 32) : (steps += 1) {
+    while (s.s2.active_war != null and s.s2.active_war.?.phase == .command and steps < 32) : (steps += 1) {
         _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
     }
-    try std.testing.expect(s.s2_active_war != null);
-    try std.testing.expectEqual(@import("journey").war.s2.Session.Phase.result, s.s2_active_war.?.phase);
-    try std.testing.expectEqual(@import("journey").war.s2.Session.Outcome.side0_victory, s.s2_active_war.?.outcome.?);
+    try std.testing.expect(s.s2.active_war != null);
+    try std.testing.expectEqual(@import("journey").war.s2.Session.Phase.result, s.s2.active_war.?.phase);
+    try std.testing.expectEqual(@import("journey").war.s2.Session.Outcome.side0_victory, s.s2.active_war.?.outcome.?);
 
     _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
 
     try std.testing.expectEqual(journey.Mode.field, s.mode);
-    try std.testing.expect(s.s2_active_war == null);
+    try std.testing.expect(s.s2.active_war == null);
     try std.testing.expect(s.active_war == null);
-    try std.testing.expect(s.s2_vm.?.pending_battle == null);
+    try std.testing.expect(s.s2.vm.?.pending_battle == null);
     try std.testing.expectEqualStrings("va01_room_1", s.package.rooms[s.field_state.room].id);
 }
 
@@ -315,10 +315,10 @@ test "s2 A60 inn service enforces potch cost and heals party, and A60 shop opens
     var s = &boot.state;
     s.bind();
 
-    try std.testing.expect(s.s2_merchants != null);
-    try std.testing.expect(s.s2_item_catalogue != null);
+    try std.testing.expect(s.s2.merchants != null);
+    try std.testing.expect(s.s2.item_catalogue != null);
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.active_dialogue = null;
     vm.active_choice = null;
@@ -332,7 +332,7 @@ test "s2 A60 inn service enforces potch cost and heals party, and A60 shop opens
     };
 
     _ = try s.advanceSimulation(.{});
-    try std.testing.expect(s.s2_vm.?.pending_service == null);
+    try std.testing.expect(s.s2.vm.?.pending_service == null);
     try std.testing.expectEqual(@as(@TypeOf(s.menu.phase), .shop), s.menu.phase);
 
     s.menu.phase = .closed;
@@ -370,10 +370,10 @@ test "s2 field random encounters trigger while walking world map and stay silent
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
     // 1. Safe town/camp room (`va01_room_0`, encounter_gate = 0) never fires random encounters.
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.active_dialogue = null;
     vm.active_choice = null;
@@ -424,7 +424,7 @@ test "s2 field random encounters trigger while walking world map and stay silent
         _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .direction = dir } } });
     }
     try std.testing.expectEqual(journey.Mode.battle, s.mode);
-    try std.testing.expect(s.s2_active_battle != null);
+    try std.testing.expect(s.s2.active_battle != null);
     try std.testing.expect(s.combat.enemyCount() >= 1);
     try std.testing.expect(s.combat.enemy(0).name.len > 0);
 
@@ -442,7 +442,7 @@ test "s2 field random encounters trigger while walking world map and stay silent
         _ = try s.advanceSimulation(.{ .combat = .{ .confirm = confirm } });
     }
     try std.testing.expectEqual(journey.Mode.field, s.mode);
-    try std.testing.expect(s.s2_active_battle == null);
+    try std.testing.expect(s.s2.active_battle == null);
 }
 
 test "s2 A60 shop populates real disc item catalogue prices, buys into bag, and sells back" {
@@ -464,7 +464,7 @@ test "s2 A60 shop populates real disc item catalogue prices, buys into bag, and 
         s.field_state.progress.party.at(0).inventory.slots[idx] = null;
     }
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.active_dialogue = null;
     vm.active_choice = null;
@@ -575,14 +575,14 @@ test "psp s2 journey package loads via journey_boot and runs VA01 Event VM with 
     var s = &boot.state;
     s.bind();
     try std.testing.expect(s.data.isSuikoden2());
-    try std.testing.expect(s.s2_vm != null);
-    const room = s.s2_vm.?.current_room orelse return error.MissingPspS2Va01Room;
+    try std.testing.expect(s.s2.vm != null);
+    const room = s.s2.vm.?.current_room orelse return error.MissingPspS2Va01Room;
     try std.testing.expectEqualStrings("va01_room_0", room.room_id);
     try std.testing.expect(room.dialogues.len > 10);
     try std.testing.expect(room.events.len > 5);
 
-    s.s2_live_battles = true;
-    const vm = &s.s2_vm.?;
+    s.s2.live_battles = true;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.active_dialogue = null;
     vm.pending_battle = .{ .site = .{
@@ -617,7 +617,7 @@ test "s2 save and load round-trip preserves party bag, potch, room, and campaign
         s.field_state.progress.party.at(0).inventory.slots[idx] = null;
     }
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.active_dialogue = null;
     vm.active_choice = null;
@@ -693,7 +693,7 @@ test "s2 blacksmith sharpens weapon from ARMSD/TABLE and rune shop / save point 
     try std.testing.expectEqualStrings("Twin Fang", s.combat.weaponName(0));
 
     // Trigger A60 blacksmith service directly via the Event VM.
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.pending_service = .{ .kind = .blacksmith, .id = 0 };
     _ = try s.advanceSimulation(.{});
@@ -741,12 +741,12 @@ test "s2 chapter1 real Ryube merchant shelf, inn, and dungeon encounter_gate" {
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
     const ryube_idx = s.package.roomIndex("va03_room_1") orelse return error.MissingRyubeRoom;
     s.field_state.enterRoom(ryube_idx, .{ .x = 64, .y = 64 });
     try s.initializeRoomVisit();
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.enterRoom("va03_room_1");
 
     // 1. Trigger Ryube's real Inn resource (event 58, 100 Potch/member).
@@ -809,10 +809,10 @@ test "s2 chapter1 real Ryube merchant shelf, inn, and dungeon encounter_gate" {
     try s.initializeRoomVisit();
     vm.enterRoom("va11_room_1");
     vm.fibers = @splat(.{});
-    s.s2_encounter_steps = 29;
+    s.s2.encounter_steps = 29;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .direction = .right } } });
     try std.testing.expectEqual(journey.Mode.battle, s.mode);
-    try std.testing.expect(s.s2_active_battle != null);
+    try std.testing.expect(s.s2.active_battle != null);
 }
 
 test "s2 full 82-fighter roster, BOGU equipment, and EMBL/MAGI rune tables load cleanly" {
@@ -860,13 +860,13 @@ test "s2 pause menu uses Medicine from party bag, equips BOGU armor with DEF inc
     if (s.package.roomIndex("va05_room_0")) |kyaro| {
         s.field_state.enterRoom(kyaro, .{ .x = 64, .y = 64 });
         try s.initializeRoomVisit();
-        s.s2_vm.?.enterRoom("va05_room_0");
+        s.s2.vm.?.enterRoom("va05_room_0");
     }
-    s.s2_vm.?.fibers = @splat(.{});
-    s.s2_vm.?.active_dialogue = null;
+    s.s2.vm.?.fibers = @splat(.{});
+    s.s2.vm.?.active_dialogue = null;
 
     // Seed S2 Party Bag directly with disc items: Medicine (0,1), Bandana (1,1, Head Def+1), [orb] Water (2,3).
-    const cat = s.s2_item_catalogue orelse return error.MissingS2ItemCatalogue;
+    const cat = s.s2.item_catalogue orelse return error.MissingS2ItemCatalogue;
     try std.testing.expect(s.menu.s2BagPush(.{ .category = 0, .index = 1, .name = cat.named(0, 1).?.name.?, .price = cat.named(0, 1).?.base_potch }));
     try std.testing.expect(s.menu.s2BagPush(.{ .category = 1, .index = 1, .name = cat.named(1, 1).?.name.?, .price = cat.named(1, 1).?.base_potch }));
     try std.testing.expect(s.menu.s2BagPush(.{ .category = 2, .index = 3, .name = cat.named(2, 3).?.name.?, .price = cat.named(2, 3).?.base_potch }));
@@ -997,7 +997,7 @@ test "s2 battle exports real decoded enemy sprites and non-flat backdrop floor" 
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
     const jowy_rect = s.combat.content.partyProfile("jowy").?.sprite.rect;
     var has_distinct_mat_enemy = false;
@@ -1011,8 +1011,8 @@ test "s2 battle exports real decoded enemy sprites and non-flat backdrop floor" 
 
     try triggerVa01EventBattle(s);
     _ = try s.advanceSimulation(.{});
-    try std.testing.expect(s.s2_active_battle != null);
-    try std.testing.expect(!s.s2_active_battle.?.fallback_only);
+    try std.testing.expect(s.s2.active_battle != null);
+    try std.testing.expect(!s.s2.active_battle.?.fallback_only);
     try std.testing.expect(!std.meta.eql(s.combat.enemy(0).sprite.rect, jowy_rect));
     try std.testing.expect(!std.mem.eql(u8, s.combat.content.encounters[0].title, "Battle"));
 }
@@ -1028,11 +1028,11 @@ test "s2 live battle casts offensive s2_magi_* spell and executes Buddy Attack u
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
     // Enroll Jowy as active party member 1 alongside Riou so Buddy Attack unite is eligible.
     {
-        const vm = &s.s2_vm.?;
+        const vm = &s.s2.vm.?;
         vm.fibers = @splat(.{});
         vm.active_dialogue = null;
         vm.active_choice = null;
@@ -1271,7 +1271,7 @@ test "s2 trading post arbitrage, HQ 0x60 facilities (34..37), appraisal, and war
 
     var s = &boot.state;
     s.bind();
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     if (s.package.roomIndex("va05_room_0")) |kyaro| {
         s.field_state.enterRoom(kyaro, .{ .x = 64, .y = 64 });
         try s.initializeRoomVisit();
@@ -1438,12 +1438,12 @@ test "s2-all full-disc Regions B-K rooms, all 11 world maps, BGM routing, and li
         try std.testing.expect(bgm.trackForRoom(rid) != null);
         s.field_state.enterRoom(ridx, .{ .x = 64, .y = 64 });
         try s.initializeRoomVisit();
-        s.s2_vm.?.enterRoom(rid);
-        try std.testing.expectEqualStrings(rid, s.s2_vm.?.current_room.?.room_id);
+        s.s2.vm.?.enterRoom(rid);
+        try std.testing.expectEqualStrings(rid, s.s2.vm.?.current_room.?.room_id);
     }
 
     // 3. Inside HQ Castle (vk02_room_1, already entered last), execute live 0x60 event 6 (selector 34 -> .hq_shop).
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.fibers = @splat(.{});
     vm.fibers[0] = .{
         .active = true,
@@ -1692,7 +1692,7 @@ test "s2 chapter1 headless story playthrough: Highland Camp tent choice, aux-fla
         const va01_r1 = s.package.roomIndex("va01_room_1") orelse return error.MissingVa01Room1;
         s.field_state.enterRoom(va01_r1, .{ .x = 472, .y = 232 });
         try s.initializeRoomVisit();
-        var vm = &s.s2_vm.?;
+        var vm = &s.s2.vm.?;
         const r1 = vm.current_room.?;
         vm.fibers = @splat(.{});
         vm.fibers[0] = .{ .active = true, .event_index = 42, .trigger_mask = 1, .script_hex = r1.events[42].script_hex };
@@ -1708,7 +1708,7 @@ test "s2 chapter1 headless story playthrough: Highland Camp tent choice, aux-fla
         const va01_r0 = s.package.roomIndex("va01_room_0") orelse return error.MissingVa01Room0;
         s.field_state.enterRoom(va01_r0, .{ .x = 672, .y = 680 });
         try s.initializeRoomVisit();
-        vm = &s.s2_vm.?;
+        vm = &s.s2.vm.?;
         const r0 = vm.current_room.?;
         vm.fibers = @splat(.{});
         vm.fibers[0] = .{ .active = true, .event_index = 38, .trigger_mask = 0x80, .script_hex = r0.events[38].script_hex };
@@ -1721,7 +1721,7 @@ test "s2 chapter1 headless story playthrough: Highland Camp tent choice, aux-fla
         try std.testing.expectEqualStrings("va09_room_0", s.package.rooms[s.field_state.room].id);
 
         // 3. Stage World Map WA (`region=12, area=0`) via `1F 02 0C 00` + warp via mode-9 `20 09 00 02 57 01 47` -> `s2_world_a`.
-        vm = &s.s2_vm.?;
+        vm = &s.s2.vm.?;
         vm.fibers = @splat(.{});
         vm.fibers[0] = .{ .active = true, .trigger_mask = 1, .script_hex = "1f020c0020090002570147fffe" };
         steps = 0;
@@ -1881,7 +1881,7 @@ test "s2 overworld round-trip: Kyaro -> s2_world_a -> Kyaro, Ryube Forest (0xFA)
     const va03_idx = s.package.roomIndex("va03_room_0") orelse return error.MissingVa03Room0;
     s.field_state.enterRoom(va03_idx, .{ .x = 200, .y = 1440 });
     try s.initializeRoomVisit();
-    var vm = &s.s2_vm.?;
+    var vm = &s.s2.vm.?;
     const r_kyaro = vm.current_room.?;
     vm.fibers = @splat(.{});
     vm.fibers[0] = .{ .active = true, .event_index = 6, .trigger_mask = 1, .script_hex = r_kyaro.events[6].script_hex };
@@ -1910,7 +1910,7 @@ test "s2 overworld round-trip: Kyaro -> s2_world_a -> Kyaro, Ryube Forest (0xFA)
     const world_idx = s.package.roomIndex("s2_world_a") orelse return error.MissingS2WorldA;
     s.field_state.enterRoom(world_idx, .{ .x = 47 * 8, .y = 44 * 8 });
     try s.initializeRoomVisit();
-    vm = &s.s2_vm.?;
+    vm = &s.s2.vm.?;
     vm.story[0x86] &= ~@as(u8, 0x10);
     steps = 0;
     while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, "va11_room_0") and steps < 200) : (steps += 1) {
@@ -2044,7 +2044,7 @@ test "s1 to s2 clear-save import unlocks McDohl story[0x96] flags, expands {name
 
     host.Boot.applyS1ClearData(s, boot.s1_clear_data.?.value);
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     try std.testing.expectEqual(@as(u8, 0x06), vm.story[0x96] & 0x06);
     try std.testing.expect(vm.s1_imported);
     try std.testing.expect(vm.s1_gremio_alive);
@@ -2120,7 +2120,7 @@ test "s2-all real dialogue tokens {name:1}, {name:2}, {name:11}, {name:12}, and 
 
     var s = &boot.state;
     s.bind();
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.setHeroName("Kai");
     vm.setCastleName("NorthWindow");
     vm.setArmyName("Freedom");
@@ -2235,10 +2235,10 @@ const S2StepResult = @typeInfo(@typeInfo(@TypeOf(journey.State.advanceSimulation
 fn stepLiveS2UntilService(s: *journey.State, max_steps: usize) !?S2StepResult {
     var step_i: usize = 0;
     while (step_i < max_steps) : (step_i += 1) {
-        const vm = &s.s2_vm.?;
+        const vm = &s.s2.vm.?;
         const want_confirm = vm.active_dialogue != null or vm.active_choice != null;
         const res = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = want_confirm } } });
-        if (s.menu.phase != .closed or s.s2_teleport != null or s.mode != .field or s.field_state.rest_ticks > 0) {
+        if (s.menu.phase != .closed or s.s2.teleport != null or s.mode != .field or s.field_state.rest_ticks > 0) {
             return res;
         }
     }
@@ -2256,9 +2256,9 @@ test "live s2-all executes real Region-13 HQ & field 0x1F+0x46 services through 
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
 
     // 1. SOUKO (warehouse, sel=1): vb14_room_2 ev[5] -> .storage
     const vb14_idx = s.package.roomIndex("vb14_room_2") orelse return error.MissingVb14Room2;
@@ -2311,12 +2311,12 @@ test "live s2-all executes real Region-13 HQ & field 0x1F+0x46 services through 
     vm.fibers = @splat(.{});
     vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f010d26460101fffe" };
     try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
-    try std.testing.expect(s.s2_teleport != null);
-    while (!std.mem.eql(u8, s.s2_teleport.?.selected().room_id, "vf03_room_0")) {
+    try std.testing.expect(s.s2.teleport != null);
+    while (!std.mem.eql(u8, s.s2.teleport.?.selected().room_id, "vf03_room_0")) {
         _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = .down } } });
     }
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_teleport == null);
+    try std.testing.expect(s.s2.teleport == null);
     try std.testing.expectEqualStrings("vf03_room_0", s.package.rooms[s.field_state.room].id);
     try std.testing.expect(s.package.rooms[s.field_state.room].canStand(s.field_state.x, s.field_state.y));
 
@@ -2387,7 +2387,7 @@ test "live s2-all executes real Region-13 HQ & field 0x1F+0x46 services through 
 fn stepUntilRoom(s: *journey.State, target_room: []const u8, max_steps: usize) !void {
     var step_i: usize = 0;
     while (!std.mem.eql(u8, s.package.rooms[s.field_state.room].id, target_room) and step_i < max_steps) : (step_i += 1) {
-        const vm = &s.s2_vm.?;
+        const vm = &s.s2.vm.?;
         const confirm = vm.active_dialogue != null or vm.active_choice != null;
         _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = confirm } } });
     }
@@ -2396,13 +2396,13 @@ fn stepUntilRoom(s: *journey.State, target_room: []const u8, max_steps: usize) !
 
 fn submitS2Naming(s: *journey.State, kind: journey.S2NamingKind, erase_count: usize, typed: []const u8) !void {
     s.openS2Naming(kind);
-    try std.testing.expect(s.s2_naming != null);
+    try std.testing.expect(s.s2.naming != null);
     for (0..erase_count) |_| {
         _ = try s.advanceSimulation(.{ .menu = .{ .erase = true } });
     }
     _ = try s.advanceSimulation(.{ .menu = .{ .text = typed } });
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_naming == null);
+    try std.testing.expect(s.s2.naming == null);
 }
 
 test "Chapter 1-3 overworld progression, HQ naming, 108-star recruitment, Duel, War, and Ending playthrough on s2-all" {
@@ -2416,9 +2416,9 @@ test "Chapter 1-3 overworld progression, HQ naming, 108-star recruitment, Duel, 
 
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
 
     // 1. Chapter 1: Toto (`va12_room_0` ev[3] @(0x39, 0x3b, .down)) -> Mercenary Fortress (`va05_room_0`).
     const va12_idx = s.package.roomIndex("va12_room_0") orelse return error.MissingVa12Room0;
@@ -2555,7 +2555,7 @@ test "Chapter 1-3 overworld progression, HQ naming, 108-star recruitment, Duel, 
     vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "2a000000000000fffe" };
     try std.testing.expect((try stepLiveS2UntilService(s, 20)) != null);
     try std.testing.expectEqual(journey.Mode.war, s.mode);
-    try std.testing.expect(s.s2_active_war != null);
+    try std.testing.expect(s.s2.active_war != null);
     s.deinitActiveModes();
     vm.pending_battle = null;
     s.mode = .field;
@@ -2580,33 +2580,33 @@ test "s2_battle_bridge: Setup menu exposes S2 Castle Name, Army Name, and 108 St
     defer boot.deinit();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     try std.testing.expect(s.menu.is_s2);
 
     // Row 9 -> Castle Name
     s.menu.phase = .setup;
     s.menu.setup_row = 9;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_naming != null);
-    try std.testing.expectEqual(@as(journey.S2NamingKind, .castle), s.s2_naming.?.kind);
+    try std.testing.expect(s.s2.naming != null);
+    try std.testing.expectEqual(@as(journey.S2NamingKind, .castle), s.s2.naming.?.kind);
     for (0.."Dunan".len) |_| _ = try s.advanceSimulation(.{ .menu = .{ .erase = true } });
     _ = try s.advanceSimulation(.{ .menu = .{ .text = "Toran" } });
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_naming == null);
+    try std.testing.expect(s.s2.naming == null);
     try std.testing.expectEqualStrings("Toran", vm.castleName());
 
     // Row 10 -> Army Name
     s.menu.phase = .setup;
     s.menu.setup_row = 10;
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_naming != null);
-    try std.testing.expectEqual(@as(journey.S2NamingKind, .army), s.s2_naming.?.kind);
+    try std.testing.expect(s.s2.naming != null);
+    try std.testing.expectEqual(@as(journey.S2NamingKind, .army), s.s2.naming.?.kind);
     for (0.."Allied".len) |_| _ = try s.advanceSimulation(.{ .menu = .{ .erase = true } });
     _ = try s.advanceSimulation(.{ .menu = .{ .text = "Shinobi" } });
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_naming == null);
+    try std.testing.expect(s.s2.naming == null);
     try std.testing.expectEqualStrings("Shinobi", vm.armyName());
 
     // Row 11 -> 108 Stars Tablet (with recruited count synced from VM, without spuriously setting index 0)
@@ -2638,11 +2638,11 @@ test "s2_battle_bridge: multi-region PS1 Suikoden II packages boot with valid UT
 
         var s = &boot.state;
         s.bind();
-        s.s2_live_battles = true;
+        s.s2.live_battles = true;
 
-        try std.testing.expect(s.s2_vm != null);
+        try std.testing.expect(s.s2.vm != null);
         try std.testing.expect(s.package.rooms.len >= 7);
-        const ev_pkt = s.s2_vm.?.packet;
+        const ev_pkt = s.s2.vm.?.packet;
         try std.testing.expect(ev_pkt.rooms.len >= 7);
 
         var total_dialogues: usize = 0;
@@ -2662,7 +2662,7 @@ test "s2_battle_bridge: multi-region PS1 Suikoden II packages boot with valid UT
 
         // Tick initial VA01 opening events briefly and ensure no runtime errors.
         for (0..12) |_| {
-            const dlg_active = s.s2_vm.?.active_dialogue != null or s.s2_vm.?.active_choice != null;
+            const dlg_active = s.s2.vm.?.active_dialogue != null or s.s2.vm.?.active_choice != null;
             _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = dlg_active } } });
         }
     }
@@ -2680,9 +2680,9 @@ test "Chapter 4 through Endgame overworld progression, all 7 S2 duels, all 16 S2
     defer boot.deinit();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
 
     // 1. Chapter 4-9 real overworld -> town warps across Regions D, E, G, H, I, J, K.
     const OverworldHop = struct {
@@ -2721,7 +2721,7 @@ test "Chapter 4 through Endgame overworld progression, all 7 S2 duels, all 16 S2
     }
 
     // 2. All 7 disc-derived Suikoden II duels (selectors 0..6) launch with real opponent data and resolve cleanly.
-    const duel_programs = s.s2_duel_programs orelse return error.MissingS2DuelPrograms;
+    const duel_programs = s.s2.duel_programs orelse return error.MissingS2DuelPrograms;
     try std.testing.expectEqual(@as(usize, 7), duel_programs.programs.len);
     for (0..7) |sel| {
         vm.fibers = @splat(.{});
@@ -2769,7 +2769,7 @@ test "Chapter 4 through Endgame overworld progression, all 7 S2 duels, all 16 S2
     try std.testing.expectEqual(@as(u8, 1), vm.last_choice);
 
     // 3. All 16 disc-derived Suikoden II war battles (WAR_01..WAR_16) launch with real deployments and resolve.
-    const war_plans = s.s2_war_plans orelse return error.MissingS2WarPlans;
+    const war_plans = s.s2.war_plans orelse return error.MissingS2WarPlans;
     try std.testing.expectEqual(@as(usize, 16), war_plans.scenarios.len);
     const return_room = vm.packet.findRoom("vk07_room_3") orelse return error.MissingVk07Room3;
     for (1..17) |sel| {
@@ -2793,20 +2793,20 @@ test "Chapter 4 through Endgame overworld progression, all 7 S2 duels, all 16 S2
         } };
         _ = try s.advanceSimulation(.{});
         try std.testing.expectEqual(journey.Mode.war, s.mode);
-        try std.testing.expect(s.s2_active_war != null);
-        try std.testing.expect(s.s2_active_war.?.activeCount(0) > 0);
-        try std.testing.expect(s.s2_active_war.?.activeCount(1) > 0);
+        try std.testing.expect(s.s2.active_war != null);
+        try std.testing.expect(s.s2.active_war.?.activeCount(0) > 0);
+        try std.testing.expect(s.s2.active_war.?.activeCount(1) > 0);
         if (sel == 1) {
             // Scripted retreat on WAR_01 continues story to war_return with last_choice = 1.
-            s.s2_active_war.?.outcome = .forced_defeat;
-            s.s2_active_war.?.phase = .result;
+            s.s2.active_war.?.outcome = .forced_defeat;
+            s.s2.active_war.?.phase = .result;
             _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
             try std.testing.expectEqual(journey.Mode.field, s.mode);
             try std.testing.expectEqual(@as(u8, 1), vm.last_choice);
             try std.testing.expectEqualStrings("vk07_room_3", s.package.rooms[s.field_state.room].id);
         } else {
-            s.s2_active_war.?.outcome = .side0_victory;
-            s.s2_active_war.?.phase = .result;
+            s.s2.active_war.?.outcome = .side0_victory;
+            s.s2.active_war.?.phase = .result;
             _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
             try std.testing.expectEqual(journey.Mode.field, s.mode);
             try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
@@ -2867,9 +2867,9 @@ test "s2_battle_bridge: all five Region-13 S2 minigames launch via 0x1F+0x46, bl
     defer boot.deinit();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     const vk_idx = s.package.roomIndex("vk07_room_3") orelse return error.MissingVk07Room3;
     s.field_state.enterRoom(vk_idx, .{ .x = 120, .y = 120 });
     try s.initializeRoomVisit();
@@ -2881,12 +2881,12 @@ test "s2_battle_bridge: all five Region-13 S2 minigames launch via 0x1F+0x46, bl
     vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f000d06460001fffe" };
     _ = try s.advanceSimulation(.{});
     _ = try s.advanceSimulation(.{});
-    try std.testing.expect(s.s2_minigame != null);
-    try std.testing.expectEqual(journey.s2_minigames.Kind.fishing, s.s2_minigame.?.kind);
+    try std.testing.expect(s.s2.minigame != null);
+    try std.testing.expectEqual(journey.s2_minigames.Kind.fishing, s.s2.minigame.?.kind);
     try std.testing.expectError(error.GameBusy, s.requireIdleField());
     // Cancel -> last_choice = 1, no potch gained
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = true } } });
-    try std.testing.expect(s.s2_minigame == null);
+    try std.testing.expect(s.s2.minigame == null);
     try std.testing.expectEqual(@as(u8, 1), vm.last_choice);
     try std.testing.expectEqual(start_potch, s.field_state.progress.money);
 
@@ -2895,15 +2895,15 @@ test "s2_battle_bridge: all five Region-13 S2 minigames launch via 0x1F+0x46, bl
     vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = "1f000d2f460001fffe" };
     _ = try s.advanceSimulation(.{});
     _ = try s.advanceSimulation(.{});
-    try std.testing.expect(s.s2_minigame != null);
-    try std.testing.expectEqual(journey.s2_minigames.Kind.dance, s.s2_minigame.?.kind);
+    try std.testing.expect(s.s2.minigame != null);
+    try std.testing.expectEqual(journey.s2_minigames.Kind.dance, s.s2.minigame.?.kind);
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    while (s.s2_minigame != null and s.s2_minigame.?.phase == .active) {
-        const expected = s.s2_minigame.?.dance_seq[s.s2_minigame.?.dance_pos];
+    while (s.s2.minigame != null and s.s2.minigame.?.phase == .active) {
+        const expected = s.s2.minigame.?.dance_seq[s.s2.minigame.?.dance_pos];
         _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = expected } } });
     }
     _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
-    try std.testing.expect(s.s2_minigame == null);
+    try std.testing.expect(s.s2.minigame == null);
     try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
     try std.testing.expectEqual(start_potch + 500, s.field_state.progress.money);
 
@@ -2918,12 +2918,12 @@ test "s2_battle_bridge: all five Region-13 S2 minigames launch via 0x1F+0x46, bl
         vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = item.hex };
         _ = try s.advanceSimulation(.{});
         _ = try s.advanceSimulation(.{});
-        try std.testing.expect(s.s2_minigame != null);
-        try std.testing.expectEqual(item.kind, s.s2_minigame.?.kind);
+        try std.testing.expect(s.s2.minigame != null);
+        try std.testing.expectEqual(item.kind, s.s2.minigame.?.kind);
         _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
         if (item.kind == .rope_climb) {
             var left = true;
-            while (s.s2_minigame != null and s.s2_minigame.?.phase == .active) {
+            while (s.s2.minigame != null and s.s2.minigame.?.phase == .active) {
                 _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = if (left) .left else .right } } });
                 left = !left;
             }
@@ -2931,18 +2931,18 @@ test "s2_battle_bridge: all five Region-13 S2 minigames launch via 0x1F+0x46, bl
             try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
         } else if (item.kind == .whack_a_mole) {
             const dirs = [_]@TypeOf(s.field_state.facing){ .up, .down, .left, .right };
-            while (s.s2_minigame != null and s.s2_minigame.?.phase == .active) {
-                _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = dirs[s.s2_minigame.?.mole_hole] } } });
+            while (s.s2.minigame != null and s.s2.minigame.?.phase == .active) {
+                _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .menu_direction = dirs[s.s2.minigame.?.mole_hole] } } });
             }
             _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
             try std.testing.expectEqual(@as(u8, 0), vm.last_choice);
         } else {
             for (0..4) |_| {
-                if (s.s2_minigame == null) break;
+                if (s.s2.minigame == null) break;
                 _ = try s.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
             }
         }
-        try std.testing.expect(s.s2_minigame == null);
+        try std.testing.expect(s.s2.minigame == null);
     }
 }
 
@@ -2961,13 +2961,13 @@ test "s2_battle_bridge: full-disc multi-region S2 packs (jp, eu, fr, de, es, it)
 
         var s = &boot.state;
         s.bind();
-        s.s2_live_battles = true;
+        s.s2.live_battles = true;
 
         try std.testing.expect(s.package.rooms.len >= 600);
         try std.testing.expect(s.package.roomIndex("s2_world_a") != null);
         try std.testing.expect(s.package.roomIndex("s2_world_k") != null);
         // Verify localized regional `services/s2_item_catalogue.zon` (7 280_GAME banks) loaded cleanly!
-        const cat = s.s2_item_catalogue orelse return error.MissingRegionalS2ItemCatalogue;
+        const cat = s.s2.item_catalogue orelse return error.MissingRegionalS2ItemCatalogue;
         var named_items: usize = 0;
         for (cat.banks[0].rows) |row| {
             if (row.label == .named and row.name != null) {
@@ -3026,9 +3026,9 @@ test "s2_battle_bridge: continuous S2 New Game to credits replay with real comba
     defer boot.deinit();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
+    s.s2.live_battles = true;
 
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     try std.testing.expectEqualStrings("va01_room_0", s.package.rooms[s.field_state.room].id);
 
     // 1. Play a REAL S2 combat encounter from s2_ordinary_formations through actual attack commands (no forced outcome!).
@@ -3057,7 +3057,7 @@ test "s2_battle_bridge: continuous S2 New Game to credits replay with real comba
         _ = try s.advanceSimulation(.{ .combat = .{ .confirm = true } });
     }
     try std.testing.expectEqual(journey.Mode.field, s.mode);
-    try std.testing.expect(s.s2_active_battle == null);
+    try std.testing.expect(s.s2.active_battle == null);
 
     // 2. Play a REAL S2 Duel (selector 0: Flik) through genuine round exchanges (no forced outcome!).
     vm.pending_battle = .{ .site = .{
@@ -3105,7 +3105,7 @@ test "s2_battle_bridge: continuous S2 New Game to credits replay with real comba
     } };
     _ = try s.advanceSimulation(.{});
     try std.testing.expectEqual(journey.Mode.war, s.mode);
-    for (&s.s2_active_war.?.units[0]) |*u| {
+    for (&s.s2.active_war.?.units[0]) |*u| {
         if (u.active) u.attack = 60;
     }
     var war_steps: usize = 0;
@@ -3175,8 +3175,8 @@ test "s2_battle_bridge: S2 visual opcodes (0x0B/44/48/59/68), 0x1A bag predicate
     defer boot.deinit();
     var s = &boot.state;
     s.bind();
-    s.s2_live_battles = true;
-    const vm = &s.s2_vm.?;
+    s.s2.live_battles = true;
+    const vm = &s.s2.vm.?;
     vm.portable_stages = false;
 
     // 1. Visual opcodes: 0x0B fade out, 0x44 tint, 0x59 pose, 0x68 layer, 0x48 emote preset 7 (mirrored), 0x34 party formation

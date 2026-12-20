@@ -27,7 +27,7 @@ fn at(boot: *host.Boot, id: []const u8, event: u16, pc: usize, control: ?[]const
     const index = s.package.roomIndex(id) orelse return error.MissingOriginalRoom;
     s.field_state.enterRoom(index, .{ .x = 32, .y = 32 });
     try s.initializeRoomVisit();
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     vm.enterRoom(id);
     const room = vm.current_room orelse return error.MissingOriginalScene;
     if (event >= room.events.len) return error.MissingOriginalEvent;
@@ -47,13 +47,13 @@ fn at(boot: *host.Boot, id: []const u8, event: u16, pc: usize, control: ?[]const
     return s;
 }
 fn unchanged(s: *journey.State, pc: usize) !void {
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     try std.testing.expect(s.mode == .field and s.checkpoint == null and vm.fibers[0].active);
     try std.testing.expectEqual(pc, vm.fibers[0].pc);
     try std.testing.expectError(error.GameBusy, journey.Snapshot.capture(s.*));
 }
 fn draw(s: *journey.State, stream: *battle.systems.Draws) !void {
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     _ = try s.advanceSimulation(.{ .s2_formation_draw = .{ .vm = vm, .site = vm.pending_battle.?.site, .cursor = stream } });
 }
 
@@ -70,7 +70,7 @@ test "field formation admission: original VA01 and VI03 hold at A53 rather than 
         .{ .room = "vi03_room_0", .event = 8, .pc = 14, .selector = 1, .descriptor = 0x219dc, .formation = 0x21c40 },
     }) |site| {
         const s = try at(&boot, site.room, site.event, site.pc, null);
-        const vm = &s.s2_vm.?;
+        const vm = &s.s2.vm.?;
         const pending = &vm.pending_battle.?;
         try std.testing.expectEqual(@as(?u8, 1), pending.site.mode);
         try std.testing.expectEqual(site.selector, pending.site.selector);
@@ -107,7 +107,7 @@ test "field formation admission: original VA01 and VI03 hold at A53 rather than 
     }
     // VJ18/5's real A53 01 F0 stages a separate callback, not ordinary 240.
     const special = try at(&boot, "vj18_room_5", 3, 15, null);
-    try std.testing.expect(special.s2_vm.?.pending_battle.?.result == .other_route);
+    try std.testing.expect(special.s2.vm.?.pending_battle.?.result == .other_route);
     var cursor: battle.systems.Draws = .{ .bios_state = 7 };
     try draw(special, &cursor);
     try std.testing.expectEqual(@as(usize, 0), cursor.cursor);
@@ -123,7 +123,7 @@ test "field formation admission: partial bank does not reroll a diagnostic or in
     // VC02's actual original selector has six weights; this explicit VM probe,
     // not an invented VC02 story encounter, asks it for known held weight 4.
     const s = try at(&boot, "vc02_room_1", 0, 0, "530101092701fffe");
-    const p = &s.s2_vm.?.pending_battle.?;
+    const p = &s.s2.vm.?.pending_battle.?;
     try std.testing.expect(p.result == .incomplete_selector);
     var cursor: battle.systems.Draws = .{ .bios_state = 1 };
     try draw(s, &cursor);
@@ -131,11 +131,11 @@ test "field formation admission: partial bank does not reroll a diagnostic or in
     try std.testing.expectEqual(@as(u8, 4), held.ordinal);
     try std.testing.expectEqual(@as(?u32, 0x37f60), held.formation);
     const once = cursor;
-    const story = s.s2_vm.?.story;
+    const story = s.s2.vm.?.story;
     try draw(s, &cursor);
     _ = try s.advanceSimulation(.{});
     try unchanged(s, 3);
-    try std.testing.expect(std.meta.eql(once, cursor) and std.meta.eql(story, s.s2_vm.?.story));
+    try std.testing.expect(std.meta.eql(once, cursor) and std.meta.eql(story, s.s2.vm.?.story));
 }
 test "field formation admission: same-address restore invalidates the old field visit; war never aliases A53" {
     var arena = std.heap.ArenaAllocator.init(a);
@@ -145,7 +145,7 @@ test "field formation admission: same-address restore invalidates the old field 
     var boot = try load(&arena, "SUIKODEN_TEST_S2_FIELD_FORMATIONS", &map);
     defer boot.deinit();
     const s = try at(&boot, "va01_room_0", 37, 621, null);
-    const vm = &s.s2_vm.?;
+    const vm = &s.s2.vm.?;
     const old = vm.pending_battle.?.site;
     // Start from a genuinely settleable Visit on the same State address:
     // no fibers or room trigger in this control, not a fabricated checkpoint
@@ -176,7 +176,7 @@ test "field formation admission: same-address restore invalidates the old field 
     // This controlled probe retains the complete original A2A operand shape,
     // including a selector that also exists as an ordinary numbered fight.
     const sw = try at(&boot, "va01_room_0", 0, 0, "2a010101005145fffe");
-    const war = sw.s2_vm.?.pending_battle.?;
+    const war = sw.s2.vm.?.pending_battle.?;
     try std.testing.expect(war.result == .other_route and war.site.mode == null);
     const ret = war.site.war_return.?;
     try std.testing.expectEqual([5]u8{ 1, 1, 0, 0x51, 0x45 }, [5]u8{ ret.region, ret.area, ret.scene, ret.hx, ret.hy });
@@ -192,7 +192,7 @@ test "field formation admission: previous S2 trial without catalog remains held 
     var boot = try load(&arena, "SUIKODEN_TEST_S2_LEGACY_BATTLE", &map);
     defer boot.deinit();
     const s = try at(&boot, "va01_room_0", 37, 621, null);
-    try std.testing.expect(s.combat.content.encounters.len > 0 and s.s2_vm.?.pending_battle.?.result == .missing_catalog);
+    try std.testing.expect(s.combat.content.encounters.len > 0 and s.s2.vm.?.pending_battle.?.result == .missing_catalog);
     var stream: battle.systems.Draws = .{ .bios_state = 3 };
     try draw(s, &stream);
     try std.testing.expectEqual(@as(usize, 0), stream.cursor);
@@ -207,7 +207,7 @@ test "field formation admission: canonical S1 uses its existing battle entry" {
     defer boot.deinit();
     const s = &boot.state;
     s.bind();
-    try std.testing.expect(!s.data.isSuikoden2() and s.s2_vm == null);
+    try std.testing.expect(!s.data.isSuikoden2() and s.s2.vm == null);
     try battle_flow.beginCombat(s, 0);
     try std.testing.expect(s.mode == .battle and s.checkpoint != null);
 }

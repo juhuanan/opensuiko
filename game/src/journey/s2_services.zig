@@ -9,7 +9,7 @@ const journey = @import("journey.zig");
 const modes = @import("modes.zig");
 
 fn findS2MerchantResource(state: *const journey.State, svc: s2_event_runtime.ServiceRequest) ?*const journey.s2_merchants.Resource {
-    const packet = state.s2_merchants orelse return null;
+    const packet = state.s2.merchants orelse return null;
     for (packet.areas) |*a| {
         if (a.region == svc.region and a.area == svc.area) {
             if (a.find(svc.scene, svc.event, svc.pc)) |site| return a.record(site);
@@ -95,7 +95,7 @@ pub fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceReque
             return .none;
         },
         .item_shop, .armor_shop, .hq_shop, .trading_post, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point, .bathhouse, .library, .window_styles, .sound_themes, .music_player => {
-            const use_s2_rune_shop = svc.kind == .rune_master and state.s2_item_catalogue != null;
+            const use_s2_rune_shop = svc.kind == .rune_master and state.s2.item_catalogue != null;
             const facility: field.game_state.event_runtime.FieldService = switch (svc.kind) {
                 .item_shop, .armor_shop, .hq_shop, .trading_post => .shop,
                 .blacksmith => .blacksmith,
@@ -122,7 +122,7 @@ pub fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceReque
                 else => "Item Shop",
             };
             if (svc.kind == .item_shop or svc.kind == .armor_shop or svc.kind == .hq_shop or svc.kind == .trading_post or use_s2_rune_shop) {
-                if (state.s2_item_catalogue) |cat| {
+                if (state.s2.item_catalogue) |cat| {
                     if (svc.kind == .trading_post) {
                         const rows = cat.banks[4].rows;
                         var priced_count: usize = 0;
@@ -212,7 +212,7 @@ pub fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceReque
         },
         .tablet => {
             var flags: [108]u8 = @splat(0);
-            if (state.s2_vm) |*vm| {
+            if (state.s2.vm) |*vm| {
                 flags = vm.tabletFlags();
             } else if (state.field_state.progress.story.scenario) |story| {
                 flags = story.recruit_flags;
@@ -231,7 +231,7 @@ pub fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceReque
         },
         .teleport => {
             if (journey.S2TeleportMenu.open(state.package)) |menu| {
-                state.s2_teleport = menu;
+                state.s2.teleport = menu;
             } else {
                 state.menu.notify("Viki has nowhere to teleport right now.");
             }
@@ -255,14 +255,14 @@ pub fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceReque
                 else => unreachable,
             };
             const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)) ^ @as(u32, svc.id));
-            state.s2_minigame = journey.s2_minigames.Session.init(kind, @truncate(svc.id), seed);
+            state.s2.minigame = journey.s2_minigames.Session.init(kind, @truncate(svc.id), seed);
             return .none;
         },
     }
 }
 
 pub fn resolveS2TeleportSpawn(state: *const journey.State, room_id: []const u8, room: field.Room) field.Point {
-    if (state.s2_vm) |vm| {
+    if (state.s2.vm) |vm| {
         if (vm.packet.findRoom(room_id)) |ev_room| {
             for (vm.packet.areas) |area| {
                 if (area.region == ev_room.region and area.area == ev_room.area) {
@@ -327,7 +327,7 @@ pub fn resolveS2Request(state: *journey.State, vm: *const s2_event_runtime.State
     };
     const stream = diagnostic.cursor;
     if (!stream.valid() or stream.bios_state == null) return error.UnboundS2NativeRandom;
-    var proposed = try state.s2_random.diagnostic(vm, vm.room_visit, stream);
+    var proposed = try state.s2.random.diagnostic(vm, vm.room_visit, stream);
     const ordinal = try bound.encounter.ordinalForDraw(try proposed.next());
     const pick: s2_event_runtime.PendingBattle.Pick = .{ .descriptor = bound.encounter.source_offset, .ordinal = ordinal, .formation = null };
     const result: @TypeOf(request.result) = if (bound.encounter.at(ordinal)) |v| blk: {
@@ -343,6 +343,6 @@ pub fn resolveS2Request(state: *journey.State, vm: *const s2_event_runtime.State
         else => return err,
     };
     // Publish the draw exactly once, including an originally weighted hold.
-    try state.s2_random.commit(vm, vm.room_visit, &proposed);
+    try state.s2.random.commit(vm, vm.room_visit, &proposed);
     request.result = result;
 }

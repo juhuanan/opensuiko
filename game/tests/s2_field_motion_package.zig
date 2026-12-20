@@ -14,7 +14,7 @@ fn bindVisit(state: *journey.State, id: []const u8, x: i32, y: i32) !void {
     try t.expect(r.canStand(x, y));
     state.field_state.enterRoom(idx, .{ .x = x, .y = y });
     state.field_state.facing = .down;
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoomAt(id, .{
         .entry_view = state.s2FollowView(),
         .hero_x = x,
@@ -28,7 +28,7 @@ fn bindVisit(state: *journey.State, id: []const u8, x: i32, y: i32) !void {
 }
 
 fn testDescriptor(state: *const journey.State, event: usize, mask: u8, expected: *const [64]u8) !void {
-    const e = state.s2_vm.?.current_room.?.events[event];
+    const e = state.s2.vm.?.current_room.?.events[event];
     try t.expectEqual(mask, e.trigger_mask);
     // Entire original bounded predicate and script, separated explicitly.
     // Compare their normalized hex without storing original scripts here.
@@ -40,7 +40,7 @@ fn testDescriptor(state: *const journey.State, event: usize, mask: u8, expected:
 }
 
 fn motionPC(state: *const journey.State, event: u16) ?usize {
-    for (state.s2_vm.?.fibers) |f|
+    for (state.s2.vm.?.fibers) |f|
         if (f.active and f.event_index == event and f.child_of == null and f.actor_path != null) return f.pc;
     return null;
 }
@@ -52,7 +52,7 @@ fn absolute(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
     try bindVisit(&state, "vb09_room_0", 440, 224);
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     const visit = vm.room_visit;
     try testDescriptor(&state, 2, 1, "4a1e67803b0eef062347dd48a8e55b31ce77b8b6e48bcc06ad76ea334fd75365");
     const ground = vm.current_room.?.actor_ground.?;
@@ -81,7 +81,7 @@ test "field motion family: VE06 native A30 samples a real initialized actor, mov
 fn relative(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     // Original e43 init sees AE&02 set, AE&10 clear. Competing e41
     // requires AE&04 clear, while the original proximity e44 requires
     // AE&04 set and AE&08 clear. These are controlled story inputs.
@@ -123,7 +123,7 @@ test "field motion family: VD07 background root writes five native speeds, relea
 fn speedAndChildren(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     // The true e4 mask-80 trigger needs story[63] bit 1 clear and local
     // bit 1 set. This controlled start does not claim to have run e2's
     // prior dialogue/battle. Pick an original open tile away from e2/e5.
@@ -200,7 +200,7 @@ test "field motion compatibility: previous native packet and unclaimed preview g
 fn unclaimed(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
-    const vm = if (state.s2_vm) |*v| v else return error.ExpectedS2VM;
+    const vm = if (state.s2.vm) |*v| v else return error.ExpectedS2VM;
     try t.expect(vm.packet.actor_motion == null and !vm.direct_quiet);
     if (vm.packet.actor_paths) |rows| for (rows) |site| try t.expect(!site.isCommand());
 }

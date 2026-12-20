@@ -316,6 +316,26 @@ pub const S2TeleportMenu = struct {
     }
 };
 
+/// Grouped Suikoden II runtime state owned by `journey.State`.
+pub const S2State = struct {
+    vm: ?s2_event_runtime.State = null,
+    program_stage: ?program_stage.Driver = null,
+    growth: ?field_growth.Session = null,
+    random: random_custody.Custody = .{},
+    bgm_override: ?u16 = null,
+    live_battles: bool = false,
+    encounter_steps: u16 = 0,
+    active_battle: ?S2ActiveBattle = null,
+    duel_programs: ?*const duel.s2.Packet = null,
+    war_plans: ?*const war.s2.Packet = null,
+    merchants: ?*const s2_merchants.Packet = null,
+    item_catalogue: ?*const s2_item_catalogue.Packet = null,
+    teleport: ?S2TeleportMenu = null,
+    naming: ?S2NamingPrompt = null,
+    minigame: ?s2_minigames.Session = null,
+    active_war: ?war.s2.Session = null,
+};
+
 pub const State = struct {
     package: field.Package,
     data: Data,
@@ -330,21 +350,7 @@ pub const State = struct {
     room_battles: ?*field_events.BattleRooms = null,
     field_event: ?ActiveFieldEvent = null,
     s1_vm: ?s1_story_runtime.State = null,
-    s2_vm: ?s2_event_runtime.State = null,
-    s2_program_stage: ?program_stage.Driver = null,
-    s2_growth: ?field_growth.Session = null,
-    s2_random: random_custody.Custody = .{},
-    s2_bgm_override: ?u16 = null,
-    s2_live_battles: bool = false,
-    s2_encounter_steps: u16 = 0,
-    s2_active_battle: ?S2ActiveBattle = null,
-    s2_duel_programs: ?*const duel.s2.Packet = null,
-    s2_war_plans: ?*const war.s2.Packet = null,
-    s2_merchants: ?*const s2_merchants.Packet = null,
-    s2_item_catalogue: ?*const s2_item_catalogue.Packet = null,
-    s2_teleport: ?S2TeleportMenu = null,
-    s2_naming: ?S2NamingPrompt = null,
-    s2_minigame: ?s2_minigames.Session = null,
+    s2: S2State = .{},
     active_movie: ?ActiveMovie = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
@@ -362,7 +368,6 @@ pub const State = struct {
     boat_data: ?*const travel.BoatData = null,
     active_duel: ?ActiveDuel = null,
     active_war: ?ActiveWar = null,
-    s2_active_war: ?war.s2.Session = null,
     active_ending: ?ActiveEnding = null,
     scripted_battle: ?struct { owner: *field_events.Session, request: field_events.BattleRequest, opening: bool = false, confirmed: ?ScriptedBattleResult = null } = null,
     suppressed_trigger: ?usize = null,
@@ -566,12 +571,12 @@ pub const State = struct {
     pub const deinitActiveModes = modes.deinitActiveModes;
 
     pub fn restoreS2BattleContent(self: *State) void {
-        if (self.s2_active_battle) |active| {
+        if (self.s2.active_battle) |active| {
             if (!active.fallback_only) {
                 self.combat.content.enemies = active.saved_enemies;
                 self.combat.content.encounters = active.saved_encounters;
             }
-            self.s2_active_battle = null;
+            self.s2.active_battle = null;
         }
     }
 
@@ -621,14 +626,14 @@ pub const State = struct {
     pub fn requireIdleField(self: *const State) !void {
         const world = &self.field_state;
         if (self.mode != .field or self.dice_game != null or self.side_game != null or
-            self.teleport_session != null or self.s2_teleport != null or self.s2_naming != null or
-            self.s2_minigame != null or self.party_selection != null or self.item_overload != null or
+            self.teleport_session != null or self.s2.teleport != null or self.s2.naming != null or
+            self.s2.minigame != null or self.party_selection != null or self.item_overload != null or
             self.auto_travel != null or world.auto_route_id != null or world.remaining != 0 or
             world.dialogue != null or world.rest_ticks != 0) return error.GameBusy;
     }
 
     pub fn openS2Naming(self: *State, kind: S2NamingKind) void {
-        const initial: []const u8 = if (self.s2_vm) |*vm| switch (kind) {
+        const initial: []const u8 = if (self.s2.vm) |*vm| switch (kind) {
             .castle => vm.castleName(),
             .army => vm.armyName(),
             .hero_alias => vm.heroAlias(),
@@ -639,7 +644,7 @@ pub const State = struct {
             .hero_alias => "Pete",
             .nanami_alias => "Beth",
         };
-        self.s2_naming = S2NamingPrompt.open(kind, initial);
+        self.s2.naming = S2NamingPrompt.open(kind, initial);
     }
 
     // Event/service callers must establish recruitment and forced-member rules first.
@@ -769,7 +774,7 @@ pub const State = struct {
     /// graphics header (+0/+2). A cropped view, a different scene owner,
     /// or an in-flight portable movement may not invent a native scroll.
     pub fn s2FollowView(self: *const State) ?s2_event_runtime.FieldView {
-        const vm = if (self.s2_vm) |*live| live else return null;
+        const vm = if (self.s2.vm) |*live| live else return null;
         if (vm.packet.camera_pans == null or self.field_event != null or self.field_state.scene_view.camera != null or self.field_state.scene_view.hero != null or self.field_state.remaining != 0) return null;
         const room = self.package.rooms[self.field_state.room];
         const source = (if (vm.current_room) |bound| (if (std.mem.eql(u8, bound.room_id, room.id)) bound else vm.packet.findRoom(room.id)) else vm.packet.findRoom(room.id)) orelse return null;
@@ -780,7 +785,7 @@ pub const State = struct {
     pub fn fieldCamera(self: *const State) field.CameraOffset {
         const room = self.package.rooms[self.field_state.room];
         const position = self.field_state.position(self.package);
-        if (self.s2_vm) |*vm| if (vm.current_room != null and std.mem.eql(u8, vm.current_room.?.room_id, room.id)) if (vm.cameraScroll()) |s| {
+        if (self.s2.vm) |*vm| if (vm.current_room != null and std.mem.eql(u8, vm.current_room.?.room_id, room.id)) if (vm.cameraScroll()) |s| {
             // Keep the shared 512x384 view, clamping and letterbox. This
             // moves the view, not the hero, and isn't a PS1 frame receipt.
             return field.cameraOffset(room.width, room.height, @floatFromInt(@as(i32, s.x) + 160), @floatFromInt(@as(i32, s.y) + 136));
@@ -846,7 +851,7 @@ pub const State = struct {
             self.item_overload_sound = null;
             return cue;
         }
-        if (self.s2_vm) |*vm| {
+        if (self.s2.vm) |*vm| {
             if (vm.takeSfx()) |cue| return cue;
         }
         const owner = self.field_event orelse return null;

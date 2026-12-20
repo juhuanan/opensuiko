@@ -91,7 +91,7 @@ pub const Playground = struct {
         }
         self.state = &self.boot.state;
         self.state.bind();
-        self.state.s2_live_battles = true;
+        self.state.s2.live_battles = true;
         try self.buildScenarioLists(self.arena.allocator());
         return self;
     }
@@ -139,7 +139,7 @@ pub const Playground = struct {
                 for (pkt.programs, 0..) |entry, idx| {
                     var name_buf: [64]u8 = undefined;
                     var opp_name: []const u8 = "Challenger";
-                    if (self.state.s2_vm) |*vm| {
+                    if (self.state.s2.vm) |*vm| {
                         if (vm.currentName(entry.rules.material.opponent.native_id)) |sample| {
                             const slice = sample.text.slice();
                             if (slice.len > 0) {
@@ -209,7 +209,7 @@ pub const Playground = struct {
         self.boot.state = try self.boot.newState();
         self.state = &self.boot.state;
         self.state.bind();
-        self.state.s2_live_battles = true;
+        self.state.s2.live_battles = true;
         self.state.elapsed_ticks = @max(@as(u32, 1), self.seed);
         self.state.combat.seed = self.seed;
         self.state.combat.random = .init(self.seed);
@@ -234,7 +234,7 @@ pub const Playground = struct {
                 .s2_ordinary => |ord| {
                     const cat = self.boot.bundle.combat.s2_ordinary_formations orelse return error.MissingS2Formations;
                     const area = cat.areas[ord.area_idx];
-                    if (self.state.s2_vm) |*vm| {
+                    if (self.state.s2.vm) |*vm| {
                         var req: s2_event_runtime.PendingBattle = .{ .site = .{
                             .visit = 1,
                             .region = area.region,
@@ -269,7 +269,7 @@ pub const Playground = struct {
                     .{ .bios_state = @max(@as(u32, 1), self.seed) },
                 ),
                 .s2_program => |selector| {
-                    if (self.state.s2_vm) |*vm| {
+                    if (self.state.s2.vm) |*vm| {
                         var req: s2_event_runtime.PendingBattle = .{ .site = .{
                             .visit = 1,
                             .region = 0,
@@ -287,7 +287,7 @@ pub const Playground = struct {
             .war => switch (self.wars[self.selected_index].kind) {
                 .s1 => |sc_id| try self.state.startWarById(self.gpa, sc_id, @max(@as(u32, 1), self.seed)),
                 .s2_selector => |selector| {
-                    if (self.state.s2_vm) |*vm| {
+                    if (self.state.s2.vm) |*vm| {
                         var req: s2_event_runtime.PendingBattle = .{ .site = .{
                             .visit = 1,
                             .region = 0,
@@ -361,7 +361,7 @@ pub const Playground = struct {
 
     pub fn warCommand(self: *Playground, index: usize) void {
         if (self.state.mode != .war) return;
-        if (self.state.s2_active_war) |*s2w| {
+        if (self.state.s2.active_war) |*s2w| {
             s2w.command_index = @intCast(@min(index, 3));
             s2w.update(.{ .confirm = true });
         } else if (self.state.active_war) |*aw| {

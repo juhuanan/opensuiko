@@ -369,7 +369,7 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     try std.testing.expect(s2_events.areas.len >= 200);
     try std.testing.expectEqual(@as(usize, 8), s2_events.rooms.len);
     try s2_events.validateAtlas(atlas_dims.w, atlas_dims.h);
-    var vm = journey_state.s2_vm orelse return error.MissingS2Vm;
+    var vm = journey_state.s2.vm orelse return error.MissingS2Vm;
     // Enter Highland Camp (`va01_room_0`) and trigger real PS1 `ev[12]` (hx=0x2C, hy=0x52, facing=UP) -> `0x0C 01 13 1D`!
     vm.enterRoom("va01_room_0");
     vm.tick(.{ .hero_x = 0x2C * 8, .hero_y = 0x52 * 8, .hero_facing = .up, .scene_ticks = 1 });
@@ -384,14 +384,14 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     var saw_hurry_line = false;
     var saw_opening_choice = false;
     for (0..600) |_| {
-        if (journey_state.s2_vm.?.active_choice) |choice| {
+        if (journey_state.s2.vm.?.active_choice) |choice| {
             try std.testing.expectEqual(@as(u8, 2), choice.count);
             try std.testing.expect(std.mem.indexOf(u8, choice.options[0], "outside") != null);
             try std.testing.expect(std.mem.indexOf(u8, choice.options[1], "sleep") != null);
             saw_opening_choice = true;
             // Confirm Choice 0 ("Let's go outside....").
             _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
-        } else if (journey_state.s2_vm.?.active_dialogue) |dlg| {
+        } else if (journey_state.s2.vm.?.active_dialogue) |dlg| {
             if (std.mem.eql(u8, dlg.speaker, "Jowy")) {
                 jowy_lines += 1;
                 try std.testing.expect(dlg.portrait != null);
@@ -401,14 +401,14 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
             _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
         } else {
             _ = journey_state.tick(.{}, .{});
-            if ((journey_state.s2_vm.?.story[0] & 1) != 0 and !journey_state.s2_vm.?.controls_locked) break;
+            if ((journey_state.s2.vm.?.story[0] & 1) != 0 and !journey_state.s2.vm.?.controls_locked) break;
         }
     }
     try std.testing.expect(saw_hurry_line);
     try std.testing.expect(saw_opening_choice);
     try std.testing.expect(jowy_lines >= 3);
-    try std.testing.expectEqual(@as(u8, 0x01), journey_state.s2_vm.?.story[0]);
-    try std.testing.expect(!journey_state.s2_vm.?.controls_locked);
+    try std.testing.expectEqual(@as(u8, 0x01), journey_state.s2.vm.?.story[0]);
+    try std.testing.expect(!journey_state.s2.vm.?.controls_locked);
 
     // Path B: replay from fresh room state and pick Choice 1 ("I'm going to sleep.") via Down + Confirm!
     // Verifies `op 0x29` jumps to label `0xFF 0x01`, Jowy says "Goodnight", and sets `story[0] == 0x21`!

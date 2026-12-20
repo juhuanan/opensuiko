@@ -43,8 +43,8 @@ pub fn syncTickAudio(state: *journey.State, package: field.Package, audio_player
     if (state.dice_game == null and audio_player.field_stop_level == null and audio_player.queued_stop_level == null) {
         audio_player.field_music = if (state.field_state.music) |music| fieldMusicToTrack(music) else null;
     }
-    audio_player.s2_bgm_override = state.s2_bgm_override;
-    audio_player.s2_war_active = state.mode == .war and state.s2_active_war != null;
+    audio_player.s2_bgm_override = state.s2.bgm_override;
+    audio_player.s2_war_active = state.mode == .war and state.s2.active_war != null;
     const room_id = package.rooms[state.field_state.room].id;
     audio_player.update(room_id, state.audioScene(), state.menu.jukeboxTrack()) catch |err| {
         std.log.warn("Kasios music player: {s}", .{@errorName(err)});
@@ -56,7 +56,7 @@ pub fn syncTickAudio(state: *journey.State, package: field.Package, audio_player
     if (state.mode == .war) {
         if (state.active_war) |*active| {
             try audio_player.updateWar(&active.session);
-        } else if (state.s2_active_war == null) return error.InvalidWarState;
+        } else if (state.s2.active_war == null) return error.InvalidWarState;
     }
     if (dice.won) audio_player.playSounds(&[_]struct { id: u16 }{.{ .id = audio_route.SoundContent.dice_win }});
     const field_sound = sounds.field;

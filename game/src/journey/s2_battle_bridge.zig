@@ -129,7 +129,7 @@ pub fn begin(
     vm: *s2_event_runtime.State,
     request: *s2_event_runtime.PendingBattle,
 ) !bool {
-    if (state.mode != .field or state.s2_active_battle != null or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return false;
+    if (state.mode != .field or state.s2.active_battle != null or state.active_duel != null or state.active_war != null or state.s2.active_war != null) return false;
 
     // Ensure any mid-tile field movement settles cleanly before entering combat.
     state.field_state.walking = false;
@@ -220,11 +220,11 @@ pub fn begin(
         }
     }
 
-    state.s2_active_battle = active;
+    state.s2.active_battle = active;
     errdefer state.restoreS2BattleContent();
 
     if (built_from_catalog) {
-        const stored = &state.s2_active_battle.?;
+        const stored = &state.s2.active_battle.?;
         const count = stored.enemy_count;
         var exp_total: u16 = 0;
         var all_same = true;
@@ -253,7 +253,7 @@ pub fn begin(
         state.combat.content.encounters = stored.encounter_buf[0..1];
     } else {
         // Non-ordinary or missing selector fallback: launch a baseline encounter cleanly.
-        state.s2_active_battle.?.fallback_only = true;
+        state.s2.active_battle.?.fallback_only = true;
     }
 
     try battle_flow.beginCombat(state, 0);
@@ -270,9 +270,9 @@ pub fn begin(
 }
 
 pub fn tickFieldEncounter(state: *journey.State, moved: bool) !bool {
-    if (!moved or !state.s2_live_battles or state.mode != .field or state.menu.phase != .closed or state.field_state.dialogue != null) return false;
-    if (state.s2_active_battle != null or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return false;
-    const vm = &(state.s2_vm orelse return false);
+    if (!moved or !state.s2.live_battles or state.mode != .field or state.menu.phase != .closed or state.field_state.dialogue != null) return false;
+    if (state.s2.active_battle != null or state.active_duel != null or state.active_war != null or state.s2.active_war != null) return false;
+    const vm = &(state.s2.vm orelse return false);
     if (vm.hasActiveModal() or vm.pending_battle != null) return false;
     const room = vm.current_room orelse return false;
     const catalog = state.combat.content.s2_ordinary_formations orelse return false;
@@ -308,9 +308,9 @@ pub fn tickFieldEncounter(state: *journey.State, moved: bool) !bool {
     }
     const area = area_opt orelse return false;
 
-    state.s2_encounter_steps +|= 1;
-    if (state.s2_encounter_steps < threshold) return false;
-    state.s2_encounter_steps = 0;
+    state.s2.encounter_steps +|= 1;
+    if (state.s2.encounter_steps < threshold) return false;
+    state.s2.encounter_steps = 0;
 
     const enc = area.encounters[@as(usize, state.combat.roll()) % area.encounters.len];
     var req: s2_event_runtime.PendingBattle = .{ .site = .{
@@ -327,7 +327,7 @@ pub fn tickFieldEncounter(state: *journey.State, moved: bool) !bool {
 }
 
 pub fn promoteBackRowIfFrontCleared(state: *journey.State) void {
-    const stored = &(state.s2_active_battle orelse return);
+    const stored = &(state.s2.active_battle orelse return);
     if (stored.fallback_only or stored.enemy_count == 0) return;
     for (0..stored.enemy_count) |i| {
         if (stored.enemy_rows[i] == .front and state.combat.enemy_hp[i] > 0) return;
@@ -376,7 +376,7 @@ fn beginDuel(state: *journey.State, vm: *const s2_event_runtime.State, selector:
     var opp_fighter: duel.FighterState = .{ .maximum_hp = 240, .hp = 240, .attack = 140, .defense = 70 };
     var program: ?duel.s2.Program = null;
 
-    if (state.s2_duel_programs) |packet| {
+    if (state.s2.duel_programs) |packet| {
         if (packet.program(selector) orelse packet.program(0)) |entry| {
             program = entry.rules;
             const opp = entry.rules.material.opponent;
@@ -402,7 +402,7 @@ fn beginDuel(state: *journey.State, vm: *const s2_event_runtime.State, selector:
 
 fn beginWar(state: *journey.State, vm: *const s2_event_runtime.State, selector: u8) !void {
     const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
-    if (state.s2_war_plans) |packet| {
+    if (state.s2.war_plans) |packet| {
         if (packet.scenario(selector) orelse packet.scenario(1)) |scenario| {
             var draws: [64]u15 = undefined;
             var r = seed;

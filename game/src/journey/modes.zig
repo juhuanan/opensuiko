@@ -24,19 +24,19 @@ pub fn deinitActiveModes(state: *journey.State) void {
         if (active.parsed) |parsed| parsed.deinit();
         state.active_war = null;
     }
-    state.s2_active_war = null;
+    state.s2.active_war = null;
     if (state.active_ending) |*active| {
         active.parsed.deinit();
         state.active_ending = null;
     }
     state.active_movie = null;
-    state.s2_minigame = null;
-    state.s2_naming = null;
-    state.s2_teleport = null;
+    state.s2.minigame = null;
+    state.s2.naming = null;
+    state.s2.teleport = null;
 }
 
 pub fn startDuelById(state: *journey.State, allocator: std.mem.Allocator, duel_id: []const u8) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null or state.active_ending != null) return error.GameBusy;
     const player = blk: {
         const target_id = if (std.mem.eql(u8, duel_id, "pahn_teo")) "pahn" else "hero";
         for (state.combat.progress.party.items(), 0..) |member, index| {
@@ -64,7 +64,7 @@ pub fn startDuel(state: *journey.State, allocator: std.mem.Allocator, duel_id: [
 }
 
 fn startDuelWithOpponent(state: *journey.State, allocator: std.mem.Allocator, duel_id: []const u8, player: duel.FighterState, opponent: ?duel.FighterState, random: duel.Random) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null or state.active_ending != null) return error.GameBusy;
     var parsed = try duel.load(allocator, duel.content_zon);
     errdefer parsed.deinit();
     const entry = duel.findDuel(&parsed.value, duel_id) orelse return error.UnknownDuel;
@@ -83,7 +83,7 @@ pub fn startS2Duel(
     fighters: [2]duel.FighterState,
     random: duel.Random,
 ) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null or state.active_ending != null) return error.GameBusy;
     const duel_state = try duel.State.initS2(program, names, fighters, random);
     state.active_duel = .{ .parsed = null, .state = duel_state };
     state.mode = .duel;
@@ -128,7 +128,7 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
             const s2_continues_on_loss = if (active.state.s2_program) |prog| prog.round_end.extra != .none else false;
             if (active.parsed) |parsed| parsed.deinit();
             state.active_duel = null;
-            if (state.s2_vm) |*vm| {
+            if (state.s2.vm) |*vm| {
                 vm.last_choice = if (won) 0 else 1;
                 vm.pending_battle = null;
             }
@@ -139,11 +139,11 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
 }
 
 pub fn startEnding(state: *journey.State, allocator: std.mem.Allocator) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null or state.active_ending != null) return error.GameBusy;
     var parsed = try endings.openZon(allocator, ending_data.zon);
     errdefer parsed.deinit();
     var recruit_flags: [108]u8 = @splat(0);
-    if (state.s2_vm) |*vm| {
+    if (state.s2.vm) |*vm| {
         recruit_flags = vm.tabletFlags();
     } else if (state.field_state.progress.story.scenario) |story| {
         recruit_flags = roster.recruitFlags(story);
@@ -179,7 +179,7 @@ pub fn tickEnding(state: *journey.State, up: bool, down: bool, confirm: bool) !v
 }
 
 pub fn startWar(state: *journey.State, allocator: std.mem.Allocator, entry: war_session.Entry) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null) return error.GameBusy;
     const session = try war_session.Session.init(allocator, entry);
     state.active_war = .{ .session = session };
     state.mode = .war;
@@ -188,15 +188,15 @@ pub fn startWar(state: *journey.State, allocator: std.mem.Allocator, entry: war_
 }
 
 pub fn startS2War(state: *journey.State, session: war.s2.Session) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null or state.active_ending != null) return error.GameBusy;
-    state.s2_active_war = session;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null or state.active_ending != null) return error.GameBusy;
+    state.s2.active_war = session;
     state.mode = .war;
     state.field_state.walking = false;
     state.field_state.action_pending = false;
 }
 
 pub fn startWarBySelector(state: *journey.State, allocator: std.mem.Allocator, selector: u8, rng_state: u32) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null) return error.GameBusy;
     const parsed = try war.load(allocator, war_scenarios_data.zon);
     errdefer parsed.deinit();
     if (parsed.value.scenarios.len == 0) return error.UnknownWarScenario;
@@ -209,7 +209,7 @@ pub fn startWarBySelector(state: *journey.State, allocator: std.mem.Allocator, s
 }
 
 pub fn startWarById(state: *journey.State, allocator: std.mem.Allocator, scenario_id: []const u8, rng_state: u32) !void {
-    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2_active_war != null) return error.GameBusy;
+    if (state.mode != .field or state.active_duel != null or state.active_war != null or state.s2.active_war != null) return error.GameBusy;
     const parsed = try war.load(allocator, war_scenarios_data.zon);
     errdefer parsed.deinit();
     const scenario = for (parsed.value.scenarios) |row| {
@@ -223,7 +223,7 @@ pub fn startWarById(state: *journey.State, allocator: std.mem.Allocator, scenari
 }
 
 fn applyS2WarReturnWarp(state: *journey.State, maybe_return: anytype) !void {
-    if (maybe_return) |wr| if (state.s2_vm) |vm| {
+    if (maybe_return) |wr| if (state.s2.vm) |vm| {
         for (vm.packet.rooms) |room| {
             if (room.region == wr.region and room.area == wr.area and room.scene_index == wr.scene) {
                 if (state.package.roomIndex(room.room_id)) |dest_idx| {
@@ -244,20 +244,20 @@ fn applyS2WarReturnWarp(state: *journey.State, maybe_return: anytype) !void {
 
 pub fn tickWar(state: *journey.State, input: war_session.Input) !void {
     if (state.mode != .war) return error.NotInWar;
-    if (state.s2_active_war) |*s2_war| {
+    if (state.s2.active_war) |*s2_war| {
         if (s2_war.phase == .result) {
             if (input.confirm) {
                 const won = s2_war.outcome == .side0_victory;
                 const scripted_retreat_continues = s2_war.outcome == .forced_defeat and (s2_war.selector == 1 or s2_war.selector == 2 or s2_war.selector == 4 or s2_war.selector == 5);
-                const war_return = if (state.s2_vm) |*vm|
+                const war_return = if (state.s2.vm) |*vm|
                     if (vm.pending_battle) |pb| pb.site.war_return else null
                 else
                     null;
-                if (state.s2_vm) |*vm| {
+                if (state.s2.vm) |*vm| {
                     vm.last_choice = if (won) 0 else 1;
                     vm.pending_battle = null;
                 }
-                state.s2_active_war = null;
+                state.s2.active_war = null;
                 const return_to_field = won or (scripted_retreat_continues and war_return != null);
                 state.mode = if (return_to_field) .field else .defeat;
                 if (return_to_field) try applyS2WarReturnWarp(state, war_return);
@@ -293,11 +293,11 @@ pub fn tickWar(state: *journey.State, input: war_session.Input) !void {
                 state.mode = .game_over;
                 return;
             }
-            const war_return = if (state.s2_vm) |*vm|
+            const war_return = if (state.s2.vm) |*vm|
                 if (vm.pending_battle) |pb| pb.site.war_return else null
             else
                 null;
-            if (state.s2_vm) |*vm| vm.pending_battle = null;
+            if (state.s2.vm) |*vm| vm.pending_battle = null;
             active.session.deinit();
             if (active.parsed) |parsed| parsed.deinit();
             state.active_war = null;

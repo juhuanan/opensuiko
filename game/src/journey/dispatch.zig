@@ -39,10 +39,10 @@ pub const ModalOwner = enum {
 
 pub fn modalOwner(state: *const journey.State, input: pause.Input) ModalOwner {
     if (state.active_movie != null) return .movie;
-    if (state.s2_naming != null) return .s2_naming;
-    if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
+    if (state.s2.naming != null) return .s2_naming;
+    if (state.teleport_session != null or state.s2.teleport != null) return .teleport;
     if (state.side_game != null) return .side_game;
-    if (state.s2_minigame != null) return .s2_minigame;
+    if (state.s2.minigame != null) return .s2_minigame;
     if (state.item_overload != null) return .item_overload;
     if (state.pendingFieldMusic() != null) return .pending_field_music;
     if (state.auto_travel != null) return .auto_travel;
@@ -97,15 +97,15 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     const owner = modalOwner(state, input);
     // Another mode can reuse the native overlay banks without a room warp.
     const ordinary = owner == .world_or_event and state.mode == .field and state.menu.phase == .closed and state.field_event == null and state.field_state.dialogue == null;
-    if (!ordinary) if (state.s2_vm) |*vm| {
+    if (!ordinary) if (state.s2.vm) |*vm| {
         vm.expirePartyArgs();
         // Other engines (including a field menu or party selection) do not
         // supply independent observations of the two native guest slots.
         vm.invalidatePartyOrigin();
-        if (state.s2_growth) |*session| session.invalidate();
+        if (state.s2.growth) |*session| session.invalidate();
     };
     if (state.mode != .field) {
-        if (state.s2_program_stage) |*driver| driver.revoke();
+        if (state.s2.program_stage) |*driver| driver.revoke();
     }
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
     switch (owner) {
@@ -119,21 +119,21 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             return .{};
         },
         .s2_naming => {
-            if (state.s2_naming) |*prompt| {
+            if (state.s2.naming) |*prompt| {
                 if (input.erase) prompt.backspace();
                 if (input.text.len > 0) prompt.appendText(input.text);
                 if (input.field.cancel) {
-                    state.s2_naming = null;
+                    state.s2.naming = null;
                 } else if (input.field.action) {
                     const name = prompt.slice();
                     if (name.len > 0) {
-                        if (state.s2_vm) |*vm| switch (prompt.kind) {
+                        if (state.s2.vm) |*vm| switch (prompt.kind) {
                             .castle => vm.setCastleName(name),
                             .army => vm.setArmyName(name),
                             .hero_alias => vm.setUndercoverAliases(name, vm.nanamiAlias()),
                             .nanami_alias => vm.setUndercoverAliases(vm.heroAlias(), name),
                         };
-                        state.s2_naming = null;
+                        state.s2.naming = null;
                     }
                 }
             }
@@ -141,9 +141,9 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             return .{};
         },
         .teleport => {
-            if (state.s2_teleport) |*menu| {
+            if (state.s2.teleport) |*menu| {
                 if (input.field.cancel) {
-                    state.s2_teleport = null;
+                    state.s2.teleport = null;
                 } else if (input.field.menu_direction == .up) {
                     menu.moveUp();
                 } else if (input.field.menu_direction == .down) {
@@ -153,10 +153,10 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
                     if (state.package.roomIndex(dest.room_id)) |dest_idx| {
                         const spawn = s2_services.resolveS2TeleportSpawn(state, dest.room_id, state.package.rooms[dest_idx]);
                         state.field_state.enterRoom(dest_idx, spawn);
-                        state.s2_teleport = null;
+                        state.s2.teleport = null;
                         try exploration.onRoomChange(state, false);
                     } else {
-                        state.s2_teleport = null;
+                        state.s2.teleport = null;
                     }
                 }
                 state.elapsed_ticks +|= 1;
@@ -171,7 +171,7 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             return .{};
         },
         .s2_minigame => {
-            if (state.s2_minigame) |*session| {
+            if (state.s2.minigame) |*session| {
                 const done = session.tick(.{
                     .direction = input.field.menu_direction orelse input.field.direction,
                     .confirm = input.field.action,
@@ -181,10 +181,10 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
                     if (res.potch_reward > 0) {
                         state.field_state.progress.money = @min(@as(u32, 999_999), state.field_state.progress.money +| res.potch_reward);
                     }
-                    if (state.s2_vm) |*vm| {
+                    if (state.s2.vm) |*vm| {
                         vm.last_choice = if (res.won) 0 else 1;
                     }
-                    state.s2_minigame = null;
+                    state.s2.minigame = null;
                     state.syncProgressFromField();
                 }
             }
@@ -219,7 +219,7 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
                 },
                 .s2_open_tablet => {
                     var flags: [108]u8 = @splat(0);
-                    if (state.s2_vm) |*vm| {
+                    if (state.s2.vm) |*vm| {
                         flags = vm.tabletFlags();
                     } else if (state.field_state.progress.story.scenario) |story| {
                         flags = story.recruit_flags;
@@ -234,11 +234,11 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             }
         },
         .world_or_event => {
-            const visit = if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null and state.s2_vm != null) state.s2_vm.?.room_visit else null;
+            const visit = if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null and state.s2.vm != null) state.s2.vm.?.room_visit else null;
             const effect = try tickWorldOrEvent(state, frame);
             // Same visit only, after the real event and shared movement owners.
             if (visit) |v| if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
-                if (state.s2_vm) |*vm| {
+                if (state.s2.vm) |*vm| {
                     if (vm.packet.camera_pans != null) vm.afterFieldFollow(v, state.s2FollowView());
                     if (ordinary and state.field_event == null and modalOwner(state, input) == .world_or_event)
                         vm.finishPartyArgFrame(v)
@@ -256,8 +256,8 @@ const FieldLevelHost = struct {
     draws: ?*battle.systems.Draws,
     fn apply(raw: *anyopaque, vm: *const s2_event_runtime.State, site: *const s2_event_runtime.program.levels.Site) anyerror!?s2_event_runtime.program.Bank {
         const h: *@This() = @ptrCast(@alignCast(raw));
-        if (h.state.s2_vm == null or vm != &h.state.s2_vm.?) return error.UnboundS2LevelCustody;
-        const session = if (h.state.s2_growth) |*s| s else return error.UnboundS2LevelCustody;
+        if (h.state.s2.vm == null or vm != &h.state.s2.vm.?) return error.UnboundS2LevelCustody;
+        const session = if (h.state.s2.growth) |*s| s else return error.UnboundS2LevelCustody;
         return session.apply(h.state, vm, site, h.draws);
     }
 };
@@ -346,8 +346,8 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 return .none;
             }
         }
-        if (state.s2_vm) |*vm| {
-            const stage = if (state.s2_program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
+        if (state.s2.vm) |*vm| {
+            const stage = if (state.s2.program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
             var levels = FieldLevelHost{ .state = state, .draws = frame.s2_level_draws };
             var bag_buf: [64]s2_event_runtime.S2BagEntry = undefined;
             var bag_len: usize = 0;
@@ -390,10 +390,10 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .potch = state.field_state.progress.money,
                 .bag = bag_buf[0..bag_len],
                 .storage = storage_buf[0..storage_len],
-                .live_services = state.s2_live_battles,
+                .live_services = state.s2.live_battles,
             });
             if (stage != null) {
-                const d = &state.s2_program_stage.?;
+                const d = &state.s2.program_stage.?;
                 try d.receive(vm);
                 d.tickParty(vm, s2_event_runtime.activePartySlots(&state.combat));
             }
@@ -420,7 +420,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             }
             if (vm.takeWarp()) |warp| {
                 if (state.package.roomIndex(warp.room_id)) |dest_idx| {
-                    if (warp.same_overlay) if (state.s2_program_stage) |*driver| driver.sameOverlay(vm, warp.room_id);
+                    if (warp.same_overlay) if (state.s2.program_stage) |*driver| driver.sameOverlay(vm, warp.room_id);
                     state.field_state.enterRoom(dest_idx, .{ .x = warp.x, .y = warp.y });
                     if (warp.facing) |facing| state.field_state.facing = facing;
                     try exploration.onRoomChange(state, false);
@@ -428,7 +428,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 }
             }
             if (vm.takeBgm()) |bgm_id| {
-                state.s2_bgm_override = if (bgm_id == 0) null else bgm_id;
+                state.s2.bgm_override = if (bgm_id == 0) null else bgm_id;
             }
             if (vm.takeLevelScale()) |scale| {
                 s2_services.applyS2LevelScale(state, scale);
@@ -441,7 +441,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 return s2_services.handleS2Service(state, svc);
             }
             if (vm.pending_battle) |*request| {
-                if (state.s2_live_battles) {
+                if (state.s2.live_battles) {
                     if (try s2_battle_bridge.begin(state, vm, request)) return .none;
                 } else {
                     try s2_services.resolveS2Request(state, vm, request, frame);

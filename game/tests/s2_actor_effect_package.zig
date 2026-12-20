@@ -18,13 +18,13 @@ const filename = "s2_actor_effects.png";
 const atlas = art_dir ++ "/" ++ filename;
 
 fn admit(state: anytype) !void {
-    try t.expectEqualStrings("va01_room_0", state.s2_vm.?.current_room.?.room_id);
+    try t.expectEqualStrings("va01_room_0", state.s2.vm.?.current_room.?.room_id);
     try t.expect(state.field_state.x == 392 and state.field_state.y == 304);
     const ix = state.package.roomIndex(id) orelse return error.MissingVA14EffectRoom;
     // Actual native VA14 default. There is no claimed cross-area gameplay here.
     try t.expect(state.package.rooms[ix].canStand(344, 760));
     state.field_state.enterRoom(ix, .{ .x = 344, .y = 760 });
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     vm.enterRoomAt(id, .{
         .entry_view = state.s2FollowView(),
         .actor_port = .{ .hero = &state.field_state, .package = state.package },
@@ -65,7 +65,7 @@ fn current(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
     try admit(&state);
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     const visit = vm.room_visit;
     const empty = vm.effects[slot]; // exact clean resident slot
     try t.expect(empty.handle == null and empty.playback == null);
@@ -140,7 +140,7 @@ fn previous(_: std.process.Init, boot: *boot_host.Boot) !void {
     var state = try boot.newState();
     state.bind();
     try admit(&state);
-    const vm = &state.s2_vm.?;
+    const vm = &state.s2.vm.?;
     try t.expect(vm.packet.actor_effects == null);
     for (0..96) |_| {
         _ = try state.advanceSimulation(.{});

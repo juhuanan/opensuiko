@@ -230,13 +230,13 @@ pub const Snapshot = struct {
             snapshot.s1_story_flags = vm.story_flags;
         }
         if (state.data.isSuikoden2()) {
-            if (state.s2_random.unsaved()) return error.GameBusy;
-            if (state.s2_growth) |*session| if (session.dirty()) return error.GameBusy;
-            const vm = state.s2_vm orelse return error.MissingS2CampaignState;
+            if (state.s2.random.unsaved()) return error.GameBusy;
+            if (state.s2.growth) |*session| if (session.dirty()) return error.GameBusy;
+            const vm = state.s2.vm orelse return error.MissingS2CampaignState;
             snapshot.s2_events = try vm.checkpoint(snapshot.room);
             const r = state.package.rooms[world.room];
             snapshot.s2_events.?.validateFollow(r.width, r.height, world.x, world.y) catch return error.GameBusy;
-            snapshot.s2_bgm_override = state.s2_bgm_override;
+            snapshot.s2_bgm_override = state.s2.bgm_override;
             if (state.menu.s2_bag_len > 0) {
                 const bag_len = @min(state.menu.s2_bag_len, state.menu.s2_bag_buf.len);
                 var bag_entries: [32]S2BagEntry = @splat(.{});
@@ -324,7 +324,7 @@ pub const Snapshot = struct {
         if (state.data.isSuikoden2()) {
             if (std.mem.eql(u8, self.schema, save_schema)) return error.LegacyS2SaveMissingCampaignState;
             if (!std.mem.eql(u8, self.schema, s2_save_schema)) return error.UnsupportedSaveVersion;
-            const vm = state.s2_vm orelse return error.MissingS2CampaignState;
+            const vm = state.s2.vm orelse return error.MissingS2CampaignState;
             const saved = self.s2_events orelse return error.MissingS2CampaignState;
             try saved.validate(vm.packet, self.room);
             if (self.s2_bgm_override) |id| if (id == 0 or id > 255) return error.InvalidSave;
@@ -493,8 +493,8 @@ pub const Snapshot = struct {
         state.combat.progress.storage = self.storage.?;
         state.optional_games = self.optional_games orelse .{};
         state.teleport_session = null;
-        state.s2_teleport = null;
-        state.s2_naming = null;
+        state.s2.teleport = null;
+        state.s2.naming = null;
         if (state.side_game != null) {
             state.dice_host.?.owner = .field;
             state.dice_host.?.session = null;
@@ -539,13 +539,13 @@ pub const Snapshot = struct {
             vm.enterRoom(self.room);
             if (self.s1_story_flags) |flags| vm.story_flags = flags;
         }
-        if (state.s2_vm) |*vm| if (self.s2_events) |*saved| {
+        if (state.s2.vm) |*vm| if (self.s2_events) |*saved| {
             // All fallible checks (including packet actor identity) preceded the roster commit.
             vm.restoreCheckpoint(self.room, saved) catch unreachable;
             // The card stores neither a field BIOS cursor nor an unformed
             // campaign character. Do not graft either cold loan onto a restore.
-            state.s2_growth = null;
-            state.s2_random.onRestore();
+            state.s2.growth = null;
+            state.s2.random.onRestore();
             // NAME's mutable 180-row table is not a card payload. Only the
             // separately saved hero name exists here; don't cold-fill NPCs
             // or alias 153. Use the validated chosen snapshot, not Boot.
@@ -555,7 +555,7 @@ pub const Snapshot = struct {
                     break;
                 }
             };
-            state.s2_bgm_override = self.s2_bgm_override;
+            state.s2.bgm_override = self.s2_bgm_override;
         };
         state.field_state.music = self.field_music;
         state.field_state.auxiliary_party = self.auxiliary_party;
@@ -583,7 +583,7 @@ pub const Snapshot = struct {
         if (state.data.isSuikoden2()) {
             if (self.s2_bag_entries) |entries| if (self.s2_bag_len) |bag_len| {
                 for (entries[0..bag_len], 0..) |entry, i| {
-                    const name: []const u8 = if (state.s2_item_catalogue) |cat|
+                    const name: []const u8 = if (state.s2.item_catalogue) |cat|
                         if (cat.named(entry.category, entry.index)) |row| row.name orelse "Item" else "Item"
                     else
                         "Item";
@@ -598,7 +598,7 @@ pub const Snapshot = struct {
             };
             if (self.s2_storage_entries) |entries| if (self.s2_storage_len) |storage_len| {
                 for (entries[0..storage_len], 0..) |entry, i| {
-                    const name: []const u8 = if (state.s2_item_catalogue) |cat|
+                    const name: []const u8 = if (state.s2.item_catalogue) |cat|
                         if (cat.named(entry.category, entry.index)) |row| row.name orelse "Item" else "Item"
                     else
                         "Item";

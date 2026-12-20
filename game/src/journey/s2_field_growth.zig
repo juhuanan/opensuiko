@@ -61,7 +61,7 @@ pub const Session = struct {
         site: *const Site,
         draws: ?*battle.systems.Draws,
     ) !?vm_type.program.Bank {
-        if (!self.valid or !state.data.isSuikoden2() or state.s2_vm == null or &state.s2_vm.? != vm or vm.executing_level != site) return error.UnboundS2LevelCustody;
+        if (!self.valid or !state.data.isSuikoden2() or state.s2.vm == null or &state.s2.vm.? != vm or vm.executing_level != site) return error.UnboundS2LevelCustody;
         const combat = &state.combat;
         const reserves = &state.roster;
         const room = vm.current_room orelse return error.UnboundS2LevelSite;
@@ -92,7 +92,7 @@ pub const Session = struct {
             owned.member.balloons != 0 or owned.experience > std.math.maxInt(u16))
             return error.UnboundS2LevelActorStatus;
         const stream = draws orelse return error.UnboundS2FieldDraws;
-        var proposal = try state.s2_random.diagnostic(vm, vm.room_visit, stream);
+        var proposal = try state.s2.random.diagnostic(vm, vm.room_visit, stream);
 
         var actor: math.Actor = .{
             .level = owned.level,
@@ -117,7 +117,7 @@ pub const Session = struct {
         owned.stats = stats(actor.stats);
         try member_rules.validateCharacter(record);
 
-        try state.s2_random.commit(vm, vm.room_visit, &proposal);
+        try state.s2.random.commit(vm, vm.room_visit, &proposal);
         // No fallible work after this point. Membership, formation, gear and
         // recruitment are unchanged. The proven ordinary native branch
         // then writes the seven zero-extended base stats to scratch.

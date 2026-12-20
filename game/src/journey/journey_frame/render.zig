@@ -78,9 +78,9 @@ fn resolveScene(state: *const journey.State, title: pause.title.State) Scene {
     if (state.active_movie != null) return .movie;
     if (state.dice_game != null) return .dice;
     if (state.side_game != null) return .side_game;
-    if (state.s2_minigame != null) return .s2_minigame;
-    if (state.s2_naming != null) return .s2_naming;
-    if (state.teleport_session != null or state.s2_teleport != null) return .teleport;
+    if (state.s2.minigame != null) return .s2_minigame;
+    if (state.s2.naming != null) return .s2_naming;
+    if (state.teleport_session != null or state.s2.teleport != null) return .teleport;
     if (state.party_selection != null) return .party_selection;
     if (crossingState(state)) |motion| return .{ .crossing = motion };
     return switch (state.mode) {
@@ -337,7 +337,7 @@ fn prepareFieldCanvas(
     var hero_effect: ?field_view.ActorEffect = null;
     var native_hero_visible = true;
     var native_scene = false;
-    if (state.s2_vm) |*vm| {
+    if (state.s2.vm) |*vm| {
         const bound = if (vm.current_room) |rm| std.mem.eql(u8, rm.room_id, room.id) else false;
         const effect_atlas = if (bound) res.s2_actor_effect_atlas else null;
         native_scene = effect_atlas != null;
@@ -399,7 +399,7 @@ fn prepareFieldCanvas(
             context.text("Z/Enter: continue    X: cancel", 268, 380, 10, .light_gray);
         }
     }
-    if (state.s2_vm) |*vm| {
+    if (state.s2.vm) |*vm| {
         const crop_x: i32 = if (vm.current_room) |rm| rm.crop_x else 0;
         for (vm.actors) |actor| {
             if (!actor.present or !actor.visible or actor.emote_ticks == 0) continue;
@@ -466,7 +466,7 @@ fn prepareFieldCanvas(
         rl.endBlendMode();
     };
     if (state.field_event) |active| if (active.session.field_effect) |effect| field_view.drawEffect(effect.model, res.field_effect_half_shader);
-    if (state.mode == .field) if (state.s2_program_stage) |*d| if (state.s2_vm) |*vm| if (d.partyView(vm, journey.s2_event_runtime.activePartySlots(&state.combat))) |v| {
+    if (state.mode == .field) if (state.s2.program_stage) |*d| if (state.s2.vm) |*vm| if (d.partyView(vm, journey.s2_event_runtime.activePartySlots(&state.combat))) |v| {
         // Read the lines already published by the same worker. Shared UI
         // font/layout only: no fabricated face, ready prompt or S2 sound.
         const box = partyInCanvasRect(v.outline orelse v.rect);
@@ -704,10 +704,10 @@ fn drawActiveScene(
         },
         .dice => try drawDiceScene(context, boot_state, state, state.dice_game.?, res),
         .side_game => side_game_view.draw(context, state),
-        .s2_minigame => if (state.s2_minigame) |*session| drawS2MinigameOverlay(context, session),
-        .s2_naming => if (state.s2_naming) |prompt| drawS2NamingOverlay(context, prompt),
+        .s2_minigame => if (state.s2.minigame) |*session| drawS2MinigameOverlay(context, session),
+        .s2_naming => if (state.s2.naming) |prompt| drawS2NamingOverlay(context, prompt),
         .teleport => {
-            if (state.s2_teleport) |menu| {
+            if (state.s2.teleport) |menu| {
                 drawS2TeleportOverlay(context, menu);
             } else if (state.teleport_session) |session| {
                 drawTeleportOverlay(context, session);
@@ -724,7 +724,7 @@ fn drawActiveScene(
         },
         .duel => drawDuelScene(self, context, boot_state, state, res),
         .war => {
-            if (state.s2_active_war) |*s2_war| {
+            if (state.s2.active_war) |*s2_war| {
                 drawS2WarScene(context, s2_war);
             } else if (state.active_war != null) {
                 rl.drawTexturePro(

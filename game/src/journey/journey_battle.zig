@@ -192,7 +192,7 @@ pub fn returnFromBattle(state: anytype, won: bool) void {
     state.combat.unbalanced = @splat(0);
     state.syncProgressToField();
     state.restoreS2BattleContent();
-    if (state.s2_vm) |*vm| vm.pending_battle = null;
+    if (state.s2.vm) |*vm| vm.pending_battle = null;
     state.encounter_trigger = null;
     state.checkpoint = null;
     state.mode = .field;

@@ -19,7 +19,7 @@ pub fn findPortraitRect(rooms: anytype, prefix: []const u8) ?field.Rect {
 }
 
 pub fn findS2PortraitRect(state: *const journey.State, fighter_name: []const u8, is_player: bool) ?field.Rect {
-    const vm = &(state.s2_vm orelse return null);
+    const vm = &(state.s2.vm orelse return null);
     for (vm.actors) |actor| {
         if (actor.present and actor.portrait != null) {
             if (std.ascii.eqlIgnoreCase(actor.name, fighter_name)) return actor.portrait;
