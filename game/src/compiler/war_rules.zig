@@ -586,10 +586,10 @@ test "war casualty divisor must occur on both sides and be unique" {
         .{ 0x7C, 0x0062001B },
     };
     inline for (words) |w| std.mem.writeInt(u32, raw[0x8000 + w[0] ..][0..4], w[1], .little);
-    try std.testing.expectEqual(Loss{ .routine = 0x80018000, .troops_per_record = 300 }, try recordLoss(&raw));
+    try std.testing.expectEqual(Loss{ .routine = 0x80018000, .troops_per_record = 300 }, try recordLoss(&raw, .north_america_1_1));
     @memcpy(raw[0x8120..][0..0x80], raw[0x8000..][0..0x80]);
-    try std.testing.expectError(error.UnresolvedWarRecordDivisor, recordLoss(&raw));
+    try std.testing.expectError(error.UnresolvedWarRecordDivisor, recordLoss(&raw, .north_america_1_1));
     raw[0x8120] = 0;
     raw[0x805C] = 0;
-    try std.testing.expectError(error.UnresolvedWarRecordDivisor, recordLoss(&raw));
+    try std.testing.expectError(error.UnresolvedWarRecordDivisor, recordLoss(&raw, .north_america_1_1));
 }

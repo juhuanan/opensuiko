@@ -40,8 +40,10 @@ jobs:
         with:
           version: 0.17.0
 
-      - name: Check formatting
-        run: zig fmt --check game/build.zig game/build.zig.zon game/src game/tests game/assets
+      - name: Check formatting and runtime boundaries
+        run: |
+          zig fmt --check game/build.zig game/build.zig.zon game/src game/tests game/assets
+          python3 kit/tests/test_runtime_boundaries.py
 
       - name: Build universal OpenSuiko suite (ReleaseSafe)
         working-directory: game
@@ -52,10 +54,15 @@ jobs:
         run: |
           zig build test-install
           zig build test-manager
+          zig build test-settings
           zig build test -Dtest-file=src/battle/battle_script.zig
+          zig build test -Dtest-file=src/bundle_macos.zig
           zig build test -Dtest-file=src/s1_story_runtime.zig
           zig build test -Dtest-file=src/s2_event_runtime.zig
           zig build test -Dtest-file=src/shader_plugins.zig
+          zig build test -Dtest-file=tests/journey_saves.zig
+          zig build test -Dtest-file=tests/journey_content.zig
+          zig build test-s2
 
       - name: Package macOS OpenSuiko.app
         if: matrix.os == 'macos-14'
@@ -76,7 +83,14 @@ jobs:
           Copy-Item "game/zig-out/bin/suikoden-install.exe" "$stage/suikoden-install.exe"
           Copy-Item "game/zig-out/bin/suikoden-compiler.exe" "$stage/suikoden-compiler.exe"
           Copy-Item "game/zig-out/bin/suikoden-party-package.exe" "$stage/suikoden-party-package.exe"
-          Copy-Item -Recurse "game/assets/*" "$stage/Resources/assets/"
+          Get-ChildItem -Path "game/assets" -Recurse -File | Where-Object {
+            $_.Extension -in @(".zon", ".fs", ".vs", ".glsl", ".png")
+          } | ForEach-Object {
+            $rel = $_.FullName.Substring((Resolve-Path "game/assets").Path.Length + 1)
+            $dst = Join-Path "$stage/Resources/assets" $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+            Copy-Item $_.FullName $dst
+          }
           Compress-Archive -Path $stage -DestinationPath "kit/work/scratch/release-windows/OpenSuiko-windows-x64.zip" -Force
 
       - name: Package Linux OpenSuiko bundle
@@ -89,7 +103,10 @@ jobs:
           cp game/zig-out/bin/suikoden-install "$STAGE/bin/suikoden-install"
           cp game/zig-out/bin/suikoden-compiler "$STAGE/bin/suikoden-compiler"
           cp game/zig-out/bin/suikoden-party-package "$STAGE/bin/suikoden-party-package"
-          cp -r game/assets/* "$STAGE/Resources/assets/"
+          (cd game/assets && find . -type f \( -name '*.zon' -o -path './shaders/*.fs' -o -path './shaders/*.vs' -o -path './shaders/*.glsl' -o -path './shaders/*.png' \) | while read -r f; do
+            mkdir -p "$OLDPWD/$STAGE/Resources/assets/$(dirname "$f")"
+            cp "$f" "$OLDPWD/$STAGE/Resources/assets/$f"
+          done)
           tar -czf "kit/work/scratch/release-linux/OpenSuiko-linux-x64.tar.gz" -C kit/work/scratch/release-linux OpenSuiko
 
       - name: Upload desktop bundle artifact

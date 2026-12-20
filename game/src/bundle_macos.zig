@@ -42,7 +42,10 @@ const notice =
     \\Private behavior-based Suikoden prototype. Candidate content only.
     \\Original game content is Konami's and comes from the owner's private disc.
     \\Do not redistribute this package. Extraction provenance is in the content.
-    \\The pinned raylib and raylib-zig source archives retain their notices.
+    \\
+    \\Bundled third-party library notices:
+    \\- raylib 6.0.0: zlib/libpng License, Copyright (c) 2013-2026 Ramon Santamaria (@raysan5). See licenses/raylib-LICENSE.txt.
+    \\- raylib-zig 6.0.0: zlib/libpng License, Copyright (c) 2020-2024 Nikolas Wipper. See licenses/raylib-zig-build.zig.zon.
     \\
     \\Bundled community shader attributions:
     \\- crt-lottes: Public Domain CRT Styled Scan-Line Shader by Timothy Lottes.
@@ -318,25 +321,66 @@ fn under(path: []const u8, root: []const u8) bool {
         (path.len > root.len and path[root.len] == '/' and std.mem.startsWith(u8, path, root));
 }
 
-fn copyNotices(init: std.process.Init, resources: Dir) !void {
-    const a = init.arena.allocator();
-    const cache = init.environ_map.get("ZIG_GLOBAL_CACHE_DIR") orelse return error.MissingZigCache;
-    var packages = try Dir.cwd().openDir(init.io, try join(a, &.{ cache, "p" }), .{ .iterate = true });
-    defer packages.close(init.io);
-    var found: [2]?[]const u8 = @splat(null);
-    var entries = packages.iterate();
-    while (try entries.next(init.io)) |entry| {
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".tar.gz")) continue;
-        for ([_][]const u8{ "raylib-6.0.0-", "raylib_zig-6.0.0-" }, &found) |prefix, *slot| {
-            if (!std.mem.startsWith(u8, entry.name, prefix)) continue;
-            if (slot.* != null) return error.AmbiguousBundledLicenseSource;
-            slot.* = try a.dupe(u8, entry.name);
+fn copyNoticesFromDir(a: Allocator, io: Io, pkg_dir: Dir, resources: Dir) !bool {
+    var raylib_dir: ?[]const u8 = null;
+    var raylib_zig_dir: ?[]const u8 = null;
+    var tarballs: [2]?[]const u8 = @splat(null);
+    var entries = pkg_dir.iterate();
+    while (try entries.next(io)) |entry| {
+        if (entry.kind == .directory) {
+            if (std.mem.startsWith(u8, entry.name, "raylib-6.0.0-")) {
+                if (raylib_dir != null) return error.AmbiguousBundledLicenseSource;
+                raylib_dir = try a.dupe(u8, entry.name);
+            } else if (std.mem.startsWith(u8, entry.name, "raylib_zig-6.0.0-")) {
+                if (raylib_zig_dir != null) return error.AmbiguousBundledLicenseSource;
+                raylib_zig_dir = try a.dupe(u8, entry.name);
+            }
+        } else if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".tar.gz")) {
+            for ([_][]const u8{ "raylib-6.0.0-", "raylib_zig-6.0.0-" }, &tarballs) |prefix, *slot| {
+                if (!std.mem.startsWith(u8, entry.name, prefix)) continue;
+                if (slot.* != null) return error.AmbiguousBundledLicenseSource;
+                slot.* = try a.dupe(u8, entry.name);
+            }
         }
     }
-    for (found) |file| {
-        const path = file orelse return error.MissingBundledLicenseSource;
-        try packages.copyFile(path, resources, try join(a, &.{ "licenses", path }), init.io, .{ .make_path = true });
+    if (raylib_dir != null and raylib_zig_dir != null) {
+        const rl_lic = try join(a, &.{ raylib_dir.?, "LICENSE" });
+        try pkg_dir.copyFile(rl_lic, resources, "licenses/raylib-LICENSE.txt", io, .{ .make_path = true });
+        const rz_lic = try join(a, &.{ raylib_zig_dir.?, "LICENSE" });
+        pkg_dir.copyFile(rz_lic, resources, "licenses/raylib-zig-LICENSE.txt", io, .{ .make_path = true }) catch {
+            const rz_zon = try join(a, &.{ raylib_zig_dir.?, "build.zig.zon" });
+            try pkg_dir.copyFile(rz_zon, resources, "licenses/raylib-zig-build.zig.zon", io, .{ .make_path = true });
+        };
+        return true;
     }
+    if (tarballs[0] != null and tarballs[1] != null) {
+        for (tarballs) |file| {
+            const path = file.?;
+            try pkg_dir.copyFile(path, resources, try join(a, &.{ "licenses", path }), io, .{ .make_path = true });
+        }
+        return true;
+    }
+    return false;
+}
+
+fn copyNotices(init: std.process.Init, resources: Dir) !void {
+    const a = init.arena.allocator();
+    const io = init.io;
+    // Zig 0.17 unpacks fetched dependencies into game/zig-pkg/ (or $ZIG_GLOBAL_CACHE_DIR/p/).
+    // Prefer copying the compact LICENSE/manifest notice files over bundling a 52 MB source tarball.
+    if (Dir.cwd().openDir(io, "zig-pkg", .{ .iterate = true })) |dir| {
+        var pkg_dir = dir;
+        defer pkg_dir.close(io);
+        if (try copyNoticesFromDir(a, io, pkg_dir, resources)) return;
+    } else |_| {}
+    if (init.environ_map.get("ZIG_GLOBAL_CACHE_DIR")) |cache| {
+        if (Dir.cwd().openDir(io, try join(a, &.{ cache, "p" }), .{ .iterate = true })) |dir| {
+            var pkg_dir = dir;
+            defer pkg_dir.close(io);
+            if (try copyNoticesFromDir(a, io, pkg_dir, resources)) return;
+        } else |_| {}
+    }
+    return error.MissingBundledLicenseSource;
 }
 
 test "candidate manifest round-trips typed file hashes" {
@@ -353,4 +397,32 @@ test "candidate manifest round-trips typed file hashes" {
     try std.testing.expectEqualDeep(expected, parsed);
     try std.testing.expect(!under("/candidate-other", "/candidate"));
     try std.testing.expect(under("/candidate/app", "/candidate"));
+}
+
+test "copyNoticesFromDir extracts compact license notices from unpacked zig-pkg directories" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+
+    var pkgs = try tmp.dir.createDirPathOpen(io, "zig-pkg", .{ .open_options = .{ .iterate = true } });
+    defer pkgs.close(io);
+    var res = try tmp.dir.createDirPathOpen(io, "resources", .{ .open_options = .{ .iterate = true } });
+    defer res.close(io);
+
+    var rl_dir = try pkgs.createDirPathOpen(io, "raylib-6.0.0-test", .{});
+    defer rl_dir.close(io);
+    try rl_dir.writeFile(io, .{ .sub_path = "LICENSE", .data = "zlib license raylib\n" });
+
+    var rz_dir = try pkgs.createDirPathOpen(io, "raylib_zig-6.0.0-test", .{});
+    defer rz_dir.close(io);
+    try rz_dir.writeFile(io, .{ .sub_path = "build.zig.zon", .data = ".{ .name = .raylib_zig }\n" });
+
+    try std.testing.expect(try copyNoticesFromDir(a, io, pkgs, res));
+    const copied_rl = try res.readFileAlloc(io, "licenses/raylib-LICENSE.txt", a, .limited(1024));
+    try std.testing.expectEqualStrings("zlib license raylib\n", copied_rl);
+    const copied_rz = try res.readFileAlloc(io, "licenses/raylib-zig-build.zig.zon", a, .limited(1024));
+    try std.testing.expectEqualStrings(".{ .name = .raylib_zig }\n", copied_rz);
 }

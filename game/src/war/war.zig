@@ -145,12 +145,13 @@ fn loadScenariosWithMode(allocator: std.mem.Allocator, bytes: []const u8, expect
         return .{ .s1 = try load(allocator, bytes) };
     }
     if (!std.mem.eql(u8, tag, s2.schema)) return error.UnexpectedWarScenarioSchema;
+    if (!allow_modified and expected_s2 == null) return error.MissingS2WarFingerprint;
     const packet = try zon_load.parseWire(s2.Packet, allocator, bytes, .{});
     errdefer packet.deinit();
     if (allow_modified) {
         try packet.value.validateModified();
     } else {
-        const expected = expected_s2 orelse return error.MissingS2WarFingerprint;
+        const expected = expected_s2.?;
         if (regional) try packet.value.validateRegional(expected) else try packet.value.validate(expected);
     }
     return .{ .s2 = packet };

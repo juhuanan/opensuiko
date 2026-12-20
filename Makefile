@@ -10,15 +10,21 @@ export TMPDIR := $(SUIKODEN_BUILD_TMPDIR)
 endif
 
 # Zig build caches. These grow to many GB across builds, so they live on the
-# external SSD when it is mounted. Without external storage configured, use
-# in-repo paths. Both are overridable.
-ZIG_SSD_ROOT := $(if $(wildcard /Volumes/SSD),/Volumes/SSD/suikoden-cache,)
+# external SSD when it is mounted and writable. Set ZIG_CACHE_LOCAL=1 (or omit
+# external storage) to force in-repo caches immune to external drive hiccups.
+ifeq ($(ZIG_CACHE_LOCAL),1)
+ZIG_SSD_ROOT :=
+export ZIG_GLOBAL_CACHE_DIR := $(CURDIR)/kit/work/cache/zig
+ZIG_LOCAL_CACHE_DIR := $(CURDIR)/game/.zig-cache
+else
+ZIG_SSD_ROOT := $(shell test -d /Volumes/SSD/suikoden-cache && test -w /Volumes/SSD/suikoden-cache && echo /Volumes/SSD/suikoden-cache)
 ifeq ($(ZIG_SSD_ROOT),)
 export ZIG_GLOBAL_CACHE_DIR ?= $(CURDIR)/kit/work/cache/zig
 ZIG_LOCAL_CACHE_DIR ?= $(CURDIR)/game/.zig-cache
 else
 export ZIG_GLOBAL_CACHE_DIR ?= $(ZIG_SSD_ROOT)/global
 ZIG_LOCAL_CACHE_DIR ?= $(ZIG_SSD_ROOT)/cache
+endif
 endif
 ZIG_BUILD = cd game && $(ZIG) build --cache-dir "$(ZIG_LOCAL_CACHE_DIR)"
 
@@ -270,10 +276,18 @@ test-kit:
 
 BUNDLE_CONTENT ?= kit/work/build/canonical
 BUNDLE_OUT ?= kit/work/build/standalone/Suikoden.app
+OPENSUIKO_APP_OUT ?= kit/work/scratch/universal-app/OpenSuiko.app
 bundle-macos:
 	$(call build_package_runtime,$(BUNDLE_CONTENT))
 	mkdir -p "$$(dirname "$(BUNDLE_OUT)")"
 	$(ZIG_BUILD) bundle-macos -- "$(call root_path,$(BUNDLE_CONTENT))" "$(call root_path,$(BUNDLE_OUT))" zig-out/bin/suikoden-journey
+
+.PHONY: bundle-opensuiko
+bundle-opensuiko:
+	$(ZIG_BUILD) build-suite -Doptimize=ReleaseSafe
+	mkdir -p "$$(dirname "$(OPENSUIKO_APP_OUT)")"
+	rm -rf "$(OPENSUIKO_APP_OUT)"
+	$(ZIG_BUILD) bundle-macos -- --universal "$(call root_path,$(OPENSUIKO_APP_OUT))" zig-out/bin assets
 
 .PHONY: test-world clean-scratch
 test-world:
