@@ -42,7 +42,7 @@ jobs:
 
       - name: Check formatting and runtime boundaries
         run: |
-          zig fmt --check game/build.zig game/build.zig.zon game/src game/tests game/assets
+          zig fmt --check game/build.zig game/build.zig.zon game/build game/src game/tests game/assets
           python3 kit/tests/test_runtime_boundaries.py
 
       - name: Build universal OpenSuiko suite (ReleaseSafe)

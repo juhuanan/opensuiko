@@ -37,9 +37,12 @@ def imports(source: Path) -> Iterator[str]:
 
 
 def registered_modules() -> dict[str, Path]:
-    registry = (GAME / 'build.zig').read_text()
+    sources = [GAME / 'build.zig', *sorted((GAME / 'build').glob('*.zig'))]
+    registry = '\n'.join(p.read_text() for p in sources if p.exists())
     entries = re.findall(r'^\s*\.\{\s*"([^"]+)",\s*"((?:src|assets|tests)/[^"]+\.zig)"', registry, re.MULTILINE)
     modules = {name: GAME / path for name, path in entries}
+    for name, path in re.findall(r'\br\.add\("([^"]+)",\s*"((?:src|assets|tests)/[^"]+\.zig)"', registry):
+        modules.setdefault(name, GAME / path)
     for alias, module in re.findall(r'\br\.bind\("([^"]+)",\s*"([^"]+)"\)', registry):
         modules[alias] = modules[module]
     # `addData` modules are generated asset wrappers, not source modules.

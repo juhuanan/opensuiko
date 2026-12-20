@@ -86,7 +86,7 @@ help:
 	@echo "make test       Run native behavior tests without exporting assets"
 
 fmt-check:
-	$(ZIG) fmt --check game/build.zig game/build.zig.zon game/src game/tests game/assets
+	$(ZIG) fmt --check game/build.zig game/build.zig.zon game/build game/src game/tests game/assets
 
 prepare:
 	$(ZIG_BUILD) prepare-layout -- ..
