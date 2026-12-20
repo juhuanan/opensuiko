@@ -11,7 +11,7 @@ pub const controller = @import("controller.zig");
 /// these aliases let that module name the existing types without owning a
 /// second copy of the file.
 pub const Output = controller.Output;
-pub const save_slots = @import("save_slots.zig");
+pub const save_slots = @import("saves/save_slots.zig");
 pub const settings = @import("settings");
 pub const clear_data = @import("clear_data");
 pub const gallery = @import("gallery");

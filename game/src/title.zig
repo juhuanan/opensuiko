@@ -2,7 +2,7 @@ const std = @import("std");
 pub const native_names = @import("s2_title_name_input");
 const clear_data = @import("clear_data");
 const gallery = @import("gallery");
-const slots = @import("save_slots.zig");
+const slots = @import("saves/save_slots.zig");
 
 pub const default_gallery_movies = [_]gallery.MovieEntry{
     .{ .id = "573logo", .path = "DEMO/573LOGO.STR" },

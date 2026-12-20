@@ -11,15 +11,15 @@ RUNTIME = GAME / "src"
 # Keep the external API at these adapters. Draw-list models such as world_view
 # and war_view are headless and can be consumed on either side of this boundary.
 RAYLIB_FILES = frozenset("""
-    audio_player.zig battle/battle_effect_palette.zig battle/battle_ground_view.zig
+    platform/audio_player.zig battle/battle_effect_palette.zig battle/battle_ground_view.zig
     battle/battle_spell_view.zig battle/battle_trial_view.zig battle/battle_world_view.zig
-    completed_canvas.zig
-    controller_platform.zig dice/dice_view.zig field/field_view.zig item_overload_view.zig
+    platform/completed_canvas.zig
+    platform/controller_platform.zig dice/dice_view.zig field/field_view.zig platform/item_overload_view.zig
     journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
     journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_frame/s2_views.zig journey/journey_main.zig
     manager/gui.zig manager/manager_main.zig manager/playground_view.zig manager/tabs.zig
-    menu_view.zig movie_player.zig party_view.zig platform_views.zig post_shader.zig raylib_app.zig settings_platform.zig
-    side_game_view.zig title_view.zig ui.zig war/war_audio_platform.zig
+    platform/menu_view.zig platform/movie_player.zig platform/party_view.zig platform_views.zig platform/post_shader.zig platform/raylib_app.zig platform/settings_platform.zig
+    platform/side_game_view.zig platform/title_view.zig platform/ui.zig war/war_audio_platform.zig
     war/war_mode.zig war/war_view_platform.zig
 """.split())
 
@@ -160,7 +160,7 @@ def test_runtime_cannot_reach_room2_json_witness_loaders() -> None:
 def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
     owners = {
         'journey/journey_boot.zig': ('Bundle.load(', 'verifyLegacyPackage(', 'legacyStateDirectory('),
-        'audio_player.zig': ('route.readManifest(',),
+        'platform/audio_player.zig': ('route.readManifest(',),
         '../tests/combat_systems/fixtures.zig': ('.json',),
         'battle_systems/host.zig': ('spells_mod.asset.json', 'outcomes_data.json'),
         'battle_systems/unite/root.zig': ('data.unite_catalogue_json)',),
@@ -168,7 +168,7 @@ def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
         'hq/launch.zig': ('roster_data.json',),
         'field/field_battle_rooms/loader.zig': ('data.queues_json',),
         'compiler/main.zig': ('combat_systems/pose_families.json', 'item_shared_ledger.json'),
-        'settings.zig': ('std.json',),
+        'saves/settings.zig': ('std.json',),
     }
     for path, disallowed in owners.items():
         text = (RUNTIME / path).read_text()
@@ -200,8 +200,8 @@ def test_launcher_has_no_runtime_merge_fallback() -> None:
 
 
 def test_menus_use_the_source_window_not_the_prototype_panel() -> None:
-    menu = (ROOT / "game/src/menu_view.zig").read_text()
-    title = (ROOT / "game/src/title_view.zig").read_text()
+    menu = (ROOT / "game/src/platform/menu_view.zig").read_text()
+    title = (ROOT / "game/src/platform/title_view.zig").read_text()
     assert "context.window(rect.x, rect.y, rect.w, rect.h)" in menu
     assert "ui.panel" not in menu
     assert "context.window(40, 54, 560, 370)" in title

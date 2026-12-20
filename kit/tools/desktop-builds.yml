@@ -58,7 +58,7 @@ jobs:
           zig build test -Dtest-file=src/battle/battle_script.zig
           zig build test -Dtest-file=src/bundle_macos.zig
           zig build test -Dtest-file=src/s1_story_runtime.zig
-          zig build test -Dtest-file=src/s2_event_runtime.zig
+          zig build test -Dtest-file=src/s2/s2_event_runtime.zig
           zig build test -Dtest-file=src/shader_plugins.zig
           zig build test -Dtest-file=tests/journey_saves.zig
           zig build test -Dtest-file=tests/journey_content.zig
