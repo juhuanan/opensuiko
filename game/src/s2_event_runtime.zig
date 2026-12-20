@@ -46,7 +46,6 @@ pub const RoomEvents = packet_mod.RoomEvents;
 pub const Packet = packet_mod.Packet;
 pub const load = packet_mod.load;
 const decodeHexBuf = packet_mod.decodeHexBuf;
-const hexByteAt = packet_mod.hexByteAt;
 
 pub const LiveActor = types_mod.LiveActor;
 pub const S2BagEntry = types_mod.S2BagEntry;
@@ -69,6 +68,12 @@ pub const ActorPort = types_mod.ActorPort;
 pub const StageToken = types_mod.StageToken;
 pub const StageStep = types_mod.StageStep;
 pub const ScratchStage = types_mod.ScratchStage;
+pub const Fiber = types_mod.Fiber;
+const EffectWork = types_mod.EffectWork;
+const CameraPan = types_mod.CameraPan;
+const NativeChild = types_mod.NativeChild;
+const ForkWatch = types_mod.ForkWatch;
+const NativeFork = types_mod.NativeFork;
 pub const predicateOperandLen = types_mod.predicateOperandLen;
 pub const profileCharId = types_mod.profileCharId;
 pub const profileId = types_mod.profileId;
@@ -87,7 +92,6 @@ const EffectSlot = struct {
     playback: ?pose.Playback = null,
     owner: ?*const State = null, // port attempt; a raw State copy is not a new sprite publication
 };
-const EffectWork = struct { visit: u64, site: *const program.effects.Site, op: life.Op };
 const paths = program.actor_paths;
 
 pub const LevelPort = struct {
@@ -121,70 +125,6 @@ const Camera = struct {
     /// An A1C can write while a different fiber has cleared manual mode.
     /// Keep that sample visible until the real follow owner overwrites it.
     override: bool = false,
-};
-/// SLUS 8009F92C..FB10: every issuing fiber owns its 24-byte native work;
-/// only its high halves are written back to the one shared scene scroll.
-const CameraPan = struct {
-    site: *const program.pan.Site,
-    visit: u64,
-    x: i32,
-    y: i32,
-    remaining: u16,
-};
-// A31's native work record remembers each independently allocated fiber's
-// first source pointer. Refreshing the slot number alone is not a receipt.
-const NativeChild = struct {
-    parent: u8,
-    generation: u64,
-    visit: u64,
-    ordinal: u8,
-    span: program.actor_paths.Child,
-    cursor: usize,
-};
-const ForkWatch = struct { slot: u8 = 0, departed: bool = false, ended: bool = false };
-const NativeFork = struct {
-    site: *const program.actor_paths.Site,
-    visit: u64,
-    generation: u64,
-    children: [34]ForkWatch = @splat(.{}),
-};
-
-pub const Fiber = struct {
-    // Native children carry descriptor FFFF; this source owner is only for
-    // immutable instruction identity, never for external event requests.
-    child_of: ?u16 = null,
-    native_child: ?NativeChild = null,
-    native_child_wait: u8 = 0,
-    fork: ?NativeFork = null,
-    actor_effect: ?EffectWork = null,
-    actor_path: ?motion.Path = null,
-    actor_hold: ?anyerror = null,
-    camera_pan: ?CameraPan = null,
-    camera_block: ?enum { source, origin } = null,
-    stage_token: ?StageToken = null,
-    stage_block: ?anyerror = null,
-    active: bool = false,
-    event_index: u16 = 0,
-    trigger_mask: u8 = 0,
-    fast_mode: bool = false,
-    wait_ticks: u8 = 0,
-    fork_remaining: u8 = 0,
-    talking_actor: u8 = 0xFF,
-    pc: usize = 0,
-    script_hex: []const u8 = "",
-    script_bytes: []const u8 = &.{},
-
-    pub fn byteLen(self: Fiber) usize {
-        return if (self.script_bytes.len != 0) self.script_bytes.len else self.script_hex.len / 2;
-    }
-
-    pub fn peekByte(self: Fiber, idx: usize) ?u8 {
-        if (self.script_bytes.len != 0) {
-            return if (idx < self.script_bytes.len) self.script_bytes[idx] else null;
-        }
-        if (idx * 2 + 2 > self.script_hex.len) return null;
-        return hexByteAt(self.script_hex, idx);
-    }
 };
 
 pub const TickInput = struct {

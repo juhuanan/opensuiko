@@ -5,15 +5,15 @@ const packet = @import("packet.zig");
 const types = @import("types.zig");
 const program = packet.program;
 const RoomEvents = packet.RoomEvents;
-const EventOp = packet.EventOp;
 const max_actors = packet.max_actors;
+const Fiber = types.Fiber;
 const LiveChoice = types.LiveChoice;
 const StageStep = types.StageStep;
 const WarpRequest = types.WarpRequest;
 const psxToDir = types.psxToDir;
 const region13ServiceKind = types.region13ServiceKind;
 
-pub fn readByte(f: anytype) ?u8 {
+pub fn readByte(f: *Fiber) ?u8 {
     const b = f.peekByte(f.pc) orelse {
         f.active = false;
         return null;
@@ -22,7 +22,7 @@ pub fn readByte(f: anytype) ?u8 {
     return b;
 }
 
-pub fn jumpToLabel(f: anytype, target_label: u8) void {
+pub fn jumpToLabel(f: *Fiber, target_label: u8) void {
     const total = f.byteLen();
     var scan: usize = 0;
     while (scan + 1 < total) {

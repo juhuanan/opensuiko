@@ -125,7 +125,7 @@ pub const SandboxRenderer = struct {
         switch (pg.state.mode) {
             .battle, .defeat => {
                 if (self.actors != null and self.floor != null) {
-                    battle_trial_view.draw(&ui_ctx, pg.state.combat, self.actors.?, self.floor.?, self.battle_ground, self.effect_atlas, &self.dynamic_effect);
+                    battle_trial_view.draw(&ui_ctx, &pg.state.combat, self.actors.?, self.floor.?, self.battle_ground, self.effect_atlas, &self.dynamic_effect);
                 } else {
                     drawFallbackBattle(&ui_ctx, pg);
                 }

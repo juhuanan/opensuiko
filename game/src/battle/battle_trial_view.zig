@@ -15,7 +15,7 @@ pub fn fighterLabel(state: *const battle.State, index: usize, buffer: *[96]u8) [
     return formatLabel(buffer, "{s} {d}", .{ state.name(index), state.enemySourceSlot(index - state.partyCount()) + 1 }, state.name(index));
 }
 
-pub fn choosingMember(state: battle.State) ?usize {
+pub fn choosingMember(state: *const battle.State) ?usize {
     return switch (state.phase) {
         .command, .target, .item, .item_target, .spell, .spell_target, .unite_target, .rune_target => state.actor,
         else => null,
@@ -45,24 +45,24 @@ fn drawTargetList(context: *const ui.Context, state: *const battle.State, headin
     }
 }
 
-fn actionText(state: battle.State, member: usize, action: battle.Action, buffer: *[256]u8) []const u8 {
+fn actionText(state: *const battle.State, member: usize, action: battle.Action, buffer: *[256]u8) []const u8 {
     var target_buffer: [96]u8 = undefined;
     return switch (action) {
-        .attack => |target| formatLabel(buffer, "Attack > {s}", .{fighterLabel(&state, target + state.partyCount(), &target_buffer)}, "Attack"),
-        .rune_attack => |target| formatLabel(buffer, "{s} > {s}", .{ if (state.primaryOrSlotRune(member)) |rune| rune.name else "Rune", fighterLabel(&state, target + state.partyCount(), &target_buffer) }, "Rune"),
+        .attack => |target| formatLabel(buffer, "Attack > {s}", .{fighterLabel(state, target + state.partyCount(), &target_buffer)}, "Attack"),
+        .rune_attack => |target| formatLabel(buffer, "{s} > {s}", .{ if (state.primaryOrSlotRune(member)) |rune| rune.name else "Rune", fighterLabel(state, target + state.partyCount(), &target_buffer) }, "Rune"),
         .defend => "Defend",
         .item => |item| formatLabel(buffer, "{s} > {s}", .{ item.id.name(), if (state.rules.consumable(item.id).?.partyWide()) "All allies" else state.name(item.target) }, item.id.name()),
         .spell => |cast| blk: {
             const spell = state.content.systems.?.spells[cast.index];
-            const target = if (spell.group) (if (spell.allies) "All allies" else "All enemies") else fighterLabel(&state, cast.target + if (spell.allies) @as(usize, 0) else state.partyCount(), &target_buffer);
+            const target = if (spell.group) (if (spell.allies) "All allies" else "All enemies") else fighterLabel(state, cast.target + if (spell.allies) @as(usize, 0) else state.partyCount(), &target_buffer);
             break :blk formatLabel(buffer, "{s} > {s}", .{ spell.name, target }, spell.name);
         },
-        .unite => |target| formatLabel(buffer, "{s} > {s}", .{ state.uniteName(member), fighterLabel(&state, target + state.partyCount(), &target_buffer) }, state.uniteName(member)),
+        .unite => |target| formatLabel(buffer, "{s} > {s}", .{ state.uniteName(member), fighterLabel(state, target + state.partyCount(), &target_buffer) }, state.uniteName(member)),
         .assist => |partner| formatLabel(buffer, "Unite with {s}", .{state.name(partner)}, "Unite"),
     };
 }
 
-pub fn queuedActionText(state: battle.State, member: usize, buffer: *[256]u8) []const u8 {
+pub fn queuedActionText(state: *const battle.State, member: usize, buffer: *[256]u8) []const u8 {
     if (state.departed[member]) return "Departed - no action";
     if (state.asleep[member] > 0 and state.actions[member] == null and choosingMember(state) != member) return "Asleep";
     if (state.unbalanced[member] > 0 and state.actions[member] == null) return "Recovering: Item/Defend";
@@ -71,7 +71,7 @@ pub fn queuedActionText(state: battle.State, member: usize, buffer: *[256]u8) []
     return if (choosingMember(state) == member) "Choosing..." else "Waiting for command";
 }
 
-pub fn draftActionText(state: battle.State, buffer: *[256]u8) []const u8 {
+pub fn draftActionText(state: *const battle.State, buffer: *[256]u8) []const u8 {
     return switch (state.phase) {
         .command => commands.labels[@backingInt(state.picker.selected)],
         .target => actionText(state, state.actor, .{ .attack = state.selection }, buffer),
@@ -96,27 +96,27 @@ pub fn draftActionText(state: battle.State, buffer: *[256]u8) []const u8 {
 
 const effect_palette = @import("battle_effect_palette.zig");
 const geometry = battle.layout;
-const position = geometry.position;
-pub const actorLayout = geometry.actorLayout;
-pub const shadowLayout = geometry.shadowLayout;
+const position = geometry.positionPtr;
+pub const actorLayout = geometry.actorLayoutPtr;
+pub const shadowLayout = geometry.shadowLayoutPtr;
 
 fn pose(atlas: rl.Texture2D, sprite: battle.Pose, point: presentation.ScreenPoint, scale: f32, tint: rl.Color, flip_y: bool) void {
     const rect = sprite.rect;
     rl.drawTexturePro(atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(if (flip_y) -rect.h else rect.h) }, .{ .x = point.x - @as(f32, @floatFromInt(sprite.anchor_x)) * scale, .y = point.y - @as(f32, @floatFromInt(sprite.anchor_y)) * scale, .width = @as(f32, @floatFromInt(rect.w)) * scale, .height = @as(f32, @floatFromInt(rect.h)) * scale }, .{ .x = 0, .y = 0 }, 0, tint);
 }
 
-pub fn drawUniteTrail(state: battle.State, atlas: rl.Texture2D, member: usize) void {
-    const quads = geometry.uniteTrail(state, member) orelse return;
+pub fn drawUniteTrail(state: *const battle.State, atlas: rl.Texture2D, member: usize) void {
+    const quads = geometry.uniteTrailPtr(state, member) orelse return;
     rl.beginBlendMode(.alpha);
     defer rl.endBlendMode();
     for (quads) |quad| pose(atlas, quad.sprite, quad.point, quad.scale, .{ .r = 255, .g = 255, .b = 255, .a = 128 }, false);
 }
 
-pub fn drawUniteAuxiliary(state: battle.State, atlas: rl.Texture2D, effect_atlas: ?rl.Texture2D, index: usize) void {
+pub fn drawUniteAuxiliary(state: *const battle.State, atlas: rl.Texture2D, effect_atlas: ?rl.Texture2D, index: usize) void {
     rl.beginBlendMode(.alpha);
     defer rl.endBlendMode();
     var piece: usize = 0;
-    while (geometry.uniteAuxiliaryPiece(state, index, piece)) |quad| : (piece += 1) {
+    while (geometry.uniteAuxiliaryPiecePtr(state, index, piece)) |quad| : (piece += 1) {
         const texture = if (quad.effect) effect_atlas orelse atlas else atlas;
         const color = quad.color;
         const tint = rl.Color{ .r = @intCast(@min(@as(u16, color[0]) * 2, 255)), .g = @intCast(@min(@as(u16, color[1]) * 2, 255)), .b = @intCast(@min(@as(u16, color[2]) * 2, 255)), .a = 255 };
@@ -161,7 +161,7 @@ const Feedback = struct {
     }
 };
 
-fn drawCounterFeedback(state: battle.State, index: usize, x: f32, y: f32, critical_y: f32, feedback: *Feedback) void {
+fn drawCounterFeedback(state: *const battle.State, index: usize, x: f32, y: f32, critical_y: f32, feedback: *Feedback) void {
     for (state.unite_vm.counter_actions) |maybe| {
         const counter = maybe orelse continue;
         if (counter.showsMiss(index, state.camera_ticks)) {
@@ -175,7 +175,7 @@ fn drawCounterFeedback(state: battle.State, index: usize, x: f32, y: f32, critic
     }
 }
 
-pub fn drawActorFeedback(context: *const ui.Context, state: battle.State, index: usize, x: f32, baseline_y: f32, head_y: f32) void {
+pub fn drawActorFeedback(context: *const ui.Context, state: *const battle.State, index: usize, x: f32, baseline_y: f32, head_y: f32) void {
     var feedback: Feedback = .{ .context = context };
     if (state.recentItemImpact(index)) |impact| {
         if (impact.revived) {
@@ -222,7 +222,7 @@ pub fn drawActorFeedback(context: *const ui.Context, state: battle.State, index:
     };
 }
 
-fn actor(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, effect_atlas: ?rl.Texture2D, index: usize, show_overlays: bool) void {
+fn actor(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, effect_atlas: ?rl.Texture2D, index: usize, show_overlays: bool) void {
     if (index < state.partyCount() and state.departed[index] and state.departures[index] == null) return;
     const profile = if (index < state.partyCount()) state.partyProfile(index) else state.enemy(index - state.partyCount());
     const layout = actorLayout(state, index);
@@ -248,7 +248,7 @@ fn actor(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, e
         tint = .{ .r = @intCast(@min(@as(u32, value.tint) * value.color[0] / 64, 255)), .g = @intCast(@min(@as(u32, value.tint) * value.color[1] / 64, 255)), .b = @intCast(@min(@as(u32, value.tint) * value.color[2] / 64, 255)), .a = 255 };
         @import("battle_spell_view.zig").beginBlend(value.blend);
     }
-    const rotated = geometry.rotatedActorQuad(state, index, sprite, point);
+    const rotated = geometry.rotatedActorQuadPtr(state, index, sprite, point);
     const sprite_atlas = if (response != null and response.?.entry != null) effect_atlas orelse atlas else atlas;
     if (rotated) |quad| drawActorQuad(sprite_atlas, quad, tint, response != null and response.?.flip_y) else pose(sprite_atlas, sprite, point, scale, tint, response != null and response.?.flip_y);
     if (response) |value| {
@@ -263,7 +263,7 @@ fn actor(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, e
         }
     }
     if (response == null and state.revivalAge(index) != null) {
-        const excess = (battle.revival.revivalLight(&state, index) -| 128) * 2;
+        const excess = (battle.revival.revivalLight(state, index) -| 128) * 2;
         if (excess != 0) {
             rl.beginBlendMode(.additive);
             pose(atlas, sprite, point, scale, .{ .r = excess, .g = excess, .b = excess, .a = 255 }, false);
@@ -295,7 +295,7 @@ fn actor(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, e
     }
 }
 
-fn spellComposition(state: battle.State) void {
+fn spellComposition(state: *const battle.State) void {
     // The accepted composition packet is the only spell-animation
     // source, and it is consumed at the coordinator's own clock.  A residency
     // tick is a texture upload rather than an impact, and the actor tracks are
@@ -357,7 +357,7 @@ fn drawImpactShape(style: anytype, cx: i32, cy: i32, tick: u16, core: rl.Color, 
     rl.drawCircleV(.{ .x = @floatFromInt(cx), .y = @floatFromInt(cy) }, 30, glow);
 }
 
-fn drawCastVfx(state: battle.State) void {
+fn drawCastVfx(state: *const battle.State) void {
     if (state.hasSourceEffect()) return;
     const effect = state.active orelse return;
     if (effect.kind == .unite) {
@@ -453,12 +453,12 @@ fn drawCastVfx(state: battle.State) void {
         if (burst < 8) rl.drawCircleLines(cx, cy, @floatFromInt(26 + burst * 5), core);
     }
 }
-fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture, minimum_depth: ?u16) void {
+fn drawScene(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture, minimum_depth: ?u16) void {
     rl.clearBackground(if (minimum_depth != null) .blank else .black);
-    const frame = geometry.framing(state);
+    const frame = geometry.framingPtr(state);
     rl.beginScissorMode(0, 0, 640, 480);
     rl.beginMode2D(.{ .offset = .{ .x = frame.x, .y = frame.y }, .target = .{ .x = 0, .y = 0 }, .rotation = 0, .zoom = frame.zoom });
-    @import("battle_ground_view.zig").draw(&state, floor, ground_texture, minimum_depth orelse 0);
+    @import("battle_ground_view.zig").draw(state, floor, ground_texture, minimum_depth orelse 0);
     // Ground decals precede every billboard, so they cannot darken another actor or prop.
     if ((minimum_depth orelse 0) <= 380) for (0..state.partyCount()) |index| {
         if (state.departed[index]) continue;
@@ -469,33 +469,33 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
     var entries: [battle.spell_scene.Frame.capacity + 105 + 24 + 19 + 48 + 16 + geometry.mirage_copy_capacity]Entry = undefined;
     const source_frame: ?battle.spell_scene.Frame = if (state.hasSourceEffect() or state.hasStatusIcons()) state.spellSceneFrame() else null;
     var count: usize = 0;
-    const scenery = geometry.scenery(&state);
+    const scenery = geometry.scenery(state);
     for (scenery, 0..) |prop, index| {
-        entries[count] = .{ .scenery = true, .index = index, .depth = geometry.worldPoint(state, prop.position).depth };
+        entries[count] = .{ .scenery = true, .index = index, .depth = geometry.worldPointPtr(state, prop.position).depth };
         count += 1;
     }
     for (0..state.partyCount() + state.enemyCount()) |index| {
         entries[count] = .{ .scenery = false, .index = index, .depth = position(state, index).depth };
         count += 1;
-        if (geometry.uniteTrail(state, index)) |trail| {
+        if (geometry.uniteTrailPtr(state, index)) |trail| {
             const depth = if (index >= state.partyCount()) trail[0].point.depth else if (state.unite_vm.ownsActor(index)) state.unite_trails[index].points[0].depth else position(state, index).depth;
             entries[count] = .{ .scenery = false, .trail = true, .index = index, .depth = depth + 8 };
             count += 1;
         }
     }
-    for (0..state.partyCount()) |member| if (geometry.revivalParticles(state, member)) |quads| for (quads, 0..) |quad, index| {
+    for (0..state.partyCount()) |member| if (geometry.revivalParticlesPtr(state, member)) |quads| for (quads, 0..) |quad, index| {
         entries[count] = .{ .scenery = false, .revival = @intCast(index), .index = member, .depth = quad.point.depth };
         count += 1;
     };
-    for (0..state.partyCount()) |member| if (geometry.itemParticles(&state, member)) |particles| for (particles.quads[0..particles.count], 0..) |quad, index| {
+    for (0..state.partyCount()) |member| if (geometry.itemParticles(state, member)) |particles| for (particles.quads[0..particles.count], 0..) |quad, index| {
         entries[count] = .{ .scenery = false, .item_particle = @intCast(index), .index = member, .depth = quad.point.depth };
         count += 1;
     };
-    for (0..battle.layout.unite_graphic_capacity) |index| if (geometry.uniteAuxiliary(state, index)) |quad| {
+    for (0..battle.layout.unite_graphic_capacity) |index| if (geometry.uniteAuxiliaryPtr(state, index)) |quad| {
         entries[count] = .{ .scenery = false, .auxiliary = true, .index = index, .depth = quad.depth };
         count += 1;
     };
-    for (0..state.unite_vm.auxiliary.len) |index| if (geometry.uniteTrail(state, state.unite_vm.actors.len + index)) |trail| {
+    for (0..state.unite_vm.auxiliary.len) |index| if (geometry.uniteTrailPtr(state, state.unite_vm.actors.len + index)) |trail| {
         entries[count] = .{ .scenery = false, .trail = true, .index = state.unite_vm.actors.len + index, .depth = trail[0].point.depth + 8 };
         count += 1;
     };
@@ -516,12 +516,12 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
     for (entries[0..count]) |entry| {
         if (minimum_depth) |minimum| if (entry.depth < @as(f32, @floatFromInt(@as(u32, minimum) * 4))) continue;
         if (entry.item_particle) |clone| {
-            const quad = geometry.itemParticles(&state, entry.index).?.quads[clone];
+            const quad = geometry.itemParticles(state, entry.index).?.quads[clone];
             rl.beginBlendMode(.alpha);
             pose(atlas, quad.sprite, quad.point, quad.scale, .{ .r = @intCast(@min(@as(u16, quad.light[0]) * 2, 255)), .g = @intCast(@min(@as(u16, quad.light[1]) * 2, 255)), .b = @intCast(@min(@as(u16, quad.light[2]) * 2, 255)), .a = 128 }, false);
             rl.endBlendMode();
         } else if (entry.revival) |clone| {
-            const quad = geometry.revivalParticles(state, entry.index).?[clone];
+            const quad = geometry.revivalParticlesPtr(state, entry.index).?[clone];
             pose(atlas, quad.sprite, quad.point, quad.scale, .{ .r = @intCast(@min(@as(u16, quad.light[0]) * 2, 255)), .g = @intCast(@min(@as(u16, quad.light[1]) * 2, 255)), .b = @intCast(@min(@as(u16, quad.light[2]) * 2, 255)), .a = 255 }, false);
         } else if (entry.auxiliary) {
             drawUniteAuxiliary(state, atlas, effect_atlas, entry.index);
@@ -531,11 +531,11 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
             @import("battle_spell_view.zig").drawCommand(state, effect_atlas orelse atlas, dynamic, source_frame.?.commands[entry.index]);
         } else if (entry.scenery) {
             const prop = scenery[entry.index];
-            const prop_scale = if (state.hasSourceEffect()) @as(f32, @floatFromInt(geometry.currentCamera(state).scale[0])) / 2048 else state.content.sprite_scale;
-            pose(atlas, prop.sprite, geometry.worldPoint(state, prop.position), prop_scale, .white, false);
+            const prop_scale = if (state.hasSourceEffect()) @as(f32, @floatFromInt(geometry.currentCameraPtr(state).scale[0])) / 2048 else state.content.sprite_scale;
+            pose(atlas, prop.sprite, geometry.worldPointPtr(state, prop.position), prop_scale, .white, false);
         } else actor(context, state, atlas, effect_atlas, entry.index, minimum_depth == null);
     }
-    if (minimum_depth == null) if (selectionTarget(&state)) |target| {
+    if (minimum_depth == null) if (selectionTarget(state)) |target| {
         const layout = actorLayout(state, target);
         drawTargetMarker(context, layout.point.x, layout.point.y);
     };
@@ -557,7 +557,7 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
 }
 
 // EndTextureMode restores the screen framebuffer, so capture before entering the final canvas.
-pub fn prepare(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
+pub fn prepare(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
     if (state.content.world_art != null) {
         @import("battle_world_view.zig").prepare(context, state, atlas, floor, ground_texture, effect_atlas, dynamic);
     } else {
@@ -577,7 +577,7 @@ fn drawHudWindow(context: *const ui.Context, x: i32, y: i32, w: i32, h: i32, ste
     context.window(x + @divTrunc(w - width, 2), y + @divTrunc(h - height, 2), width, height);
 }
 
-fn drawResolvingOverlay(context: *const ui.Context, state: battle.State) void {
+fn drawResolvingOverlay(context: *const ui.Context, state: *const battle.State) void {
     context.numberText("Round {d}", .{state.round}, 18, 352, 17, .gold);
     context.text(if (state.active != null and state.active.?.kind == .unite) "UNITE" else "ACTING", 18, 382, 12, .sky_blue);
     const acting = if (state.partyStrike()) |strike| state.name(strike.actor) else if (state.active) |effect| state.name(effect.actor) else if (state.medicine_action) |item| (if (!item.owner_released) state.name(item.actor) else "Next actor...") else "Next actor...";
@@ -590,10 +590,10 @@ fn drawResolvingOverlay(context: *const ui.Context, state: battle.State) void {
     const effect = state.active orelse return;
     context.window(6, 456, 628, 24);
     var target_buffer: [96]u8 = undefined;
-    const target = fighterLabel(&state, effect.target, &target_buffer);
+    const target = fighterLabel(state, effect.target, &target_buffer);
     if (effect.retargeted_from) |original| {
         var original_buffer: [96]u8 = undefined;
-        context.numberText("{s}: {s} {s} -> {s}{s}", .{ state.name(effect.actor), fighterLabel(&state, original, &original_buffer), if (state.hp(original) == 0) "down" else "out of reach", target, if (effect.kind == .miss) " (miss)" else "" }, 16, 462, 14, .gold);
+        context.numberText("{s}: {s} {s} -> {s}{s}", .{ state.name(effect.actor), fighterLabel(state, original, &original_buffer), if (state.hp(original) == 0) "down" else "out of reach", target, if (effect.kind == .miss) " (miss)" else "" }, 16, 462, 14, .gold);
         return;
     }
     switch (effect.kind) {
@@ -614,7 +614,7 @@ fn drawResolvingOverlay(context: *const ui.Context, state: battle.State) void {
     }
 }
 
-fn drawLootOverlay(context: *const ui.Context, state: battle.State) void {
+fn drawLootOverlay(context: *const ui.Context, state: *const battle.State) void {
     context.window(72, 58, 496, 274);
     const drop = state.dropped_item.?;
     context.numberText("{s} {s}", .{ context.label(.menu, "Obtained", "Found"), context.label(.item, @tagName(drop.id), drop.name()) }, 94, 76, 23, .gold);
@@ -630,7 +630,7 @@ fn drawLootOverlay(context: *const ui.Context, state: battle.State) void {
     }
 }
 
-fn drawOutcomeOverlay(context: *const ui.Context, state: battle.State) void {
+fn drawOutcomeOverlay(context: *const ui.Context, state: *const battle.State) void {
     if (state.phase == .defeat and state.hasDepartureFlights()) return;
     const short_victory = state.phase == .victory and state.content.encounters[state.encounter].reward_policy == .none;
     context.window(72, 58, 496, if (short_victory) 106 else 274);
@@ -666,7 +666,7 @@ fn drawOutcomeOverlay(context: *const ui.Context, state: battle.State) void {
     }
 }
 
-pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
+pub fn draw(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
     if (state.content.world_art != null) {
         @import("battle_world_view.zig").draw(context, state, atlas, floor, ground_texture, effect_atlas, dynamic);
     } else {
@@ -730,7 +730,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
         },
         .target, .unite_target, .rune_target => {
             const heading = if (state.phase == .unite_target) state.uniteName(state.actor) else if (state.phase == .rune_target) (if (state.primaryOrSlotRune(state.actor)) |r| r.name else "Rune") else "Attack target";
-            drawTargetList(context, &state, heading);
+            drawTargetList(context, state, heading);
             if (state.phase == .unite_target and state.integration != null) context.text("Left/right: Unite   Up/down: target", command_x, 454, 10, .light_gray);
         },
         .item => {
@@ -746,7 +746,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
         },
         .item_target => blk: {
             const chosen = state.progress.party.at(state.actor).inventory.slots[state.item_slot].?;
-            break :blk drawTargetList(context, &state, context.label(.item, @tagName(chosen.id), chosen.name()));
+            break :blk drawTargetList(context, state, context.label(.item, @tagName(chosen.id), chosen.name()));
         },
         .spell => {
             const smenu = state.spellMenu(state.actor);
@@ -775,7 +775,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
         },
         .spell_target => {
             const spell = state.content.systems.?.spells[state.spell_slot];
-            drawTargetList(context, &state, spell.name);
+            drawTargetList(context, state, spell.name);
         },
         .escaped => {
             context.window(110, 110, 420, 160);

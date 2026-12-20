@@ -499,11 +499,13 @@ fn transcodeBgmTrack(
     const data = bgmReadIsoSlice(io, allocator, image, entry, tr.offset, exact_len) catch return null;
     defer allocator.free(data);
 
-    try out_dir.writeFile(io, .{ .sub_path = "tmp.at3", .data = data });
-    defer out_dir.deleteFile(io, "tmp.at3") catch {};
+    var tmp_buf: [160]u8 = undefined;
+    const tmp_name = std.fmt.bufPrint(&tmp_buf, ".tmp-{s}.at3", .{std.fs.path.basename(wav_name)}) catch ".tmp-bgm.at3";
+    try out_dir.writeFile(io, .{ .sub_path = tmp_name, .data = data });
+    defer out_dir.deleteFile(io, tmp_name) catch {};
     const full_secs: []const u8 = if (std.mem.eql(u8, max_secs_arg, "20") or std.mem.eql(u8, max_secs_arg, "25")) "120" else max_secs_arg;
     avi_frames.runFfmpeg(allocator, io, out_dir, &.{
-        "ffmpeg", "-y", "-loglevel", "error", "-t", full_secs, "-i", "tmp.at3", "-ar", "32000", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
+        "ffmpeg", "-y", "-loglevel", "error", "-t", full_secs, "-i", tmp_name, "-ar", "32000", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
     }) catch return null;
     const wav = out_dir.readFileAlloc(io, wav_name, allocator, .limited(32 * 1024 * 1024)) catch return null;
     defer allocator.free(wav);

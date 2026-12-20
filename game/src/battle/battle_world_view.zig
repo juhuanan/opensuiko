@@ -17,15 +17,15 @@ fn spellTint(style: anytype) SpellTint {
     };
 }
 
-fn drawSpellVfx(state: battle.State, data: art.Data) void {
+fn drawSpellVfx(state: *const battle.State, data: art.Data) void {
     if (state.hasSourceEffect()) return;
     const effect = state.active orelse return;
     if (effect.kind != .cast) return;
     const systems = state.content.systems orelse return;
     if (effect.spell >= systems.spells.len) return;
     const tint = spellTint(systems.spells[effect.spell].vfxStyle());
-    const caster = art.actorLayout(data, state, effect.actor).point;
-    const target = art.actorLayout(data, state, effect.target).point;
+    const caster = art.actorLayoutPtr(data, state, effect.actor).point;
+    const target = art.actorLayoutPtr(data, state, effect.target).point;
     const tick = state.effectTicks();
     if (tick < 20) {
         const cx = @as(i32, @intFromFloat(caster.x));
@@ -55,7 +55,7 @@ fn drawSpellVfx(state: battle.State, data: art.Data) void {
     }
 }
 
-pub fn prepare(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
+pub fn prepare(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
     if (state.backgroundCaptureMinimum()) |minimum| if (dynamic) |cache| {
         rl.beginTextureMode(cache.background);
         drawScene(context, state, atlas, floor, ground_texture, effect_atlas, dynamic, minimum);
@@ -63,17 +63,17 @@ pub fn prepare(context: *const ui.Context, state: battle.State, atlas: rl.Textur
     };
 }
 
-pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
+pub fn draw(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
     drawScene(context, state, atlas, floor, ground_texture, effect_atlas, dynamic, null);
 }
 
-fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture, minimum_depth: ?u16) void {
-    const data = battle.layout.sceneArt(state);
-    const list = art.compose(data, state);
+fn drawScene(context: *const ui.Context, state: *const battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture, minimum_depth: ?u16) void {
+    const data = battle.layout.sceneArtPtr(state);
+    const list = art.composePtr(data, state);
     rl.clearBackground(if (minimum_depth != null) .blank else .black);
     rl.beginScissorMode(0, 0, 640, 480);
     defer rl.endScissorMode();
-    @import("battle_ground_view.zig").draw(&state, floor, ground_texture, minimum_depth orelse 0);
+    @import("battle_ground_view.zig").draw(state, floor, ground_texture, minimum_depth orelse 0);
     if ((minimum_depth orelse 0) <= 380) for (list.shadows) |shadow| {
         if (shadow.radius_x > 0 and shadow.radius_y > 0) rl.drawEllipse(@intFromFloat(shadow.point.x), @intFromFloat(shadow.point.y), shadow.radius_x, shadow.radius_y, .{ .r = 0, .g = 0, .b = 0, .a = 140 });
     };
@@ -86,16 +86,16 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
         draws[count] = .{ .effect = false, .index = i, .depth = q.depth };
         count += 1;
     }
-    for (0..state.partyCount() + state.enemyCount()) |member| if (battle.layout.uniteTrail(state, member)) |trail| {
-        const depth = if (member >= state.partyCount()) trail[0].point.depth else if (state.unite_vm.ownsActor(member)) state.unite_trails[member].points[0].depth else battle.layout.position(state, member).depth;
+    for (0..state.partyCount() + state.enemyCount()) |member| if (battle.layout.uniteTrailPtr(state, member)) |trail| {
+        const depth = if (member >= state.partyCount()) trail[0].point.depth else if (state.unite_vm.ownsActor(member)) state.unite_trails[member].points[0].depth else battle.layout.positionPtr(state, member).depth;
         draws[count] = .{ .effect = false, .trail = true, .index = member, .depth = depth + 8 };
         count += 1;
     };
-    for (0..battle.layout.unite_graphic_capacity) |index| if (battle.layout.uniteAuxiliary(state, index)) |quad| {
+    for (0..battle.layout.unite_graphic_capacity) |index| if (battle.layout.uniteAuxiliaryPtr(state, index)) |quad| {
         draws[count] = .{ .effect = false, .auxiliary = true, .index = index, .depth = quad.depth };
         count += 1;
     };
-    for (0..state.unite_vm.auxiliary.len) |index| if (battle.layout.uniteTrail(state, state.unite_vm.actors.len + index)) |trail| {
+    for (0..state.unite_vm.auxiliary.len) |index| if (battle.layout.uniteTrailPtr(state, state.unite_vm.actors.len + index)) |trail| {
         draws[count] = .{ .effect = false, .trail = true, .index = state.unite_vm.actors.len + index, .depth = trail[0].point.depth + 8 };
         count += 1;
     };
@@ -133,7 +133,7 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
         const r = q.sprite.rect;
         const source: rl.Rectangle = .{ .x = @floatFromInt(r.x), .y = @floatFromInt(r.y), .width = @floatFromInt(r.w), .height = @floatFromInt(if (reaction != null and reaction.?.flip_y) -r.h else r.h) };
         const dest: rl.Rectangle = .{ .x = @floatFromInt(q.x), .y = @floatFromInt(q.y), .width = @floatFromInt(q.w), .height = @floatFromInt(q.h) };
-        const rotated = if (!q.projectile and !q.medicine_particle and q.actor != null) battle.layout.rotatedActorQuad(state, q.actor.?, q.sprite, battle.layout.actorLayout(state, q.actor.?).point) else null;
+        const rotated = if (!q.projectile and !q.medicine_particle and q.actor != null) battle.layout.rotatedActorQuadPtr(state, q.actor.?, q.sprite, battle.layout.actorLayoutPtr(state, q.actor.?).point) else null;
         var light = q.light;
         if (reaction) |response| {
             if (!response.visible) continue;
@@ -151,13 +151,13 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
         }
     }
     if (minimum_depth == null) for (0..state.partyCount() + state.enemyCount()) |index| {
-        const actor = art.actorLayout(data, state, index);
+        const actor = art.actorLayoutPtr(data, state, index);
         @import("battle_trial_view.zig").drawActorFeedback(context, state, index, actor.point.x, actor.point.y, actor.point.y - @as(f32, @floatFromInt(actor.sprite.anchor_y)) * actor.scale);
     };
     if (minimum_depth == null) {
         const view = @import("battle_trial_view.zig");
-        if (view.selectionTarget(&state)) |target| {
-            const actor = art.actorLayout(data, state, target);
+        if (view.selectionTarget(state)) |target| {
+            const actor = art.actorLayoutPtr(data, state, target);
             view.drawTargetMarker(context, actor.point.x, actor.point.y);
         }
     }

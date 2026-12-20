@@ -33,7 +33,7 @@ pub const DynamicTexture = struct {
     }
 };
 
-pub fn drawCommand(state: battle.State, atlas: rl.Texture2D, dynamic: ?*DynamicTexture, command: battle.spell_scene.Command) void {
+pub fn drawCommand(state: *const battle.State, atlas: rl.Texture2D, dynamic: ?*DynamicTexture, command: battle.spell_scene.Command) void {
     var source = atlas;
     var mutable = false;
     if (command.background_uv != null) {

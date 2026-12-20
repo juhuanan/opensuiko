@@ -2,9 +2,13 @@
 const std = @import("std");
 const field = @import("field");
 const packet_mod = @import("packet.zig");
+const motion = @import("../s2_scripted_motion.zig");
+const life = @import("../s2_actor_effect_lifecycle.zig");
+const program = packet_mod.program;
 const Packet = packet_mod.Packet;
 const RoomEvents = packet_mod.RoomEvents;
 const max_actors = packet_mod.max_actors;
+const hexByteAt = packet_mod.hexByteAt;
 
 pub const LiveActor = struct {
     // Source flags, not live program state. Used only with the visit's
@@ -255,6 +259,74 @@ pub const ActorPort = struct {
 pub const StageToken = struct { owner: *const anyopaque, visit: u64, issue: u64, fiber: u8, event: u16, pc: usize };
 pub const StageStep = union(enum) { wait: StageToken, advance, held: anyerror };
 pub const ScratchStage = struct { owner: *const anyopaque, visit: u64, read: u64, revision: u64 };
+
+pub const EffectWork = struct { visit: u64, site: *const program.effects.Site, op: life.Op };
+
+/// SLUS 8009F92C..FB10: every issuing fiber owns its 24-byte native work;
+/// only its high halves are written back to the one shared scene scroll.
+pub const CameraPan = struct {
+    site: *const program.pan.Site,
+    visit: u64,
+    x: i32,
+    y: i32,
+    remaining: u16,
+};
+
+// A31's native work record remembers each independently allocated fiber's
+// first source pointer. Refreshing the slot number alone is not a receipt.
+pub const NativeChild = struct {
+    parent: u8,
+    generation: u64,
+    visit: u64,
+    ordinal: u8,
+    span: program.actor_paths.Child,
+    cursor: usize,
+};
+pub const ForkWatch = struct { slot: u8 = 0, departed: bool = false, ended: bool = false };
+pub const NativeFork = struct {
+    site: *const program.actor_paths.Site,
+    visit: u64,
+    generation: u64,
+    children: [34]ForkWatch = @splat(.{}),
+};
+
+pub const Fiber = struct {
+    // Native children carry descriptor FFFF; this source owner is only for
+    // immutable instruction identity, never for external event requests.
+    child_of: ?u16 = null,
+    native_child: ?NativeChild = null,
+    native_child_wait: u8 = 0,
+    fork: ?NativeFork = null,
+    actor_effect: ?EffectWork = null,
+    actor_path: ?motion.Path = null,
+    actor_hold: ?anyerror = null,
+    camera_pan: ?CameraPan = null,
+    camera_block: ?enum { source, origin } = null,
+    stage_token: ?StageToken = null,
+    stage_block: ?anyerror = null,
+    active: bool = false,
+    event_index: u16 = 0,
+    trigger_mask: u8 = 0,
+    fast_mode: bool = false,
+    wait_ticks: u8 = 0,
+    fork_remaining: u8 = 0,
+    talking_actor: u8 = 0xFF,
+    pc: usize = 0,
+    script_hex: []const u8 = "",
+    script_bytes: []const u8 = &.{},
+
+    pub fn byteLen(self: Fiber) usize {
+        return if (self.script_bytes.len != 0) self.script_bytes.len else self.script_hex.len / 2;
+    }
+
+    pub fn peekByte(self: Fiber, idx: usize) ?u8 {
+        if (self.script_bytes.len != 0) {
+            return if (idx < self.script_bytes.len) self.script_bytes[idx] else null;
+        }
+        if (idx * 2 + 2 > self.script_hex.len) return null;
+        return hexByteAt(self.script_hex, idx);
+    }
+};
 
 /// verified with 0 errors across all 233 disc areas.
 pub fn predicateOperandLen(op: u8) usize {

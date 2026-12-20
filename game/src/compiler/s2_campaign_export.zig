@@ -2115,7 +2115,9 @@ pub fn exportCampaignPackage(
     defer duel_dir.close(io);
     const duel_stamp = try @import("s2_duel_program.zig").writeCampaignForProfile(io, gpa, out_arena, image, id.profile, slus_bytes, entries, duel_dir, native_start != null);
     // Also extract all 7 CDROM/260_IKKI/IDAT_*.BIN fighter sprite sheets (`duel/duel_fighters_contact.png`).
-    _ = @import("s2_duels.zig").extractToDir(io, arena, image, entries, duel_dir) catch {};
+    _ = @import("s2_duels.zig").extractToDir(io, arena, image, entries, duel_dir) catch |err| {
+        std.log.warn("S2 duel fighter sprite sheet extraction skipped: {s}", .{@errorName(err)});
+    };
 
     var war_dir = try out_dir.createDirPathOpen(io, "war", .{});
     defer war_dir.close(io);
@@ -2127,7 +2129,9 @@ pub fn exportCampaignPackage(
     if (us_retail) {
         _ = try @import("s2_title_logo.zig").writeCampaign(io, gpa, image, entries, out_dir);
     } else {
-        _ = @import("s2_title_logo.zig").writeCampaignRegional(io, gpa, image, entries, out_dir) catch {};
+        _ = @import("s2_title_logo.zig").writeCampaignRegional(io, gpa, image, entries, out_dir) catch |err| {
+            std.log.warn("S2 regional startup logo extraction skipped: {s}", .{@errorName(err)});
+        };
     }
 
     if (options.opening_movie) {

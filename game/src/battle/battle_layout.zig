@@ -260,7 +260,7 @@ pub fn actorLayout(state: battle.State, index: usize) battle.ActorLayout {
 
 pub fn actorLayoutPtr(state: *const battle.State, index: usize) battle.ActorLayout {
     if (state.content.world_art != null) {
-        const actor = battle.world_art.actorLayout(sceneArtPtr(state), state.*, index);
+        const actor = battle.world_art.actorLayoutPtr(sceneArtPtr(state), state, index);
         return actor;
     }
     const profile = if (index < state.partyCount()) state.partyProfile(index) else state.enemy(index - state.partyCount());
@@ -370,14 +370,20 @@ pub fn itemParticles(state: *const battle.State, member: usize) ?ItemParticleFra
     return result;
 }
 pub fn revivalParticles(state: battle.State, member: usize) ?[4]RevivalQuad {
-    const positions = battle.revival.revivalParticlePositions(&state, member) orelse return null;
+    return revivalParticlesPtr(&state, member);
+}
+pub fn revivalParticlesPtr(state: *const battle.State, member: usize) ?[4]RevivalQuad {
+    const positions = battle.revival.revivalParticlePositions(state, member) orelse return null;
     const sprite = if (state.content.world_art) |art| art.actors[member].poses[art.actors[member].animations[3][0].pose] else (state.partyProfile(member).revival_art orelse return null).down.frames[0].pose;
     var quads: [4]RevivalQuad = undefined;
-    const scale = camera.scaleBlock(currentCameraPtr(&state)) * 2;
-    for (&quads, positions) |*quad, world| quad.* = .{ .position = world, .point = worldPointPtr(&state, world), .sprite = sprite, .scale = scale, .light = state.rules.automatic_revival.?.particle_tint };
+    const scale = camera.scaleBlock(currentCameraPtr(state)) * 2;
+    for (&quads, positions) |*quad, world| quad.* = .{ .position = world, .point = worldPointPtr(state, world), .sprite = sprite, .scale = scale, .light = state.rules.automatic_revival.?.particle_tint };
     return quads;
 }
 pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
+    return uniteTrailPtr(&state, member);
+}
+pub fn uniteTrailPtr(state: *const battle.State, member: usize) ?[8]TrailQuad {
     if (member >= state.partyCount()) {
         const actor = if (member < state.unite_vm.actors.len) body: {
             if (member >= state.partyCount() + state.enemyCount() or !state.unite_vm.ownsActor(member)) return null;
@@ -389,12 +395,12 @@ pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
         };
         const trail = actor.blue_trail orelse return null;
         if (!trail.visible or actor.retired) return null;
-        const poses = findTrail(&state, actor.resource.?.id, trail.pose, actor.graphic_record) orelse return null;
+        const poses = findTrail(state, actor.resource.?.id, trail.pose, actor.graphic_record) orelse return null;
         var result: [8]TrailQuad = undefined;
         for (&result, 0..) |*quad, ordinal| {
             const age: u3 = @intCast(7 - ordinal);
             const sample = trail.newest(age);
-            quad.* = .{ .point = .{ .x = sample.position[0], .y = sample.position[1], .depth = trail.depth }, .sprite = poses[age], .scale = camera.scaleBlock(currentCameraPtr(&state)) * 2 };
+            quad.* = .{ .point = .{ .x = sample.position[0], .y = sample.position[1], .depth = trail.depth }, .sprite = poses[age], .scale = camera.scaleBlock(currentCameraPtr(state)) * 2 };
         }
         return result;
     }
@@ -408,7 +414,7 @@ pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
         break :live ((state.uniteTrack(member) orelse return null).trail orelse return null).poses;
     } else ((state.uniteTrack(member) orelse return null).trail orelse return null).poses;
     const ring = state.unite_trails[member];
-    const scale = actorLayoutPtr(&state, member).scale;
+    const scale = actorLayoutPtr(state, member).scale;
     var result: [8]TrailQuad = undefined;
     for (&result, 0..) |*quad, index| {
         const age = 7 - index;
@@ -504,6 +510,10 @@ pub fn framing(state: battle.State) Framing {
     return .{};
 }
 
+pub fn framingPtr(_: *const battle.State) Framing {
+    return .{};
+}
+
 fn applySpellReactionSample(state: *const battle.State, reaction: battle.spell_scene.ReactionSample, point: *presentation.ScreenPoint, sprite: *battle.Pose) void {
     const block = currentCameraPtr(state);
     const dx = @divTrunc(@as(i32, reaction.offset[0]) * @divTrunc(block.scale[0] << 10, block.translation[2]), 4096);
@@ -518,20 +528,30 @@ fn applySpellReactionSample(state: *const battle.State, reaction: battle.spell_s
 }
 
 pub fn applySpellReaction(state: battle.State, index: usize, point: *presentation.ScreenPoint, sprite: *battle.Pose) void {
+    applySpellReactionPtr(&state, index, point, sprite);
+}
+
+pub fn applySpellReactionPtr(state: *const battle.State, index: usize, point: *presentation.ScreenPoint, sprite: *battle.Pose) void {
     const reaction = state.spellReaction(index) orelse return;
-    applySpellReactionSample(&state, reaction, point, sprite);
+    applySpellReactionSample(state, reaction, point, sprite);
 }
 
 pub const AuxiliaryQuad = struct { vertices: [4]presentation.ScreenPoint, sprite: battle.Pose, translucent: bool, depth: f32, effect: bool = false, color: [3]u8 = @splat(128), blend: battle.spell_scene.Blend = .@"opaque" };
 pub fn rotatedActorQuad(state: battle.State, index: usize, sprite: battle.Pose, point: presentation.ScreenPoint) ?AuxiliaryQuad {
+    return rotatedActorQuadPtr(&state, index, sprite, point);
+}
+pub fn rotatedActorQuadPtr(state: *const battle.State, index: usize, sprite: battle.Pose, point: presentation.ScreenPoint) ?AuxiliaryQuad {
     const angles = state.actor_node_angles[index];
     if (std.mem.eql(i16, &angles, &.{ 0, 0, 0 })) return null;
-    var block = currentCameraPtr(&state);
+    var block = currentCameraPtr(state);
     for (&block.scale) |*value| value.* = @intCast(@divTrunc(@as(i64, value.*) * state.actor_sizes[index], 4096));
     return ordinaryRotatedNodeQuad(block, point, sprite, angles);
 }
 pub fn uniteAuxiliary(state: battle.State, index: usize) ?AuxiliaryQuad {
     return uniteAuxiliaryPiecePtr(&state, index, 0);
+}
+pub fn uniteAuxiliaryPtr(state: *const battle.State, index: usize) ?AuxiliaryQuad {
+    return uniteAuxiliaryPiecePtr(state, index, 0);
 }
 pub fn uniteAuxiliaryPiece(state: battle.State, index: usize, piece: usize) ?AuxiliaryQuad {
     return uniteAuxiliaryPiecePtr(&state, index, piece);

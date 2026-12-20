@@ -560,9 +560,12 @@ pub const Quad = struct { sprite: battle.Pose, x: i32, y: i32, w: i32, h: i32, d
 pub const quad_capacity = 86;
 pub const List = struct { shadows: [6]p.Shadow = undefined, quads: [quad_capacity]Quad = undefined, length: usize = 0 };
 pub fn actorLayout(data: Data, state: battle.State, index: usize) battle.ActorLayout {
-    const visual = actorSample(data, &state, index);
+    return actorLayoutPtr(data, &state, index);
+}
+pub fn actorLayoutPtr(data: Data, state: *const battle.State, index: usize) battle.ActorLayout {
+    const visual = actorSample(data, state, index);
     const shift = state.actor_world_offsets[index];
-    const position: p.Vec3 = battle.layout.departurePosition(&state, index) orelse state.uniteActorPosition(index) orelse state.spellActorPosition(index) orelse .{ .x = visual.sample.position.x + shift.x, .y = visual.sample.position.y + shift.y, .z = visual.sample.position.z + shift.z };
+    const position: p.Vec3 = battle.layout.departurePosition(state, index) orelse state.uniteActorPosition(index) orelse state.spellActorPosition(index) orelse .{ .x = visual.sample.position.x + shift.x, .y = visual.sample.position.y + shift.y, .z = visual.sample.position.z + shift.z };
     var point = p.project(data.camera, position);
     const scale = data.sprite_scale * state.actorSize(index);
     point.x += @as(f32, @floatFromInt(visual.sample.offset[0])) * scale;
@@ -581,16 +584,19 @@ pub fn actorLayout(data: Data, state: battle.State, index: usize) battle.ActorLa
         sprite = pose;
         source_pose = state.unite_vm.pose(index);
     }
-    battle.layout.applySpellReaction(state, index, &point, &sprite);
+    battle.layout.applySpellReactionPtr(state, index, &point, &sprite);
     if (state.spellReaction(index)) |reaction| if (reaction.entry != null) {
         source_pose = if (state.spell_scenes.?.statusAnchors(data.actors[index].id)) |value| (if (reaction.animation == 0) value.idle_pose else value.hurt_pose) else null;
     };
     return .{ .point = point, .scale = scale, .sprite = sprite, .source_pose = source_pose };
 }
 pub fn compose(data: Data, state: battle.State) List {
+    return composePtr(data, &state);
+}
+pub fn composePtr(data: Data, state: *const battle.State) List {
     var list: List = .{};
     for (0..6) |index| {
-        list.shadows[index] = p.contactShadow(data.camera, data.formation_slots[index], actorSample(data, &state, index).sample.position, data.actors[index].foot_offset_y, data.sprite_scale);
+        list.shadows[index] = p.contactShadow(data.camera, data.formation_slots[index], actorSample(data, state, index).sample.position, data.actors[index].foot_offset_y, data.sprite_scale);
         if (index < state.partyCount() and state.departed[index]) {
             list.shadows[index].radius_x = 0;
             list.shadows[index].radius_y = 0;
@@ -602,13 +608,13 @@ pub fn compose(data: Data, state: battle.State) List {
     }
     for (0..data.actors.len) |index| {
         if (index < state.partyCount() and state.departed[index] and state.departures[index] == null) continue;
-        const visual = actorSample(data, &state, index);
+        const visual = actorSample(data, state, index);
         const response = state.spellReaction(index);
         if (response) |value| {
             if (!value.visible) continue;
         } else if (!visual.visible) continue;
-        const actor = actorLayout(data, state, index);
-        append(&list, actor.sprite, actor.point, actor.scale, index, visual.sample.pose, battle.layout.departurePosition(&state, index) orelse visual.sample.position);
+        const actor = actorLayoutPtr(data, state, index);
+        append(&list, actor.sprite, actor.point, actor.scale, index, visual.sample.pose, battle.layout.departurePosition(state, index) orelse visual.sample.position);
     }
     if (data.c_tracks) |tracks| for (state.front_projectiles[0..2], 0..) |maybe, enemy| {
         const shot = maybe orelse continue;
@@ -632,7 +638,7 @@ pub fn compose(data: Data, state: battle.State) List {
                 quad.light = .{ light, light, light };
             }
         };
-        for (0..state.partyCount()) |recipient| if (battle.layout.itemParticles(&state, recipient)) |particles| {
+        for (0..state.partyCount()) |recipient| if (battle.layout.itemParticles(state, recipient)) |particles| {
             for (particles.quads[0..particles.count]) |quad| {
                 append(&list, quad.sprite, quad.point, quad.scale, null, null, quad.position);
                 list.quads[list.length - 1].light = quad.light;
@@ -642,11 +648,11 @@ pub fn compose(data: Data, state: battle.State) List {
         };
     }
     for (0..state.partyCount()) |recipient| if (state.revivalAge(recipient) != null) {
-        const light = battle.revival.revivalLight(&state, recipient);
+        const light = battle.revival.revivalLight(state, recipient);
         for (list.quads[0..list.length]) |*quad| if (quad.actor == recipient) {
             quad.light = .{ light, light, light };
         };
-        if (battle.revival.revivalParticlePositions(&state, recipient)) |positions| {
+        if (battle.revival.revivalParticlePositions(state, recipient)) |positions| {
             const sprite = data.actors[recipient].poses[data.actors[recipient].animations[3][0].pose];
             for (positions) |position| {
                 append(&list, sprite, p.project(data.camera, position), data.sprite_scale, null, null, position);

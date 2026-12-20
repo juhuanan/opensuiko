@@ -502,7 +502,7 @@ fn prepareSubRenderers(
         // Keep the retained field canvas current under field overlays.
         .field, .side_game, .s2_minigame, .teleport => try prepareFieldCanvas(context, boot_state, state, res, collision),
         .war => if (state.active_war) |*active| try res.war_renderer.prepare(res.allocator, &active.session.engine, active.session.command_index, context),
-        .battle => battle_view.prepare(context, state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect),
+        .battle => battle_view.prepare(context, &state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect),
         else => {},
     }
 }
@@ -657,7 +657,7 @@ fn drawDuelScene(self: *Presentation, context: *const ui.Context, boot_state: *c
 }
 
 fn drawBattleScene(context: *const ui.Context, state: *const journey.State, res: *resources_mod.Resources) void {
-    battle_view.draw(context, state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect);
+    battle_view.draw(context, &state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect);
     if (state.mode == .defeat and !state.combat.hasDepartureFlights()) {
         context.panel(72, 76, 496, 210);
         context.text("Party defeated", 94, 96, 26, .gold);

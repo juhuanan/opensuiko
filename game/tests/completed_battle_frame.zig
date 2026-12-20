@@ -116,7 +116,7 @@ test "completed composed shared battle canvas copies both original rectangles bu
         // scaled into a real 320x240 target. These are two legal S1 states.
         rl.gl.rlPushMatrix();
         rl.gl.rlScalef(0.5, 0.5, 1);
-        views.battle_trial_view.draw(&.{}, state, actors, floor, ground, effect, null);
+        views.battle_trial_view.draw(&.{}, &state, actors, floor, ground, effect, null);
         rl.gl.rlPopMatrix();
         submitted[i] = try target.finish(pass);
     }

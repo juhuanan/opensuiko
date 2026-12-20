@@ -3,7 +3,6 @@ const std = @import("std");
 const packet = @import("packet.zig");
 const types = @import("types.zig");
 const RoomEvents = packet.RoomEvents;
-const PredicateOp = packet.PredicateOp;
 const max_actors = packet.max_actors;
 const dirToPsx = types.dirToPsx;
 const predicateOperandLen = types.predicateOperandLen;

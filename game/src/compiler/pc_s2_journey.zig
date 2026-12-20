@@ -1394,10 +1394,12 @@ fn transcodeKssTrack(
     kss_raw[20] = 0x02; // Patch PC Konami `fmt_tag == 0` -> standard Microsoft ADPCM (`0x0002`)
     kss_raw[21] = 0x00;
 
-    try out_dir.writeFile(io, .{ .sub_path = "tmp.kss.wav", .data = kss_raw });
-    defer out_dir.deleteFile(io, "tmp.kss.wav") catch {};
+    var tmp_buf: [160]u8 = undefined;
+    const tmp_name = std.fmt.bufPrint(&tmp_buf, ".tmp-{s}.kss.wav", .{std.fs.path.basename(wav_name)}) catch ".tmp-bgm.kss.wav";
+    try out_dir.writeFile(io, .{ .sub_path = tmp_name, .data = kss_raw });
+    defer out_dir.deleteFile(io, tmp_name) catch {};
     avi_frames.runFfmpeg(allocator, io, out_dir, &.{
-        "ffmpeg", "-y", "-loglevel", "error", "-t", max_secs, "-f", "wav", "-i", "tmp.kss.wav", "-ar", "32000", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
+        "ffmpeg", "-y", "-loglevel", "error", "-t", max_secs, "-f", "wav", "-i", tmp_name, "-ar", "32000", "-ac", "2", "-acodec", "pcm_s16le", wav_name,
     }) catch return null;
     const wav = out_dir.readFileAlloc(io, wav_name, allocator, .limited(32 * 1024 * 1024)) catch return null;
     defer allocator.free(wav);
