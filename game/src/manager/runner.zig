@@ -25,6 +25,7 @@ pub const JobRunner = struct {
     log_buf: [64 * 1024]u8 = undefined,
     log_len: usize = 0,
     generation: u64 = 0,
+    allow_modified: bool = false,
     worker: ?std.Thread = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, base_env: ?*const std.process.Environ.Map) JobRunner {
@@ -95,9 +96,10 @@ pub const JobRunner = struct {
         const Ctx = struct {
             runner: *JobRunner,
             argv: [][]u8,
+            allow_modified: bool,
         };
         const ctx = try self.gpa.create(Ctx);
-        ctx.* = .{ .runner = self, .argv = owned_argv };
+        ctx.* = .{ .runner = self, .argv = owned_argv, .allow_modified = self.allow_modified };
         self.worker = try std.Thread.spawn(.{}, struct {
             fn entry(c: *Ctx) void {
                 const r = c.runner;
@@ -106,7 +108,7 @@ pub const JobRunner = struct {
                     r.gpa.free(c.argv);
                     r.gpa.destroy(c);
                 }
-                var child_env = buildChildEnv(r.io, r.gpa, r.base_env) catch null;
+                var child_env = buildChildEnvWithOptions(r.io, r.gpa, r.base_env, c.allow_modified) catch null;
                 defer if (child_env) |*m| m.deinit();
                 const res = std.process.run(r.gpa, r.io, .{
                     .argv = c.argv,
@@ -163,8 +165,22 @@ pub fn buildChildEnv(
     allocator: std.mem.Allocator,
     base: ?*const std.process.Environ.Map,
 ) !std.process.Environ.Map {
+    return buildChildEnvWithOptions(io, allocator, base, false);
+}
+
+pub fn buildChildEnvWithOptions(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    base: ?*const std.process.Environ.Map,
+    allow_modified: bool,
+) !std.process.Environ.Map {
     var env = if (base) |b| try b.clone(allocator) else std.process.Environ.Map.init(allocator);
     errdefer env.deinit();
+    if (allow_modified) {
+        try env.put("OPENSUIKO_ALLOW_MODIFIED", "1");
+    } else {
+        _ = env.swapRemove("OPENSUIKO_ALLOW_MODIFIED");
+    }
     const sep = if (@import("builtin").os.tag == .windows) ";" else ":";
     const cur_path = env.get("PATH") orelse "";
     const exe_dir = std.process.executableDirPathAlloc(io, allocator) catch null;
@@ -262,6 +278,17 @@ test "buildChildEnv augments minimal macOS PATH with Homebrew prefixes" {
         try std.testing.expect(std.mem.indexOf(u8, path, "/opt/homebrew/bin") != null);
         try std.testing.expect(std.mem.indexOf(u8, path, "/usr/local/bin") != null);
     }
+    try std.testing.expectEqual(@as(?[]const u8, null), env.get("OPENSUIKO_ALLOW_MODIFIED"));
+
+    var mod_env = try buildChildEnvWithOptions(std.testing.io, std.testing.allocator, &base, true);
+    defer mod_env.deinit();
+    try std.testing.expectEqualStrings("1", mod_env.get("OPENSUIKO_ALLOW_MODIFIED").?);
+
+    // Explicitly disabling Mod Mode removes an inherited OPENSUIKO_ALLOW_MODIFIED variable.
+    try base.put("OPENSUIKO_ALLOW_MODIFIED", "1");
+    var strict_env = try buildChildEnvWithOptions(std.testing.io, std.testing.allocator, &base, false);
+    defer strict_env.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), strict_env.get("OPENSUIKO_ALLOW_MODIFIED"));
     try std.testing.expect(std.mem.indexOf(u8, path, "/usr/bin:/bin") != null);
 }
 
