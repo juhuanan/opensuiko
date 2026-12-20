@@ -460,7 +460,7 @@ pub fn prepareUniteScene(self: *State, leader: usize) !void {
     const trigger = if (spec.mode == .owner_clock) leader else boundary.participantsSlice()[spec.trigger_member];
     const packet = self.spell_scenes orelse return error.MissingUniteScene;
     var local = systems.Draws{ .prng = self.random };
-    var instance = try spell_scene.Instance.beginUnite(packet, packet.uniteIndexOf(spec.vfx) orelse return error.MissingUniteScene, layout.currentCamera(self.*), self.replay_draws orelse &local);
+    var instance = try spell_scene.Instance.beginUnite(packet, packet.uniteIndexOf(spec.vfx) orelse return error.MissingUniteScene, layout.currentCameraPtr(self), self.replay_draws orelse &local);
     if (spec.mode == .orbit) {
         const target = self.uniteReactionOriginQ12(self.active.?.target);
         for (0..3) |axis| instance.target[axis] = target[axis] >> 12;

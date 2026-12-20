@@ -29,7 +29,7 @@ const library_pages = [_]struct { title: []const u8, lines: [3][]const u8 }{
     .{ .title = "Returning", .lines = .{ "Use the Blinking Mirror outdoors on the world map.", "It brings the party back to headquarters.", "Talk to Viki to set out for another destination." } },
 };
 
-fn drawJukebox(menu: pause.State, context: *const ui.Context) void {
+fn drawJukebox(menu: *const pause.State, context: *const ui.Context) void {
     const catalogue = menu.region_bgm.?;
     context.window(24, 26, 464, 370);
     menuText(context, "Kasios's music player", 48, 48, 22, .gold);
@@ -44,7 +44,7 @@ fn drawJukebox(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Arrows: browse   Confirm: play or stop   Cancel: return", 48, 350, 14, .light_gray);
 }
 
-fn drawSoundTheme(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawSoundTheme(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     const Theme = field.game_state.event_runtime.SoundTheme;
     const story = game.progress.story.scenario orelse return;
     const names = [_][]const u8{ "Standard", "Chime", "Reed", "Pulse", "Pluck" };
@@ -64,7 +64,7 @@ fn drawSoundTheme(menu: pause.State, game: field.State, context: *const ui.Conte
     menuText(context, "Cancel: return", 66, 334, 14, .light_gray);
 }
 
-fn drawWindowAppearance(menu: pause.State, context: *const ui.Context) void {
+fn drawWindowAppearance(menu: *const pause.State, context: *const ui.Context) void {
     const names = [_][]const u8{ "Classic", "Rounded", "Double", "Corners", "Inset" };
     const colors = [_][]const u8{ "Blue", "Slate", "Forest", "Teal", "Plum", "Burgundy", "Bronze", "Graphite" };
     const appearance = context.appearance;
@@ -77,7 +77,7 @@ fn drawWindowAppearance(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Cancel: return", 48, 351, 14, .light_gray);
 }
 
-fn drawLibrary(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawLibrary(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     context.window(24, 22, 464, 378);
     if (menu.phase == .library_reading) {
         const page = library_pages[menu.slot];
@@ -102,7 +102,7 @@ fn drawLibrary(menu: pause.State, game: field.State, context: *const ui.Context)
     menuText(context, "Up/Down: choose   Confirm: read   Cancel: return", 48, 351, 14, .light_gray);
 }
 
-fn drawTablet(view: *const pause.tablet.View, game: field.State, context: *const ui.Context) void {
+fn drawTablet(view: *const pause.tablet.View, game: *const field.State, context: *const ui.Context) void {
     const page = pause.tablet.source.page(view.cursor).?;
     const hero_name = for (game.progress.party.items()) |member| {
         if (std.mem.eql(u8, member.id, "hero")) break member.name;
@@ -132,7 +132,7 @@ fn stackName(context: *const ui.Context, item: field.items.Stack) []const u8 {
     return context.label(.item, if (item.identified) @tagName(item.id) else fallback, fallback);
 }
 
-fn drawPauseBackdrop(menu: pause.State, game: field.State, room: field.Room, context: *const ui.Context) void {
+fn drawPauseBackdrop(menu: *const pause.State, game: *const field.State, room: field.Room, context: *const ui.Context) void {
     frame(context, layout.top);
     menuText(context, "Suikoden", 22, 17, 18, .ray_white);
     context.numberText("{d} bits", .{game.progress.money}, 366, 18, 16, .ray_white);
@@ -168,7 +168,7 @@ fn drawPauseBackdrop(menu: pause.State, game: field.State, room: field.Room, con
     menuText(context, "Up/Down: choose    Z/Enter: select    X/Esc: back", 16, 407, 12, .light_gray);
 }
 
-fn drawBathhouse(menu: pause.State, context: *const ui.Context) void {
+fn drawBathhouse(menu: *const pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Bathhouse", 174, 65, 22, .gold);
     if (menu.phase == .bathhouse) {
@@ -180,7 +180,7 @@ fn drawBathhouse(menu: pause.State, context: *const ui.Context) void {
     }
 }
 
-fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawAppraisal(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Appraisal", 174, 65, 22, .gold);
     if (menu.is_s2) {
@@ -224,7 +224,7 @@ fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Contex
     }
 }
 
-fn drawStorage(menu: pause.State, context: *const ui.Context) void {
+fn drawStorage(menu: *const pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Storage", 174, 65, 22, .gold);
     const rows = context.menuList(174, 130, 48, 20);
@@ -235,7 +235,7 @@ fn drawStorage(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Supplies withdraw at full uses.", 174, 330, 15, .light_gray);
 }
 
-fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawStorageItems(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, if (menu.storage_withdraw) "Withdraw" else "Deposit", 174, 65, 22, .gold);
     const rows = context.menuList(168, 142, 23, 14);
@@ -280,7 +280,7 @@ fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Con
     }
 }
 
-fn drawSaveSlots(menu: pause.State, context: *const ui.Context) void {
+fn drawSaveSlots(menu: *const pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, if (menu.phase == .save_slots) "Save slot" else "Load slot", 174, 64, 21, .gold);
     for (menu.summaries, 0..) |entry, i| {
@@ -300,7 +300,7 @@ fn drawSaveSlots(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Choose a slot. X/Esc: return", 174, 361, 14, .light_gray);
 }
 
-fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
+fn drawNameSave(menu: *const pause.State, context: *const ui.Context) void {
     context.window(64, 112, 384, 190);
     menuText(context, "Name this save", 82, 130, 22, .gold);
     context.text(menu.save_label.text(), 82, 174, 17, .ray_white);
@@ -308,7 +308,7 @@ fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Enter/Confirm: continue   Esc/Cancel: return", 82, 258, 14, .light_gray);
 }
 
-fn drawSetup(menu: pause.State, context: *const ui.Context) void {
+fn drawSetup(menu: *const pause.State, context: *const ui.Context) void {
     frame(context, layout.detail);
     menuText(context, "Setup", 174, 56, 19, .gold);
     const base_names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync", "Aspect", "Scaling", "Refresh", "Shader", "Controls" };
@@ -351,7 +351,7 @@ fn drawSetup(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Changes save separately from your journey.", 170, 355, 12, .light_gray);
 }
 
-fn drawFormation(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawFormation(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     frame(context, layout.list);
     menuText(context, "Formation", 174, 64, 22, .gold);
@@ -367,7 +367,7 @@ fn drawFormation(menu: pause.State, game: field.State, context: *const ui.Contex
     menuText(context, "Up/Down: position   Enter: select", 174, 318, 14, .light_gray);
 }
 
-fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawEquipment(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     const rules = combat.content.systems.?;
     frame(context, layout.detail_344);
@@ -456,7 +456,7 @@ fn formatMemberRunes(combat: anytype, member: usize, context: *const ui.Context,
     return context.label(.menu, "None", "None");
 }
 
-fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawRune(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     frame(context, layout.detail_344);
     context.numberText("{s}: {s}", .{ context.label(.menu, "Rune", "Rune"), context.memberName(combat.progress.party.at(menu.member)) }, 174, 64, 20, .gold);
@@ -488,7 +488,7 @@ fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) vo
     }
 }
 
-fn drawStrength(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawStrength(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     const member = game.progress.party.at(@min(menu.member, game.progress.party.len - 1)).*;
     frame(context, layout.item_panel);
     menuText(context, "Strength", 178, 64, 18, .ray_white);
@@ -529,7 +529,7 @@ fn drawStrength(menu: pause.State, game: field.State, context: *const ui.Context
     menuText(context, if (menu.combat != null) "Up/Down: details  Left/Right: member" else "Left/Right: member    X: back", 178, 355, 12, .light_gray);
 }
 
-fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawRuneService(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     frame(context, layout.wide);
     menuText(context, if (menu.rune_from_menu) "Rune management" else "Rune master", 48, 72, 22, .gold);
@@ -577,7 +577,7 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
     }
 }
 
-fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
+fn drawBlacksmith(menu: *const pause.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     const level = combat.characterAt(menu.member).weapon_level;
     frame(context, layout.wide);
@@ -593,7 +593,7 @@ fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
     if (menu.phase == .blacksmith) menuText(context, "Left/Right: member   Z: sharpen   X: leave", 48, 330, 14, .light_gray);
 }
 
-fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) void {
+fn drawShop(menu: *const pause.State, game: *const field.State, context: *const ui.Context) void {
     frame(context, layout.full);
     if (menu.s2_shop_len > 0) {
         menuText(context, menu.s2_shop_title, 24, 64, 22, .gold);
@@ -666,7 +666,7 @@ fn drawSharedItems(shared_items: []const ?[]const u8, context: *const ui.Context
     menuText(context, "Left/Right  Switch inventory", 174, 351, 14, .light_gray);
 }
 
-fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]const u8, context: *const ui.Context) void {
+fn drawItems(menu: *const pause.State, game: *const field.State, shared_items: []const ?[]const u8, context: *const ui.Context) void {
     frame(context, layout.detail_344);
     if (menu.is_s2 or (menu.s2_shop_len > 0 and (menu.phase == .sell_items or menu.phase == .confirm_sell))) {
         const bag = menu.s2BagItems();
@@ -772,7 +772,7 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
     }
 }
 
-fn drawConfirmNewGame(menu: pause.State, context: *const ui.Context) void {
+fn drawConfirmNewGame(menu: *const pause.State, context: *const ui.Context) void {
     frame(context, layout.new_game);
     menuText(context, "Start a New Game?", 96, 146, 18, .gold);
     menuText(context, "Route, story, roster, inventory and money reset.", 96, 178, 14, .light_gray);
@@ -781,7 +781,7 @@ fn drawConfirmNewGame(menu: pause.State, context: *const ui.Context) void {
     context.numberText("{s}{s}", .{ if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 110, 271, 18, .ray_white);
 }
 
-fn drawConfirmSaveLoad(menu: pause.State, context: *const ui.Context) void {
+fn drawConfirmSaveLoad(menu: *const pause.State, context: *const ui.Context) void {
     frame(context, layout.confirm);
     context.numberText("{s} progress {s} Slot {d}?", .{ if (menu.phase == .confirm_save) "Save" else "Load", if (menu.phase == .confirm_save) "to" else "from", if (menu.combat != null or menu.opening_context) menu.save_slot + 1 else 1 }, 96, 154, 17, .ray_white);
     menuText(context, if (menu.phase == .confirm_save) "The existing save will be replaced." else "Unsaved progress will be replaced.", 96, 187, 14, .light_gray);
@@ -789,13 +789,13 @@ fn drawConfirmSaveLoad(menu: pause.State, context: *const ui.Context) void {
     context.numberText("{s}{s}", .{ if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 110, 261, 18, .ray_white);
 }
 
-fn drawNotice(menu: pause.State, context: *const ui.Context) void {
+fn drawNotice(menu: *const pause.State, context: *const ui.Context) void {
     context.window(56, 150, 400, 130);
     context.text(menu.message, 74, 174, 17, .ray_white);
     menuText(context, "Z/Enter: continue", 74, 249, 12, .light_gray);
 }
 
-pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items: []const ?[]const u8, context: *const ui.Context) void {
+pub fn draw(menu: *const pause.State, game: *const field.State, room: field.Room, shared_items: []const ?[]const u8, context: *const ui.Context) void {
     rl.clearBackground(.{ .r = 3, .g = 8, .b = 34, .a = 255 });
     if (menu.phase == .jukebox) return drawJukebox(menu, context);
     if (menu.phase == .sound_theme) return drawSoundTheme(menu, game, context);

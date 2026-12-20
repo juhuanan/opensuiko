@@ -637,7 +637,7 @@ fn impactEntry(packet: *const spell_scene.Packet, animation: u8, elapsed: u32) ?
 }
 fn appendImpact(self: *const State, result: *spell_scene.Frame, id: u16, position: [3]i32, center: [2]i8) void {
     const packet = self.spell_scenes.?;
-    const point = layout.worldPoint(self.*, Position.fromQ12Floor(position));
+    const point = layout.worldPointPtr(self, Position.fromQ12Floor(position));
     const scale = @import("battle_camera").scaleBlock(layout.currentCameraPtr(self));
     const entry = packet.entries[id];
     const x = point.x / 2 + @as(f32, @floatFromInt(@as(i32, center[0]) + entry.dx)) * scale;

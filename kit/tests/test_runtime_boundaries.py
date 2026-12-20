@@ -16,8 +16,8 @@ RAYLIB_FILES = frozenset("""
     platform/completed_canvas.zig
     platform/controller_platform.zig dice/dice_view.zig field/field_view.zig platform/item_overload_view.zig
     journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
-    journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_frame/s2_views.zig journey/journey_main.zig
-    manager/gui.zig manager/manager_main.zig manager/playground_view.zig manager/tabs.zig
+    journey/journey_frame/render.zig journey/journey_frame/render_modes.zig journey/journey_frame/resources.zig journey/journey_frame/s2_views.zig journey/journey_main.zig
+    manager/gui.zig manager/manager_main.zig manager/playground_view.zig manager/rip_tab.zig manager/tabs.zig
     platform/menu_view.zig platform/movie_player.zig platform/party_view.zig platform_views.zig platform/post_shader.zig platform/raylib_app.zig platform/settings_platform.zig
     platform/side_game_view.zig platform/title_view.zig platform/ui.zig war/war_audio_platform.zig
     war/war_mode.zig war/war_view_platform.zig

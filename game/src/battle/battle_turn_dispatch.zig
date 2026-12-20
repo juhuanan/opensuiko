@@ -114,7 +114,7 @@ pub fn startSpellAction(self: *State, actor: usize, cast: anytype) ActionStart {
             return .rejected;
         };
         if (self.replay_draws == null) self.random = local.prng.?;
-        const target_pose = layout.actorLayout(self.*, target).sprite;
+        const target_pose = layout.actorLayoutPtr(self, target).sprite;
         // shortcut: composed-pose centering; qualify multi-piece targets before promoting their previews.
         instance.target_center = .{ @divTrunc(target_pose.rect.w, 2) - target_pose.anchor_x, @divTrunc(target_pose.rect.h, 2) - target_pose.anchor_y };
         instance.target_idle_center = instance.target_center;
@@ -143,7 +143,7 @@ pub fn startSpellAction(self: *State, actor: usize, cast: anytype) ActionStart {
                     }
                 }
                 const position = layout.worldPosition(self, recipient);
-                const pose = layout.actorLayout(self.*, recipient).sprite;
+                const pose = layout.actorLayoutPtr(self, recipient).sprite;
                 var center = [2]i32{ @divTrunc(pose.rect.w, 2) - pose.anchor_x, @divTrunc(pose.rect.h, 2) - pose.anchor_y };
                 const id = if (recipient < self.partyCount()) self.progress.party.at(recipient).id else self.enemy(recipient - self.partyCount()).id;
                 for (packet.hurt_poses) |art| if (std.mem.eql(u8, art.id, id)) {

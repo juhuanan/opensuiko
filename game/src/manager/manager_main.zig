@@ -16,6 +16,8 @@ const raylib_app = @import("raylib_app");
 const rl = @import("raylib");
 const runner = @import("manager_runner");
 const shader_plugins = @import("shader_plugins");
+const rip_tab = @import("rip_tab.zig");
+const smoke = @import("smoke.zig");
 const tabs_ui = @import("tabs.zig");
 
 const Tab = manager_state.Tab;
@@ -192,7 +194,7 @@ const App = struct {
         self.status_banner_len = n;
     }
 
-    fn rescanLibrary(self: *App) !void {
+    pub fn rescanLibrary(self: *App) !void {
         if (self.lib) |*old| old.deinit();
         self.lib = try library.scanLibrary(self.io, self.gpa, self.lib_root);
         if (self.lib) |l| {
@@ -227,7 +229,7 @@ const App = struct {
         self.cached_scenery_path = null;
     }
 
-    fn openPackage(self: *App, abs_path: []const u8, label: []const u8) !void {
+    pub fn openPackage(self: *App, abs_path: []const u8, label: []const u8) !void {
         self.unloadAudio();
         self.unloadPreviewTex();
         self.unloadMapTextures();
@@ -279,7 +281,7 @@ const App = struct {
         self.setStatus(msg);
     }
 
-    fn scanDrives(self: *App) void {
+    pub fn scanDrives(self: *App) void {
         const found = library.scanMountedSources(self.io, self.gpa) catch {
             self.setStatus("Could not scan mounted drives.");
             return;
@@ -297,7 +299,7 @@ const App = struct {
         self.startDetect();
     }
 
-    fn browseSource(self: *App) void {
+    pub fn browseSource(self: *App) void {
         const os_tag = @import("builtin").os.tag;
         const argv: []const []const u8 = switch (os_tag) {
             .macos => &.{ "osascript", "-e", "POSIX path of (choose file with prompt \"Select a Suikoden disc image (.bin / .iso)\")" },
@@ -326,7 +328,7 @@ const App = struct {
         self.startDetect();
     }
 
-    fn startDetect(self: *App) void {
+    pub fn startDetect(self: *App) void {
         const src = std.mem.trim(u8, self.src_field.slice(), " \t\r\n");
         if (src.len == 0) {
             self.setStatus("Enter or drop a disc/folder path first.");
@@ -344,7 +346,7 @@ const App = struct {
         _ = self.job.startOwnedArgv("Detecting source...", argv, true) catch {};
     }
 
-    fn startInstall(self: *App) void {
+    pub fn startInstall(self: *App) void {
         const src = std.mem.trim(u8, self.src_field.slice(), " \t\r\n");
         const out_name = std.mem.trim(u8, self.out_field.slice(), " \t\r\n");
         if (src.len == 0 or out_name.len == 0) {
@@ -411,7 +413,7 @@ const App = struct {
         self.setStatus("Opened custom shaders folder (drop shader.zon + .fs packs here; F8/F9 in-game).");
     }
 
-    fn chooseLibraryFolder(self: *App) void {
+    pub fn chooseLibraryFolder(self: *App) void {
         const os_tag = @import("builtin").os.tag;
         const argv: []const []const u8 = switch (os_tag) {
             .macos => &.{ "osascript", "-e", "POSIX path of (choose folder with prompt \"Choose OpenSuiko Library Folder\")" },
@@ -744,7 +746,7 @@ const App = struct {
         // Main workspace bounds
         const body = gui.Rect{ .x = 8, .y = 54, .w = w - 16, .h = h - 84 };
         switch (self.tab) {
-            .rip_manage => self.drawRipManageTab(body),
+            .rip_manage => rip_tab.draw(self, body),
             .maps => tabs_ui.drawMapsTab(self, body),
             .sprites => tabs_ui.drawSpritesTab(self, body),
             .audio_text => tabs_ui.drawAudioTextTab(self, body),
@@ -755,230 +757,12 @@ const App = struct {
         gui.panel(.{ .x = 0, .y = h - 24, .w = w, .h = 24 }, gui.panel_bg);
         gui.drawTextSlice(self.status_banner[0..self.status_banner_len], 10, h - 19, 13, .light_gray);
     }
-
-    fn drawRipManageTab(self: *App, area: gui.Rect) void {
-        const left_w: i32 = 340;
-        const left = gui.Rect{ .x = area.x, .y = area.y, .w = left_w, .h = area.h };
-        const right = gui.Rect{ .x = area.x + left_w + 8, .y = area.y, .w = area.w - left_w - 8, .h = area.h };
-
-        // Left: Package Library
-        gui.panel(left, gui.panel_bg);
-        gui.drawTextSlice("Installed Library", left.x + 10, left.y + 10, 16, gui.accent_col);
-        if (gui.button(.{ .x = left.x + left_w - 178, .y = left.y + 6, .w = 78, .h = 26 }, "Folder...", true)) {
-            self.chooseLibraryFolder();
-        }
-        if (gui.button(.{ .x = left.x + left_w - 94, .y = left.y + 6, .w = 84, .h = 26 }, "Refresh", true)) {
-            self.rescanLibrary() catch {};
-        }
-        gui.drawTextSlice(self.lib_root, left.x + 10, left.y + 34, 12, .light_gray);
-
-        const row_h: i32 = 44;
-        const list_top = left.y + 54;
-        const vis_rows: usize = @intCast(@max(@as(i32, 1), @divTrunc(left.h - 64, row_h)));
-        if (self.lib) |lib| {
-            const mp = rl.getMousePosition();
-            if (left.contains(mp.x, mp.y)) {
-                const wheel = rl.getMouseWheelMove();
-                if (wheel != 0) self.lib_scroll -= @intFromFloat(wheel * 2.0);
-            }
-            gui.clampScroll(&self.lib_scroll, vis_rows, lib.entries.len);
-            const start: usize = @intCast(self.lib_scroll);
-            const end = @min(lib.entries.len, start + vis_rows);
-            for (lib.entries[start..end], start..) |entry, idx| {
-                const ry = list_top + @as(i32, @intCast(idx - start)) * row_h;
-                const r = gui.Rect{ .x = left.x + 8, .y = ry, .w = left_w - 16, .h = row_h - 4 };
-                const active = self.lib_selected == idx;
-                gui.panel(r, if (active) gui.btn_active else gui.panel_alt);
-                gui.drawTextSlice(entry.name, r.x + 8, r.y + 5, 14, if (active) gui.accent_col else .ray_white);
-                gui.fmtDraw("{s} | {s} | {s}", .{ entry.kind.label(), entry.release, entry.disc_id }, r.x + 8, r.y + 23, 11, .light_gray);
-                if (gui.button(.{ .x = r.x + r.w - 60, .y = r.y + 8, .w = 52, .h = 24 }, "Open", true)) {
-                    self.lib_selected = idx;
-                    self.openPackage(entry.path, entry.name) catch self.setStatus("Failed to open package.");
-                } else if (r.contains(mp.x, mp.y) and rl.isMouseButtonPressed(.left)) {
-                    self.lib_selected = idx;
-                }
-            }
-            if (lib.entries.len == 0) {
-                gui.drawTextSlice("No packages found in scratch root.", left.x + 12, list_top + 12, 13, .gray);
-            }
-        }
-
-        // Right top: Source Ripper & Compiler
-        const top_h: i32 = 270;
-        const form = gui.Rect{ .x = right.x, .y = right.y, .w = right.w, .h = top_h };
-        gui.panel(form, gui.panel_bg);
-        gui.drawTextSlice("Disc / Folder Auto-Detector & Asset Ripper (Drag & Drop supported)", form.x + 12, form.y + 10, 16, gui.accent_col);
-
-        if (gui.textBox(.{ .x = form.x + 12, .y = form.y + 52, .w = form.w - 322, .h = 28 }, "Source Disc Image (.bin / .iso) or PC Directory", &self.src_field, self.focused_input == .src)) {
-            self.focused_input = .src;
-        }
-        if (gui.button(.{ .x = form.x + form.w - 302, .y = form.y + 52, .w = 96, .h = 28 }, "Scan Drives", self.last_job_status != .running)) {
-            self.scanDrives();
-        }
-        if (gui.button(.{ .x = form.x + form.w - 200, .y = form.y + 52, .w = 84, .h = 28 }, "Browse...", self.last_job_status != .running)) {
-            self.browseSource();
-        }
-        if (gui.button(.{ .x = form.x + form.w - 110, .y = form.y + 52, .w = 98, .h = 28 }, "Detect", self.last_job_status != .running)) {
-            self.startDetect();
-        }
-
-        // Detection pill
-        if (self.detected) |d| {
-            gui.panel(.{ .x = form.x + 12, .y = form.y + 88, .w = form.w - 24, .h = 30 }, gui.panel_alt);
-            gui.fmtDraw("Detected: {s} | Platform: {s} | Release: {s} | Disc: {s}", .{ d.kind, d.platform, d.release, d.disc_id }, form.x + 20, form.y + 96, 13, gui.green_badge);
-        } else {
-            gui.panel(.{ .x = form.x + 12, .y = form.y + 88, .w = form.w - 24, .h = 30 }, gui.panel_alt);
-            gui.drawTextSlice("No source detected yet. Drop a file/folder anywhere on this window.", form.x + 20, form.y + 96, 13, .light_gray);
-        }
-
-        if (gui.textBox(.{ .x = form.x + 12, .y = form.y + 144, .w = 280, .h = 28 }, "Output Folder Name (under library root)", &self.out_field, self.focused_input == .out)) {
-            self.focused_input = .out;
-        }
-
-        // Scope buttons
-        gui.drawTextSlice("Export Scope:", form.x + 312, form.y + 126, 13, .light_gray);
-        const scopes = [_][]const u8{ "Opening", "Chapter 1", "Full Game", "Custom" };
-        for (scopes, 0..) |slbl, si| {
-            const bx = form.x + 312 + @as(i32, @intCast(si)) * 96;
-            if (gui.toggleButton(.{ .x = bx, .y = form.y + 144, .w = 90, .h = 28 }, slbl, self.scope_idx == si)) {
-                self.scope_idx = si;
-            }
-        }
-        if (self.scope_idx == 3) {
-            if (gui.textBox(.{ .x = form.x + 704, .y = form.y + 144, .w = @max(120, form.w - 716), .h = 28 }, "Custom Area IDs", &self.scope_custom_field, self.focused_input == .custom_scope)) {
-                self.focused_input = .custom_scope;
-            }
-        }
-
-        // Options & Rip trigger
-        _ = gui.checkbox(form.x + 12, form.y + 188, 250, "Include Opening & Cutscene Movies", &self.opening_movie);
-        if (gui.toggleButton(.{ .x = form.x + 200, .y = form.y + 186, .w = 180, .h = 26 }, if (self.psp_game_s1) "PSP Game: Suikoden I" else "PSP Game: Suikoden II", self.psp_game_s1)) {
-            self.psp_game_s1 = !self.psp_game_s1;
-        }
-        const can_rip = self.last_job_status != .running;
-        if (gui.button(.{ .x = form.x + 12, .y = form.y + 224, .w = 220, .h = 34 }, if (can_rip) "Rip & Compile Package" else "Running Job...", can_rip)) {
-            self.startInstall();
-        }
-        gui.fmtDraw("Status: {s}", .{@tagName(self.last_job_status)}, form.x + 250, form.y + 234, 14, switch (self.last_job_status) {
-            .idle => .light_gray,
-            .running => gui.accent_col,
-            .succeeded => gui.green_badge,
-            .failed => gui.red_badge,
-        });
-
-        // Right bottom: Live job log
-        const log_r = gui.Rect{ .x = right.x, .y = right.y + top_h + 8, .w = right.w, .h = right.h - top_h - 8 };
-        gui.panel(log_r, .{ .r = 12, .g = 15, .b = 22, .a = 255 });
-        gui.drawTextSlice("Compiler / Validation Output Log", log_r.x + 10, log_r.y + 8, 14, gui.accent_col);
-        if (self.cached_job_snap) |snap| {
-            var line_y = log_r.y + 32;
-            var it = std.mem.splitScalar(u8, snap.output, '\n');
-            while (it.next()) |line| {
-                if (line_y + 16 >= log_r.y + log_r.h) break;
-                if (line.len > 0) gui.drawTextSlice(line, log_r.x + 12, line_y, 12, .ray_white);
-                line_y += 15;
-            }
-        }
-    }
 };
-
-fn runSmoke(init: std.process.Init, maybe_pkg_dir: ?[]const u8) !void {
-    const gpa = init.gpa;
-    const io = init.io;
-    const root = try library.defaultLibraryRoot(io, gpa, init.environ_map);
-    defer gpa.free(root);
-
-    var lib = try library.scanLibrary(io, gpa, root);
-    defer lib.deinit();
-
-    const pkg_dir: []const u8 = maybe_pkg_dir orelse if (lib.entries.len > 0) lib.entries[0].path else {
-        std.debug.print("SMOKE OK: library_root={s} packages=0\n", .{root});
-        return;
-    };
-
-    const info = try library.inspectPackageDir(io, init.arena.allocator(), pkg_dir, std.fs.path.basename(pkg_dir));
-    var battle_cnt: usize = 0;
-    var duel_cnt: usize = 0;
-    var war_cnt: usize = 0;
-    var rooms_cnt: usize = 0;
-    var pg_ok = false;
-
-    if (playground.Playground.init(init, pkg_dir)) |pg| {
-        defer pg.deinit();
-        pg_ok = true;
-        rooms_cnt = pg.boot.bundle.package.rooms.len;
-        battle_cnt = pg.scenarioCount(.party_battle);
-        duel_cnt = pg.scenarioCount(.duel);
-        war_cnt = pg.scenarioCount(.war);
-
-        var idx = try manager_state.AssetIndex.scan(io, gpa, pkg_dir, &pg.boot);
-        defer idx.deinit();
-
-        if (battle_cnt > 0) {
-            pg.active_mode = .party_battle;
-            pg.selected_index = 0;
-            try pg.launchSelected();
-            try pg.tickStep(2, .{}, .{});
-        }
-        if (duel_cnt > 0) {
-            pg.active_mode = .duel;
-            pg.selected_index = 0;
-            try pg.launchSelected();
-            try pg.duelCommand(.attack);
-            try pg.tickStep(2, .{}, .{});
-        }
-        if (war_cnt > 0) {
-            pg.active_mode = .war;
-            pg.selected_index = 0;
-            try pg.launchSelected();
-            pg.warCommand(0);
-            try pg.tickStep(2, .{}, .{});
-        }
-
-        std.debug.print(
-            "SMOKE OK: pkg={s} kind={s} rooms={d} png={d} raw={d} field_clips={d} battle_clips={d} portraits={d} wav={d} dialogues={d} playground=(battles={d},duels={d},wars={d})\n",
-            .{
-                pkg_dir,
-                if (info) |i| @tagName(i.kind) else "unknown",
-                rooms_cnt,
-                idx.sheets.len,
-                idx.raw_textures.len,
-                idx.field_clips.len,
-                idx.battle_clips.len,
-                idx.portraits.len,
-                idx.audio_tracks.len,
-                idx.dialogues.len,
-                battle_cnt,
-                duel_cnt,
-                war_cnt,
-            },
-        );
-    } else |_| {
-        var idx = try manager_state.AssetIndex.scan(io, gpa, pkg_dir, null);
-        defer idx.deinit();
-        if (idx.raw_textures.len > 0) {
-            const raw = try std.Io.Dir.cwd().readFileAlloc(io, idx.raw_textures[0].abs_path, gpa, .limited(8 * 1024 * 1024));
-            defer gpa.free(raw);
-            var dec = try bgr555.decodeRgba(gpa, raw, null, idx.raw_textures[0].is_psx15_logo);
-            defer dec.deinit(gpa);
-        }
-        std.debug.print(
-            "SMOKE OK (bundle-only): pkg={s} kind={s} png={d} raw={d} wav={d}\n",
-            .{
-                pkg_dir,
-                if (info) |i| @tagName(i.kind) else "unknown",
-                idx.sheets.len,
-                idx.raw_textures.len,
-                idx.audio_tracks.len,
-            },
-        );
-    }
-}
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--smoke")) {
-        try runSmoke(init, if (args.len >= 3) args[2] else null);
+        try smoke.run(init, if (args.len >= 3) args[2] else null);
         return;
     }
 

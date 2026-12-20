@@ -169,9 +169,9 @@ fn drawScene(context: *const ui.Context, state: *const battle.State, atlas: rl.T
     if (minimum_depth == null) drawSpellVfx(state, data);
 }
 // Actor/background pass only; shares draw(context, ) camera and sampling, excludes placeholder VFX.
-pub fn pixels(allocator: std.mem.Allocator, state: battle.State, atlas: []const rl.Color, floor: []const rl.Color) ![]rl.Color {
+pub fn pixels(allocator: std.mem.Allocator, state: *const battle.State, atlas: []const rl.Color, floor: []const rl.Color) ![]rl.Color {
     for (0..state.partyCount() + state.enemyCount()) |index| if (state.spellReaction(index)) |reaction| if (reaction.entry != null) return error.SpellReactionAtlasRequired;
-    const data = battle.layout.sceneArt(state);
+    const data = battle.layout.sceneArtPtr(state);
     if (atlas.len != @as(usize, @intCast(data.atlas_width * data.atlas_height)) or floor.len != 320 * 240) return error.InvalidWorldBattleArt;
     const out = try allocator.alloc(rl.Color, 640 * 336);
     errdefer allocator.free(out);
@@ -179,7 +179,7 @@ pub fn pixels(allocator: std.mem.Allocator, state: battle.State, atlas: []const 
     for (38..336) |y| for (0..640) |x| {
         out[y * 640 + x] = floor[(36 + y / 2) * 320 + x / 2];
     };
-    const list = art.compose(data, state);
+    const list = art.composePtr(data, state);
     for (list.shadows) |shadow| {
         if (shadow.radius_x <= 0 or shadow.radius_y <= 0) continue;
         const cx: @TypeOf(shadow.point.x) = @floatFromInt(@as(i32, @intFromFloat(shadow.point.x)));
