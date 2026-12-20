@@ -79,38 +79,25 @@ const Mock = struct {
     damage: u32 = 0,
     impact_update: u16 = 0,
 
-    fn host(self: *Mock) adapter.Host {
-        return .{
-            .context = self,
-            .target_alive = alive,
-            .target_down = down,
-            .first_available_target = firstTarget,
-            .draw_impact_damage = drawDamage,
-        };
+    fn host(self: *Mock) *Mock {
+        return self;
     }
 
-    fn alive(context: *anyopaque, target: u32) bool {
-        const self: *Mock = @ptrCast(@alignCast(context));
+    pub fn targetAlive(self: *Mock, target: u32) bool {
         if (target >= self.hp.len) return false;
         return !self.dead[target] and self.hp[target] > 0;
     }
 
-    fn down(context: *anyopaque, target: u32) bool {
-        const self: *Mock = @ptrCast(@alignCast(context));
+    pub fn targetDown(self: *Mock, target: u32) bool {
         if (target >= self.hp.len) return true;
         return self.dead[target] or self.hp[target] == 0;
     }
 
-    fn firstTarget(context: *anyopaque, owner: usize) ?u32 {
-        _ = owner;
-        const self: *Mock = @ptrCast(@alignCast(context));
+    pub fn firstAvailableTarget(self: *Mock, _: usize) ?u32 {
         return self.first_target;
     }
 
-    fn drawDamage(context: *anyopaque, owner: usize, target: u32) anyerror!u32 {
-        _ = owner;
-        _ = target;
-        const self: *Mock = @ptrCast(@alignCast(context));
+    pub fn drawImpactDamage(self: *Mock, _: usize, _: u32) anyerror!u32 {
         if (self.fail_draw_at) |at| {
             if (self.draw_attempts == at) {
                 self.draw_attempts += 1;
@@ -151,7 +138,7 @@ fn familyAdmitted(content: *const packet.Content, family: packet.Family) usize {
 }
 
 /// Run active actions to completion or `limit` updates, recording every dispatch.
-fn run(set: *adapter.Set, content: *const packet.Content, host: adapter.Host, trace: *Trace, limit: usize) !usize {
+fn run(set: *adapter.Set, content: *const packet.Content, host: anytype, trace: *Trace, limit: usize) !usize {
     var updates: usize = 0;
     while (updates < limit) : (updates += 1) {
         var active = false;

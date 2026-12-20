@@ -84,14 +84,6 @@ pub const Effect = struct {
     amount: u32 = 0,
 };
 
-pub const Host = struct {
-    context: *anyopaque,
-    target_alive: *const fn (context: *anyopaque, target: u32) bool,
-    target_down: *const fn (context: *anyopaque, target: u32) bool,
-    first_available_target: *const fn (context: *anyopaque, owner: usize) ?u32,
-    draw_impact_damage: *const fn (context: *anyopaque, owner: usize, target: u32) anyerror!u32,
-};
-
 pub const Scheduled = struct {
     update: u16,
     phase: actions.Phase,
@@ -314,7 +306,7 @@ pub const Set = struct {
     /// target is refused without changing any live state.  A dead preferred
     /// target is retargeted by the caller's `first_available_target` policy; if
     /// that returns null the action is refused (KO / no target).
-    pub fn begin(self: *Set, content: *const actions.Content, host: Host, command: Command) !void {
+    pub fn begin(self: *Set, content: *const actions.Content, host: anytype, command: Command) !void {
         if (command.owner >= max_actions) return error.InvalidOwner;
         if (self.actions[command.owner] != null) return error.OwnerBusy;
         const record_index = try actions.lookup(content.*, command.id);
@@ -325,7 +317,7 @@ pub const Set = struct {
     /// id; this entry point exists for hand-authored clock/operand cases and for
     /// consumers that already hold the record index.  Admission and target
     /// policy are identical.
-    pub fn beginRecord(self: *Set, host: Host, command: Command, record_index: usize, record: actions.Record) !void {
+    pub fn beginRecord(self: *Set, host: anytype, command: Command, record_index: usize, record: actions.Record) !void {
         if (command.owner >= max_actions) return error.InvalidOwner;
         if (self.actions[command.owner] != null) return error.OwnerBusy;
         if (!command.eligible or !command.awake or command.unbalanced) return error.CommandNotEligible;
@@ -333,15 +325,15 @@ pub const Set = struct {
         try admit(record);
         var target: u32 = 0;
         if (command.target) |preferred| {
-            if (host.target_alive(host.context, preferred)) {
+            if (host.targetAlive(preferred)) {
                 target = preferred;
             } else {
-                target = host.first_available_target(host.context, command.owner) orelse return error.NoTarget;
-                if (!host.target_alive(host.context, target)) return error.NoTarget;
+                target = host.firstAvailableTarget(command.owner) orelse return error.NoTarget;
+                if (!host.targetAlive(target)) return error.NoTarget;
             }
         } else {
-            target = host.first_available_target(host.context, command.owner) orelse return error.NoTarget;
-            if (!host.target_alive(host.context, target)) return error.NoTarget;
+            target = host.firstAvailableTarget(command.owner) orelse return error.NoTarget;
+            if (!host.targetAlive(target)) return error.NoTarget;
         }
         var action = Action{ .owner = @intCast(command.owner), .record = @intCast(record_index), .target = target };
         try buildSchedule(record, &action);
@@ -388,7 +380,7 @@ pub const Set = struct {
 
     const Marker = struct { name: BoundaryName, tick: u16 };
 
-    fn processBoundaries(self: *Set, action: *Action, record: actions.Record, phase: actions.Phase, host: Host) !void {
+    fn processBoundaries(self: *Set, action: *Action, record: actions.Record, phase: actions.Phase, host: anytype) !void {
         const names = [_]BoundaryName{
             .impact,
             .auxiliary_contact,
@@ -425,19 +417,19 @@ pub const Set = struct {
                 .impact, .auxiliary_contact => {
                     if (action.impact_applied) continue;
                     action.impact_applied = true;
-                    if (!host.target_alive(host.context, action.target)) {
+                    if (!host.targetAlive(action.target)) {
                         action.target_down = true;
                         try self.effect(.{ .owner = action.owner, .target = action.target, .kind = .target_missing });
                         continue;
                     }
-                    const amount = try host.draw_impact_damage(host.context, action.owner, action.target);
+                    const amount = try host.drawImpactDamage(action.owner, action.target);
                     try self.effect(.{ .owner = action.owner, .target = action.target, .kind = .impact_damage, .amount = amount });
                     action.reaction_active = true;
                     try self.effect(.{ .owner = action.owner, .target = action.target, .kind = .target_reaction_start });
                 },
                 .target_reaction => {
                     action.reaction_active = false;
-                    if (host.target_down(host.context, action.target)) {
+                    if (host.targetDown(action.target)) {
                         action.target_down = true;
                         action.target_released = true;
                         try self.effect(.{ .owner = action.owner, .target = action.target, .kind = .target_down });
@@ -464,7 +456,7 @@ pub const Set = struct {
         }
     }
 
-    fn process(self: *Set, content: *const actions.Content, action: *Action, host: Host) !void {
+    fn process(self: *Set, content: *const actions.Content, action: *Action, host: anytype) !void {
         const record = content.records[action.record];
         var index: usize = action.cursor;
         for ([_]actions.Phase{ .coordinator, .actor, .presentation }) |phase| {
@@ -491,7 +483,7 @@ pub const Set = struct {
 
     /// Advance every active action by one update.  The whole update commits
     /// atomically; on error the set is unchanged and no draw is committed.
-    pub fn advance(self: *Set, content: *const actions.Content, host: Host) !Update {
+    pub fn advance(self: *Set, content: *const actions.Content, host: anytype) !Update {
         var working = self.actions;
         self.emission_count = 0;
         self.effect_count = 0;

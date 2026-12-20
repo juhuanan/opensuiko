@@ -30,7 +30,6 @@ pub const BlockReason = host.BlockReason;
 pub const Blocked = host.Blocked;
 pub const Receipt = host.Receipt;
 pub const Outcome = host.Outcome;
-pub const Engine = host.Engine;
 pub const Host = host.Host;
 pub const OpenResult = host.OpenResult;
 

@@ -195,8 +195,7 @@ test "successful shop purchase commits through the current engine" {
     var t: TestState = undefined;
     initState(&t, 1000);
     var host = opened(services_mod.open(p, caller.id, accessFor(caller), 3));
-    const engine = t.adapter.engine();
-    const result = host.buy(&engine, 0, 25);
+    const result = host.buy(t.adapter.engine(), 0, 25);
     try std.testing.expect(result == .ok);
     try std.testing.expectEqual(@as(u32, 900), t.state.progress.money);
     try std.testing.expectEqual(@as(usize, 1), t.state.progress.party.at(0).inventory.count());
@@ -214,8 +213,7 @@ test "insufficient funds and full bag leave money and bag untouched" {
     var poor: TestState = undefined;
     initState(&poor, 50);
     var poor_host = opened(services_mod.open(p, caller.id, accessFor(caller), 3));
-    const poor_engine = poor.adapter.engine();
-    const funds = poor_host.buy(&poor_engine, 0, 25);
+    const funds = poor_host.buy(poor.adapter.engine(), 0, 25);
     try std.testing.expect(funds == .failed and funds.failed.reason == .insufficient_funds);
     try std.testing.expectEqual(@as(u32, 50), poor.state.progress.money);
     try std.testing.expectEqual(@as(usize, 0), poor.state.progress.party.at(0).inventory.count());
@@ -228,8 +226,7 @@ test "insufficient funds and full bag leave money and bag untouched" {
         full.state.progress.party.at(0).inventory.slots[i] = .{ .id = .medicine, .uses = 6 };
     }
     var full_host = opened(services_mod.open(p, caller.id, accessFor(caller), 3));
-    const full_engine = full.adapter.engine();
-    const bag = full_host.buy(&full_engine, 0, 25);
+    const bag = full_host.buy(full.adapter.engine(), 0, 25);
     try std.testing.expect(bag == .failed and bag.failed.reason == .inventory_full);
     try std.testing.expectEqual(@as(u32, 1000), full.state.progress.money);
     try std.testing.expectEqual(@as(usize, 9), full.state.progress.party.at(0).inventory.count());
@@ -255,8 +252,7 @@ test "stock is caller-specific: an item sold by one shop is refused by another" 
         var t: TestState = undefined;
         initState(&t, 1000);
         var host = opened(services_mod.open(p, without_item.?.id, accessFor(without_item.?), 3));
-        const engine = t.adapter.engine();
-        const result = host.buy(&engine, 0, 72);
+        const result = host.buy(t.adapter.engine(), 0, 72);
         try std.testing.expect(result == .failed and result.failed.reason == .not_in_stock);
         try std.testing.expectEqual(@as(u32, 1000), t.state.progress.money);
     }
@@ -270,8 +266,7 @@ test "replay re-runs caller access and refuses a moved revision or a closed call
     var t: TestState = undefined;
     initState(&t, 1000);
     var host = opened(services_mod.open(p, caller.id, accessFor(caller), 5));
-    const engine = t.adapter.engine();
-    _ = host.buy(&engine, 0, 25);
+    _ = host.buy(t.adapter.engine(), 0, 25);
     const receipt = host.receipt;
 
     const again = opened(services_mod.replay(p, caller.id, accessFor(caller), 5, receipt));
@@ -295,8 +290,7 @@ test "appraisal funds failure preserves the unidentified slot; success reveals i
     initState(&poor, 400);
     poor.state.progress.party.at(0).inventory.slots[0] = .{ .id = .failure_urn, .uses = 0, .identified = false };
     var poor_host = opened(services_mod.open(p, caller.id, accessFor(caller), 3));
-    var poor_engine = poor.adapter.engine();
-    const refused = poor_host.appraise(&poor_engine, 0, 0);
+    const refused = poor_host.appraise(poor.adapter.engine(), 0, 0);
     try std.testing.expect(refused == .failed and refused.failed.reason == .insufficient_funds);
     try std.testing.expectEqual(@as(u32, 400), poor.state.progress.money);
     try std.testing.expect(!poor.state.progress.party.at(0).inventory.slots[0].?.identified);
@@ -306,8 +300,7 @@ test "appraisal funds failure preserves the unidentified slot; success reveals i
     initState(&rich, 500);
     rich.state.progress.party.at(0).inventory.slots[0] = .{ .id = .failure_urn, .uses = 0, .identified = false };
     var rich_host = opened(services_mod.open(p, caller.id, accessFor(caller), 3));
-    var rich_engine = rich.adapter.engine();
-    const result = rich_host.appraise(&rich_engine, 0, 0);
+    const result = rich_host.appraise(rich.adapter.engine(), 0, 0);
     try std.testing.expect(result == .ok);
     try std.testing.expectEqual(@as(u32, 0), rich.state.progress.money);
     try std.testing.expect(rich.state.progress.party.at(0).inventory.slots[0].?.identified);
@@ -332,7 +325,7 @@ test "warehouse deposit/withdraw full failures preserve both owners and stay mod
     t.state.progress.storage.counts.medicine = 254;
     t.state.progress.party.at(0).inventory.slots[0] = .{ .id = .medicine, .uses = 6 };
     const engine = t.adapter.engine();
-    const full = host.deposit(&engine, 0, 0);
+    const full = host.deposit(engine, 0, 0);
     try std.testing.expect(full == .failed and full.failed.reason == .warehouse_full);
     try std.testing.expectEqual(@as(u16, 254), t.state.progress.storage.quantity(.medicine));
     try std.testing.expectEqual(@as(usize, 1), t.state.progress.party.at(0).inventory.count());
@@ -343,7 +336,7 @@ test "warehouse deposit/withdraw full failures preserve both owners and stay mod
     for (0..t.state.progress.party.at(0).inventory.slots.len) |i| {
         t.state.progress.party.at(0).inventory.slots[i] = .{ .id = .medicine, .uses = 6 };
     }
-    const bag = host.withdraw(&engine, 0, 25);
+    const bag = host.withdraw(engine, 0, 25);
     try std.testing.expect(bag == .failed and bag.failed.reason == .inventory_full);
     try std.testing.expectEqual(@as(u16, 1), t.state.progress.storage.quantity(.medicine));
     try std.testing.expectEqual(@as(usize, 9), t.state.progress.party.at(0).inventory.count());
@@ -360,23 +353,23 @@ test "blacksmith and rune admission stays locked until their required facts exis
 
     var smith_host = opened(services_mod.open(p, smith.id, accessFor(smith), 3));
     const engine = t.adapter.engine();
-    const invalid = smith_host.sharpen(&engine, 0, 0);
+    const invalid = smith_host.sharpen(engine, 0, 0);
     try std.testing.expect(invalid == .failed and invalid.failed.reason == .level_limit_invalid);
     // Without a decoded per-caller limit the host refuses to run the engine.
     try std.testing.expect(smith.level_limit == null);
-    const unavailable = smith_host.sharpen(&engine, 0, p.limits.weapon_level_max);
+    const unavailable = smith_host.sharpen(engine, 0, p.limits.weapon_level_max);
     try std.testing.expect(unavailable == .failed and unavailable.failed.reason == .unsupported_engine);
 
     var rune_host = opened(services_mod.open(p, rune.id, accessFor(rune), 3));
     var no_grant = accessFor(rune);
     no_grant.rune_permitted = null;
     var rune_host2 = opened(services_mod.open(p, rune.id, no_grant, 3));
-    const missing = rune_host2.attach(&engine, 0, 2, 0);
+    const missing = rune_host2.attach(engine, 0, 2, 0);
     try std.testing.expect(missing == .failed and missing.failed.reason == .missing_condition);
     var denied = accessFor(rune);
     denied.rune_permitted = false;
     var rune_host3 = opened(services_mod.open(p, rune.id, denied, 3));
-    const refused = rune_host3.attach(&engine, 0, 2, 0);
+    const refused = rune_host3.attach(engine, 0, 2, 0);
     try std.testing.expect(refused == .failed and refused.failed.reason == .condition_denied);
     _ = &rune_host;
 }
@@ -390,11 +383,11 @@ test "return flow and close never reselect a different screen" {
     initState(&t, 1000);
     var host = opened(services_mod.open(p, caller.id, accessFor(caller), 3));
     const engine = t.adapter.engine();
-    _ = host.buy(&engine, 0, 25);
+    _ = host.buy(engine, 0, 25);
     try std.testing.expectEqual(services_mod.Phase.menu, host.phase);
     try std.testing.expectEqualStrings(caller.id, host.returnTarget());
     host.close();
     try std.testing.expectEqual(services_mod.Phase.closed, host.phase);
-    const late = host.buy(&engine, 0, 25);
+    const late = host.buy(engine, 0, 25);
     try std.testing.expect(late == .failed and late.failed.reason == .wrong_phase);
 }

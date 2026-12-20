@@ -41,7 +41,6 @@ pub const CommandWrite = lifecycle.CommandWrite;
 pub const View = lifecycle.View;
 pub const Request = lifecycle.Request;
 pub const Boundary = lifecycle.Boundary;
-pub const Host = lifecycle.Host;
 pub const Refusal = lifecycle.Refusal;
 pub const Failure = lifecycle.Failure;
 pub const Impact = lifecycle.Impact;

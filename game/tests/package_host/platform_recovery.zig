@@ -109,24 +109,22 @@ const FakeDisplay = struct {
     last_fullscreen: bool = false,
     last_vsync: bool = true,
 
-    fn setFullscreen(context: *anyopaque, value: bool) anyerror!void {
-        const self: *FakeDisplay = @ptrCast(@alignCast(context));
+    pub fn setFullscreen(self: *FakeDisplay, value: bool) anyerror!void {
         self.fullscreen_calls += 1;
         self.last_fullscreen = value;
         if (self.fail_fullscreen) return error.DisplayModeUnavailable;
         self.fullscreen = value;
     }
 
-    fn setVsync(context: *anyopaque, value: bool) anyerror!void {
-        const self: *FakeDisplay = @ptrCast(@alignCast(context));
+    pub fn setVsync(self: *FakeDisplay, value: bool) anyerror!void {
         self.vsync_calls += 1;
         self.last_vsync = value;
         if (self.fail_vsync) return error.DisplayModeUnavailable;
         self.vsync = value;
     }
 
-    fn sink(self: *FakeDisplay) recovery_mod.PreferenceSink {
-        return .{ .context = self, .set_fullscreen = setFullscreen, .set_vsync = setVsync };
+    fn sink(self: *FakeDisplay) *FakeDisplay {
+        return self;
     }
 };
 

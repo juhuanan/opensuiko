@@ -37,80 +37,87 @@ pub const UniteContext = struct {
     boundary: *unite_systems.Boundary,
     leader: usize,
     target_enemy: usize,
-};
 
-fn uniteWriteSlot(context: *anyopaque, slot: usize, write: unite_systems.CommandWrite) void {
-    const ctx: *UniteContext = @ptrCast(@alignCast(context));
-    if (slot >= ctx.state.partyCount()) return;
-    if (write.command == .unite) {
-        if (slot == ctx.leader) {
-            ctx.state.actions[slot] = .{ .unite = ctx.target_enemy };
+    pub fn writeSlot(ctx: *UniteContext, slot: usize, write: unite_systems.CommandWrite) void {
+        if (slot >= ctx.state.partyCount()) return;
+        if (write.command == .unite) {
+            if (slot == ctx.leader) {
+                ctx.state.actions[slot] = .{ .unite = ctx.target_enemy };
+            } else {
+                ctx.state.actions[slot] = .{ .assist = ctx.leader };
+            }
+            // shortcut: timed playback supplies flags here; live scripts clear them at startup.
+            ctx.state.unite_flags[slot] = (unite_systems.ActorFlags{ .hit_ready = true, .return_ready = true }).toMask();
         } else {
-            ctx.state.actions[slot] = .{ .assist = ctx.leader };
+            ctx.state.actions[slot] = null;
         }
-        // shortcut: timed playback supplies flags here; live scripts clear them at startup.
-        ctx.state.unite_flags[slot] = (unite_systems.ActorFlags{ .hit_ready = true, .return_ready = true }).toMask();
-    } else {
-        ctx.state.actions[slot] = null;
     }
-}
 
-fn uniteWriteStatus(context: *anyopaque, slot: usize, status_flags: unite_systems.StatusFlags, counter: u8) void {
-    const ctx: *UniteContext = @ptrCast(@alignCast(context));
-    if (slot >= ctx.state.partyCount()) return;
-    if (status_flags.recovering) {
-        if (ctx.state.unite_vm.owns(slot) and ctx.state.unite_vm.members[slot].?.recovery_applied) return;
-        ctx.state.requestUniteRecovery(slot, counter +| 1) catch |err| switch (err) {
-            error.RandomInputExhausted => {}, // tickReplay restores the failed update and draw cursor.
-            else => ctx.state.replay_unsupported = .coordinator_action,
-        };
-    } else {
-        ctx.state.unbalanced[slot] = 0;
-    }
-}
-
-fn uniteWriteFlags(context: *anyopaque, slot: usize, flags: unite_systems.ActorFlags) void {
-    const ctx: *UniteContext = @ptrCast(@alignCast(context));
-    const mask = flags.toMask();
-    if (slot < ctx.state.unite_flags.len) ctx.state.unite_flags[slot] = mask;
-    if (ctx.state.unite_vm.owns(slot)) ctx.state.unite_vm.actors[slot].signals = mask;
-}
-
-fn uniteApplyDamage(context: *anyopaque, target: unite_systems.Target, amount: u32) void {
-    const ctx: *UniteContext = @ptrCast(@alignCast(context));
-    const index = target.toCombatantIndex(ctx.state.partyCount()) orelse return;
-    if (index >= ctx.state.partyCount() + ctx.state.enemyCount()) return;
-    const before_hp = ctx.state.hp(index);
-    const applied = if (ctx.state.protection[index] > 0) 0 else amount;
-    const origin = ctx.state.uniteReactionOriginQ12(index);
-    if (ctx.state.active) |*effect| {
-        effect.affected |= @as(u16, 1) << @intCast(index);
-        effect.amounts[index] = applied;
-    }
-    if (index < ctx.state.partyCount()) {
-        const member = ctx.state.progress.party.at(index);
-        member.hp = @intCast(@as(u32, member.hp) -| applied);
-        ctx.state.markPartyKnockout(index);
-    } else {
-        const enemy_index = index - ctx.state.partyCount();
-        ctx.state.enemy_hp[enemy_index] = @intCast(@as(u32, before_hp) -| applied);
-        // shortcut: use the shared enemy KO tail until per-Unite death choreography is qualified.
-        if (before_hp > 0 and ctx.state.enemy_hp[enemy_index] == 0) {
-            if (ctx.state.uniteReactionPose(index)) |pose| if (pose.knockout) |ko| {
-                ctx.state.unite_reactions[index] = .{ .record = ctx.boundary.record_index, .started_at = ctx.state.camera_ticks, .origin_q12 = origin, .home_q12 = origin, .knockout_ticks = ko.duration };
-                return;
+    pub fn writeStatus(ctx: *UniteContext, slot: usize, status_flags: unite_systems.StatusFlags, counter: u8) void {
+        if (slot >= ctx.state.partyCount()) return;
+        if (status_flags.recovering) {
+            if (ctx.state.unite_vm.owns(slot) and ctx.state.unite_vm.members[slot].?.recovery_applied) return;
+            ctx.state.requestUniteRecovery(slot, counter +| 1) catch |err| switch (err) {
+                error.RandomInputExhausted => {}, // tickReplay restores the failed update and draw cursor.
+                else => ctx.state.replay_unsupported = .coordinator_action,
             };
-            ctx.state.unite_reactions[index] = null;
-            return;
+        } else {
+            ctx.state.unbalanced[slot] = 0;
         }
     }
-    const damage_reaction = if (ctx.state.unite_actors) |bundle| blk: {
-        const binding = bundle.find(ctx.boundary.record_index).?;
-        break :blk binding.damage_reaction and (binding.controller == null or binding.controller.?.mode == .owner_clock);
-    } else true;
-    const martial = if (ctx.state.martial_queue) |queue| queue.owner == ctx.leader else false;
-    if (damage_reaction and !martial) ctx.state.startUniteReaction(index, ctx.boundary.record_index, 0, origin);
-}
+
+    pub fn writeFlags(ctx: *UniteContext, slot: usize, flags: unite_systems.ActorFlags) void {
+        const mask = flags.toMask();
+        if (slot < ctx.state.unite_flags.len) ctx.state.unite_flags[slot] = mask;
+        if (ctx.state.unite_vm.owns(slot)) ctx.state.unite_vm.actors[slot].signals = mask;
+    }
+
+    pub fn applyDamage(ctx: *UniteContext, target: unite_systems.Target, amount: u32) void {
+        const index = target.toCombatantIndex(ctx.state.partyCount()) orelse return;
+        if (index >= ctx.state.partyCount() + ctx.state.enemyCount()) return;
+        const before_hp = ctx.state.hp(index);
+        const applied = if (ctx.state.protection[index] > 0) 0 else amount;
+        const origin = ctx.state.uniteReactionOriginQ12(index);
+        if (ctx.state.active) |*effect| {
+            effect.affected |= @as(u16, 1) << @intCast(index);
+            effect.amounts[index] = applied;
+        }
+        if (index < ctx.state.partyCount()) {
+            const member = ctx.state.progress.party.at(index);
+            member.hp = @intCast(@as(u32, member.hp) -| applied);
+            ctx.state.markPartyKnockout(index);
+        } else {
+            const enemy_index = index - ctx.state.partyCount();
+            ctx.state.enemy_hp[enemy_index] = @intCast(@as(u32, before_hp) -| applied);
+            // shortcut: use the shared enemy KO tail until per-Unite death choreography is qualified.
+            if (before_hp > 0 and ctx.state.enemy_hp[enemy_index] == 0) {
+                if (ctx.state.uniteReactionPose(index)) |pose| if (pose.knockout) |ko| {
+                    ctx.state.unite_reactions[index] = .{ .record = ctx.boundary.record_index, .started_at = ctx.state.camera_ticks, .origin_q12 = origin, .home_q12 = origin, .knockout_ticks = ko.duration };
+                    return;
+                };
+                ctx.state.unite_reactions[index] = null;
+                return;
+            }
+        }
+        const damage_reaction = if (ctx.state.unite_actors) |bundle| blk: {
+            const binding = bundle.find(ctx.boundary.record_index).?;
+            break :blk binding.damage_reaction and (binding.controller == null or binding.controller.?.mode == .owner_clock);
+        } else true;
+        const martial = if (ctx.state.martial_queue) |queue| queue.owner == ctx.leader else false;
+        if (damage_reaction and !martial) ctx.state.startUniteReaction(index, ctx.boundary.record_index, 0, origin);
+    }
+
+    pub fn physical(ctx: *UniteContext, slot: usize, target: unite_systems.Target, draws: *systems.Draws) anyerror!u32 {
+        const index = target.toCombatantIndex(ctx.state.partyCount()) orelse return error.InvalidTarget;
+        if (index < ctx.state.partyCount() or index >= ctx.state.partyCount() + ctx.state.enemyCount()) return error.InvalidTarget;
+        return ctx.state.resolvePhysicalDamage(slot, index, try draws.next(), false);
+    }
+
+    pub fn hitReady(ctx: *UniteContext, slot: usize) bool {
+        if (ctx.state.unite_vm.owns(slot)) return ctx.state.unite_vm.hitReady(slot);
+        return slot < ctx.state.unite_flags.len and unite_systems.ActorFlags.fromMask(ctx.state.unite_flags[slot]).hit_ready;
+    }
+};
 pub fn uniteReactionOriginQ12(self: *const State, index: usize) [3]i32 {
     if (self.unite_vm.ownsActor(index)) if (self.unite_vm.position(index)) |position| return position;
     if (self.unite_reactions[index]) |instance| if (self.uniteReactionProgram(index)) |reaction| {
@@ -132,29 +139,8 @@ pub fn startUniteReaction(self: *State, index: usize, record: u8, variant: u8, o
     } else self.unite_reactions[index] = null;
 }
 
-fn unitePhysical(context: *anyopaque, slot: usize, target: unite_systems.Target, draws: *systems.Draws) anyerror!u32 {
-    const ctx: *UniteContext = @ptrCast(@alignCast(context));
-    const index = target.toCombatantIndex(ctx.state.partyCount()) orelse return error.InvalidTarget;
-    if (index < ctx.state.partyCount() or index >= ctx.state.partyCount() + ctx.state.enemyCount()) return error.InvalidTarget;
-    return ctx.state.resolvePhysicalDamage(slot, index, try draws.next(), false);
-}
-
-fn uniteHitReady(context: *anyopaque, slot: usize) bool {
-    const ctx: *UniteContext = @ptrCast(@alignCast(context));
-    if (ctx.state.unite_vm.owns(slot)) return ctx.state.unite_vm.hitReady(slot);
-    return slot < ctx.state.unite_flags.len and unite_systems.ActorFlags.fromMask(ctx.state.unite_flags[slot]).hit_ready;
-}
-
-pub fn uniteHost(ctx: *UniteContext) unite_systems.Host {
-    return .{
-        .context = ctx,
-        .write_slot = uniteWriteSlot,
-        .write_status = uniteWriteStatus,
-        .write_flags = uniteWriteFlags,
-        .apply_damage = uniteApplyDamage,
-        .physical = unitePhysical,
-        .hit_ready = uniteHitReady,
-    };
+pub fn uniteHost(ctx: *UniteContext) *UniteContext {
+    return ctx;
 }
 
 pub fn uniteView(self: *const State, party: *[6]unite_systems.Slot, enemies: *[6]unite_systems.Slot) unite_systems.View {

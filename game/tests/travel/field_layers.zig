@@ -409,8 +409,7 @@ const Recorder = struct {
     calls: [composer_mod.max_pieces]struct { width: i32, height: i32, x: i32, y: i32 } = undefined,
     length: usize = 0,
 
-    fn draw(context: *anyopaque, width: i32, height: i32, x: i32, y: i32) void {
-        const self: *Recorder = @ptrCast(@alignCast(context));
+    pub fn draw(self: *Recorder, width: i32, height: i32, x: i32, y: i32) void {
         self.calls[self.length] = .{ .width = width, .height = height, .x = x, .y = y };
         self.length += 1;
     }
@@ -425,7 +424,7 @@ test "the existing handler shape receives the list in emitted order" {
     const frame = frameAt(asset, village, .{ .x = 264, .y = 136 });
 
     var recorder: Recorder = .{};
-    try composer_mod.emit(asset, village, &hero, frame, .{ .context = @ptrCast(&recorder), .draw = Recorder.draw });
+    try composer_mod.emit(asset, village, &hero, frame, &recorder);
 
     var list: composer_mod.List = .{};
     try composer_mod.compose(&list, asset, village, &hero, frame);

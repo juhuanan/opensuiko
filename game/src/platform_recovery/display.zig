@@ -168,12 +168,6 @@ pub const Policy = struct {
     }
 };
 
-pub const PreferenceSink = struct {
-    context: *anyopaque,
-    set_fullscreen: *const fn (context: *anyopaque, fullscreen: bool) anyerror!void,
-    set_vsync: *const fn (context: *anyopaque, vsync: bool) anyerror!void,
-};
-
 pub const PreferenceResult = struct {
     value: settings.Value,
     changed: bool = false,
@@ -184,7 +178,7 @@ pub const PreferenceResult = struct {
 /// may reject a request (or accept only part of it); the logical value is then
 /// rolled back to the previous one, so the Setup screen never shows a state the
 /// window does not have.
-pub fn applyPreferences(current: settings.Value, next: settings.Value, sink: PreferenceSink) PreferenceResult {
+pub fn applyPreferences(current: settings.Value, next: settings.Value, sink: anytype) PreferenceResult {
     next.validate() catch |err| {
         return .{ .value = current, .diagnostic = diagnostic.describe(err) };
     };
@@ -193,15 +187,15 @@ pub fn applyPreferences(current: settings.Value, next: settings.Value, sink: Pre
     }
     var applied_fullscreen = false;
     if (next.fullscreen != current.fullscreen) {
-        sink.set_fullscreen(sink.context, next.fullscreen) catch {
-            sink.set_fullscreen(sink.context, current.fullscreen) catch {};
+        sink.setFullscreen(next.fullscreen) catch {
+            sink.setFullscreen(current.fullscreen) catch {};
             return .{ .value = current, .diagnostic = diagnostic.of(.fullscreen_rejected) };
         };
         applied_fullscreen = true;
     }
     if (next.vsync != current.vsync) {
-        sink.set_vsync(sink.context, next.vsync) catch {
-            if (applied_fullscreen) sink.set_fullscreen(sink.context, current.fullscreen) catch {};
+        sink.setVsync(next.vsync) catch {
+            if (applied_fullscreen) sink.setFullscreen(current.fullscreen) catch {};
             return .{ .value = current, .diagnostic = diagnostic.of(.vsync_rejected) };
         };
     }

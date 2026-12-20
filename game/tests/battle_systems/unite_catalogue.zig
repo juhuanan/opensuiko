@@ -50,64 +50,45 @@ const TestBattle = struct {
         return unite_mod.impactSequenceTarget(boundary, cat, self.view(), self.host(), &self.draws, .{ .enemy = enemy });
     }
 
-    fn host(self: *TestBattle) unite_mod.Host {
-        return .{
-            .context = self,
-            .write_slot = writeSlot,
-            .write_status = writeStatus,
-            .write_flags = writeFlags,
-            .apply_damage = applyDamage,
-            .physical = physical,
-            .hit_ready = hitReady,
-        };
+    fn host(self: *TestBattle) *TestBattle {
+        return self;
+    }
+
+    pub fn writeSlot(self: *TestBattle, slot: usize, state: unite_mod.CommandWrite) void {
+        self.writes += 1;
+        self.party[slot].command = state.command;
+        self.party[slot].unite_record = state.unite_record;
+        self.party[slot].target = state.target;
+        self.party[slot].available = state.available;
+    }
+
+    pub fn writeStatus(self: *TestBattle, slot: usize, status: unite_mod.StatusFlags, counter: u8) void {
+        self.status_writes += 1;
+        self.party[slot].status = status;
+        self.party[slot].recovery_counter = counter;
+    }
+
+    pub fn writeFlags(self: *TestBattle, slot: usize, flags: unite_mod.ActorFlags) void {
+        self.flag_writes += 1;
+        self.party[slot].actor_flags = flags;
+    }
+
+    pub fn applyDamage(self: *TestBattle, target: unite_mod.Target, amount: u32) void {
+        self.damage_targets[self.damage_calls] = target;
+        self.damage_calls += 1;
+        self.damage_target = target;
+        self.damage_amount = amount;
+    }
+
+    pub fn physical(self: *TestBattle, _: usize, _: unite_mod.Target, draws: *rng.Draws) anyerror!u32 {
+        self.physical_calls += 1;
+        return try draws.next();
+    }
+
+    pub fn hitReady(self: *TestBattle, slot: usize) bool {
+        return self.hit_ready[slot];
     }
 };
-
-fn cast(context: *anyopaque) *TestBattle {
-    return @ptrCast(@alignCast(context));
-}
-
-fn writeSlot(context: *anyopaque, slot: usize, state: unite_mod.CommandWrite) void {
-    const battle = cast(context);
-    battle.writes += 1;
-    battle.party[slot].command = state.command;
-    battle.party[slot].unite_record = state.unite_record;
-    battle.party[slot].target = state.target;
-    battle.party[slot].available = state.available;
-}
-
-fn writeStatus(context: *anyopaque, slot: usize, status: unite_mod.StatusFlags, counter: u8) void {
-    const battle = cast(context);
-    battle.status_writes += 1;
-    battle.party[slot].status = status;
-    battle.party[slot].recovery_counter = counter;
-}
-
-fn writeFlags(context: *anyopaque, slot: usize, flags: unite_mod.ActorFlags) void {
-    const battle = cast(context);
-    battle.flag_writes += 1;
-    battle.party[slot].actor_flags = flags;
-}
-
-fn applyDamage(context: *anyopaque, target: unite_mod.Target, amount: u32) void {
-    const battle = cast(context);
-    battle.damage_targets[battle.damage_calls] = target;
-    battle.damage_calls += 1;
-    battle.damage_target = target;
-    battle.damage_amount = amount;
-}
-
-fn physical(context: *anyopaque, slot: usize, target: unite_mod.Target, draws: *rng.Draws) anyerror!u32 {
-    const battle = cast(context);
-    _ = slot;
-    _ = target;
-    battle.physical_calls += 1;
-    return try draws.next();
-}
-
-fn hitReady(context: *anyopaque, slot: usize) bool {
-    return cast(context).hit_ready[slot];
-}
 
 var values_two = [_]u15{ 2, 4 };
 var values_three = [_]u15{ 2, 3, 4 };

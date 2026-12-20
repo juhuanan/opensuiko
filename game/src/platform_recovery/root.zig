@@ -26,7 +26,6 @@ pub const SettingsValue = settings.Value;
 pub const Canvas = display.Canvas;
 pub const Window = display.Window;
 pub const Layout = display.Layout;
-pub const PreferenceSink = display.PreferenceSink;
 pub const PreferenceResult = display.PreferenceResult;
 pub const AudioBackend = audio.Backend;
 pub const AudioOutcome = audio.Outcome;
@@ -114,7 +113,7 @@ pub const Recovery = struct {
         return value;
     }
 
-    pub fn applyPreferences(self: *Recovery, current: settings.Value, next: settings.Value, sink: PreferenceSink) PreferenceResult {
+    pub fn applyPreferences(self: *Recovery, current: settings.Value, next: settings.Value, sink: anytype) PreferenceResult {
         const result = display.applyPreferences(current, next, sink);
         if (result.diagnostic) |value_diag| self.last = value_diag;
         return result;

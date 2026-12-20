@@ -315,7 +315,7 @@ pub const Boundary = struct {
 
     pub const impact = impactBoundary;
 
-    pub fn advanceSequence(self: *Boundary, cat: *const catalogue.Catalogue, view: View, host: Host, draws: *rng.Draws, tick: u16) ?Impact {
+    pub fn advanceSequence(self: *Boundary, cat: *const catalogue.Catalogue, view: View, host: anytype, draws: *rng.Draws, tick: u16) ?Impact {
         const record = cat.recordAt(self.record_index) orelse return null;
         const timing = record.sequence orelse return null;
         var queue = self.sequence orelse return null;
@@ -369,7 +369,7 @@ pub const Boundary = struct {
 
     pub const finish = finishBoundary;
 
-    pub fn finishMember(self: *Boundary, view: View, host: Host, slot: usize) !void {
+    pub fn finishMember(self: *Boundary, view: View, host: anytype, slot: usize) !void {
         if (self.stage != .impacted and self.stage != .committed) return error.InvalidBoundaryStage;
         if (slot >= view.party.len) return error.NotParticipant;
         const member = for (self.participantsSlice(), 0..) |participant, index| {
@@ -381,23 +381,13 @@ pub const Boundary = struct {
         if (state.active and self.recovery[member]) {
             var next_status = state.status;
             next_status.recovering = true;
-            host.write_status(host.context, slot, next_status, rules.recovery_counter);
+            host.writeStatus(slot, next_status, rules.recovery_counter);
         }
         self.finished_members |= bit;
         if (self.finished_members == (@as(u8, 1) << @intCast(self.count)) - 1) self.stage = .finished;
     }
 
     pub const undo = undoBoundaryPublic;
-};
-
-pub const Host = struct {
-    context: *anyopaque,
-    write_slot: *const fn (context: *anyopaque, slot: usize, state: CommandWrite) void,
-    write_status: *const fn (context: *anyopaque, slot: usize, status: StatusFlags, counter: u8) void,
-    write_flags: *const fn (context: *anyopaque, slot: usize, flags: ActorFlags) void,
-    apply_damage: *const fn (context: *anyopaque, target: Target, amount: u32) void,
-    physical: *const fn (context: *anyopaque, slot: usize, target: Target, draws: *rng.Draws) anyerror!u32,
-    hit_ready: *const fn (context: *anyopaque, slot: usize) bool,
 };
 
 const TargetResult = union(enum) {
@@ -499,10 +489,10 @@ pub fn plan(cat: *const catalogue.Catalogue, view: View, request: Request) PlanR
 }
 
 /// Apply every pending write in one pass.
-pub fn commitBoundary(boundary: *Boundary, host: Host) !void {
+pub fn commitBoundary(boundary: *Boundary, host: anytype) !void {
     if (boundary.stage != .planned) return error.InvalidBoundaryStage;
     for (boundary.participantsSlice()) |slot| {
-        host.write_slot(host.context, slot, .{
+        host.writeSlot(slot, .{
             .command = .unite,
             .unite_record = boundary.record_index,
             .target = boundary.target,
@@ -517,14 +507,14 @@ pub fn impactBoundary(
     boundary: *Boundary,
     cat: *const catalogue.Catalogue,
     view: View,
-    host: Host,
+    host: anytype,
     draws: *rng.Draws,
 ) Impact {
     return impactBoundaryImpl(boundary, cat, view, host, draws, true, false);
 }
 
 /// A repeating member calls the shared target helper without clearing its partner's signals.
-pub fn impactSequenceTarget(boundary: *const Boundary, cat: *const catalogue.Catalogue, view: View, host: Host, draws: *rng.Draws, target: Target) Impact {
+pub fn impactSequenceTarget(boundary: *const Boundary, cat: *const catalogue.Catalogue, view: View, host: anytype, draws: *rng.Draws, target: Target) Impact {
     var hit = boundary.*;
     hit.stage = .committed;
     hit.sequence = null;
@@ -536,7 +526,7 @@ fn impactBoundaryImpl(
     boundary: *Boundary,
     cat: *const catalogue.Catalogue,
     view: View,
-    host: Host,
+    host: anytype,
     draws: *rng.Draws,
     clear_member_signals: bool,
     single_target: bool,
@@ -548,7 +538,7 @@ fn impactBoundaryImpl(
 
     switch (gate) {
         .leader_hit_flag => {
-            if (!host.hit_ready(host.context, boundary.hitActor(record).?))
+            if (!host.hitReady(boundary.hitActor(record).?))
                 return .{ .skipped = .leader_hit_flag_clear };
         },
         .target_active => {
@@ -569,7 +559,7 @@ fn impactBoundaryImpl(
         const target: Target = if (all_targets) .{ .enemy = target_index } else boundary.target;
         var sum: u64 = 0;
         for (boundary.participantsSlice()) |slot| {
-            sum += host.physical(host.context, slot, target, &staged_draws) catch |err|
+            sum += host.physical(slot, target, &staged_draws) catch |err|
                 return failImpact(boundary, host, .{ .random = err });
         }
         const amount = sum * record.multiplier / rules.damage_divisor;
@@ -581,27 +571,27 @@ fn impactBoundaryImpl(
     for (0..target_count) |target_index| {
         if (all_targets and !view.enemies[target_index].active) continue;
         const target: Target = if (all_targets) .{ .enemy = target_index } else boundary.target;
-        host.apply_damage(host.context, target, amounts[target_index]);
+        host.applyDamage(target, amounts[target_index]);
     }
     const amount: u32 = @intCast(total);
     // Damage consumes hit flags; each member's script supplies its own return-ready flag.
     if (clear_member_signals) for (boundary.participantsSlice()) |slot| {
         var flags = view.party[slot].actor_flags;
         flags.hit_ready = false;
-        host.write_flags(host.context, slot, flags);
+        host.writeFlags(slot, flags);
     };
     boundary.amount = amount;
     boundary.stage = .impacted;
     return .{ .applied = amount };
 }
 
-fn failImpact(boundary: *Boundary, host: Host, failure: Failure) Impact {
+fn failImpact(boundary: *Boundary, host: anytype, failure: Failure) Impact {
     restoreBoundary(boundary, host);
     return .{ .failed = failure };
 }
 
 /// Apply recovery only to members whose selected source scripts carry op40(7,100).
-pub fn finishBoundary(boundary: *Boundary, view: View, host: Host) !void {
+pub fn finishBoundary(boundary: *Boundary, view: View, host: anytype) !void {
     if (boundary.stage != .impacted and boundary.stage != .committed)
         return error.InvalidBoundaryStage;
     for (boundary.participantsSlice(), 0..) |slot, member| {
@@ -609,16 +599,16 @@ pub fn finishBoundary(boundary: *Boundary, view: View, host: Host) !void {
     }
 }
 
-fn restoreBoundary(boundary: *Boundary, host: Host) void {
+fn restoreBoundary(boundary: *Boundary, host: anytype) void {
     for (boundary.participantsSlice(), 0..) |slot, k| {
-        host.write_slot(host.context, slot, boundary.prior[k].write());
-        host.write_flags(host.context, slot, boundary.prior[k].actor_flags);
+        host.writeSlot(slot, boundary.prior[k].write());
+        host.writeFlags(slot, boundary.prior[k].actor_flags);
     }
     boundary.stage = .rolled_back;
 }
 
 /// Cancel or abort a boundary.  Idempotent: undoing already-restored state is a no-op.
-pub fn undoBoundaryPublic(boundary: *Boundary, host: Host) void {
+pub fn undoBoundaryPublic(boundary: *Boundary, host: anytype) void {
     switch (boundary.stage) {
         .planned, .impacted, .committed => restoreBoundary(boundary, host),
         .rolled_back, .finished => {},

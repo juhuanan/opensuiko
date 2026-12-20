@@ -65,18 +65,6 @@ pub const Outcome = union(enum) {
     failed: Blocked,
 };
 
-pub const Engine = struct {
-    ctx: *anyopaque,
-    buy: ?*const fn (*anyopaque, usize, u16) anyerror!void = null,
-    sell: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
-    deposit: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
-    withdraw: ?*const fn (*anyopaque, usize, u16) anyerror!void = null,
-    appraise: ?*const fn (*anyopaque, usize, usize) anyerror!void = null,
-    sharpen: ?*const fn (*anyopaque, usize, u8) anyerror!void = null,
-    attach: ?*const fn (*anyopaque, usize, u8, usize) anyerror!void = null,
-    detach: ?*const fn (*anyopaque, usize) anyerror!void = null,
-};
-
 pub const Host = struct {
     packet: *const contract.Packet,
     caller: ?*const contract.Caller,
@@ -208,65 +196,57 @@ pub const Host = struct {
         return .{ .ok = self.receipt };
     }
 
-    pub fn buy(self: *Host, engine: *const Engine, member: usize, native_id: u16) Outcome {
+    pub fn buy(self: *Host, engine: anytype, member: usize, native_id: u16) Outcome {
         if (self.begin(.shop_buy)) |blocked| return self.fail(blocked);
         if (!self.stocked(native_id)) return self.fail(.{ .reason = .not_in_stock, .caller = self.identity() });
-        const call = engine.buy orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member, native_id) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.buy(member, native_id) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.shop_buy);
     }
 
-    pub fn sell(self: *Host, engine: *const Engine, member: usize, slot: usize) Outcome {
+    pub fn sell(self: *Host, engine: anytype, member: usize, slot: usize) Outcome {
         if (self.begin(.shop_sell)) |blocked| return self.fail(blocked);
-        const call = engine.sell orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member, slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.sell(member, slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.shop_sell);
     }
 
-    pub fn deposit(self: *Host, engine: *const Engine, member: usize, slot: usize) Outcome {
+    pub fn deposit(self: *Host, engine: anytype, member: usize, slot: usize) Outcome {
         if (self.begin(.warehouse_deposit)) |blocked| return self.fail(blocked);
-        const call = engine.deposit orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member, slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.deposit(member, slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.warehouse_deposit);
     }
 
-    pub fn withdraw(self: *Host, engine: *const Engine, member: usize, native_id: u16) Outcome {
+    pub fn withdraw(self: *Host, engine: anytype, member: usize, native_id: u16) Outcome {
         if (self.begin(.warehouse_withdraw)) |blocked| return self.fail(blocked);
-        const call = engine.withdraw orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member, native_id) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.withdraw(member, native_id) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.warehouse_withdraw);
     }
 
-    pub fn appraise(self: *Host, engine: *const Engine, member: usize, slot: usize) Outcome {
+    pub fn appraise(self: *Host, engine: anytype, member: usize, slot: usize) Outcome {
         if (self.begin(.appraisal_appraise)) |blocked| return self.fail(blocked);
-        const call = engine.appraise orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member, slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.appraise(member, slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.appraisal_appraise);
     }
 
-    pub fn sharpen(self: *Host, engine: *const Engine, member: usize, limit: u8) Outcome {
+    pub fn sharpen(self: *Host, engine: anytype, member: usize, limit: u8) Outcome {
         if (self.begin(.blacksmith_sharpen)) |blocked| return self.fail(blocked);
         if (limit < 1 or limit > self.packet.limits.weapon_level_max) {
             return self.fail(.{ .reason = .level_limit_invalid, .caller = self.identity() });
         }
-        const call = engine.sharpen orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member, limit) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.sharpen(member, limit) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.blacksmith_sharpen);
     }
 
-    pub fn attach(self: *Host, engine: *const Engine, target: usize, rune_index: u8, crystal_slot: usize) Outcome {
+    pub fn attach(self: *Host, engine: anytype, target: usize, rune_index: u8, crystal_slot: usize) Outcome {
         if (self.begin(.rune_attach)) |blocked| return self.fail(blocked);
         if (self.access.rune_permitted == null) return self.fail(.{ .reason = .missing_condition, .requirement = "rune_permitted", .caller = self.identity() });
         if (!self.access.rune_permitted.?) return self.fail(.{ .reason = .condition_denied, .requirement = "rune_permitted", .caller = self.identity() });
-        const call = engine.attach orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, target, rune_index, crystal_slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.attach(target, rune_index, crystal_slot) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.rune_attach);
     }
 
-    pub fn detach(self: *Host, engine: *const Engine, member: usize) Outcome {
+    pub fn detach(self: *Host, engine: anytype, member: usize) Outcome {
         if (self.begin(.rune_detach)) |blocked| return self.fail(blocked);
-        const call = engine.detach orelse return self.fail(.{ .reason = .unsupported_engine, .caller = self.identity() });
-        call(engine.ctx, member) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
+        engine.detach(member) catch |err| return self.fail(.{ .reason = failureOf(err), .caller = self.identity() });
         return self.succeed(.rune_detach);
     }
 };

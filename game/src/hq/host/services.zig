@@ -61,29 +61,29 @@ fn executeService(self: *Host) !void {
     if (self.service == null) return error.NoService;
     const service = &self.service.?;
     const id = self.service_ops[self.service_cursor];
-    const engine = self.service_adapter.engine();
+    const engine = &self.service_adapter;
     const outcome = switch (id) {
         .shop_buy => blk: {
             const caller = service.caller orelse return error.UnknownServiceCaller;
             if (caller.stock.len == 0) break :blk services_mod.Outcome{ .failed = .{ .reason = .not_in_stock, .caller = caller.id } };
-            break :blk service.buy(&engine, 0, caller.stock[0].native_id);
+            break :blk service.buy(engine, 0, caller.stock[0].native_id);
         },
-        .shop_sell => service.sell(&engine, 0, 0),
+        .shop_sell => service.sell(engine, 0, 0),
         .warehouse_deposit => blk: {
             // The interactive AZUKARI caller is unresolved: the overlay entry
             // stays locked in production.
             break :blk services_mod.Outcome{ .failed = .{ .reason = .non_canonical_overlay, .caller = "azukari_entry" } };
         },
         .warehouse_withdraw => services_mod.Outcome{ .failed = .{ .reason = .non_canonical_overlay, .caller = "azukari_entry" } },
-        .appraisal_appraise => service.appraise(&engine, 0, 0),
+        .appraisal_appraise => service.appraise(engine, 0, 0),
         .blacksmith_sharpen => blk: {
             const caller = service.caller orelse return error.UnknownServiceCaller;
             const limit = caller.level_limit orelse
                 break :blk services_mod.Outcome{ .failed = .{ .reason = .level_limit_invalid, .requirement = "blacksmith_level_limit_unresolved", .caller = caller.id } };
-            break :blk service.sharpen(&engine, 0, limit);
+            break :blk service.sharpen(engine, 0, limit);
         },
-        .rune_attach => service.attach(&engine, 0, 0, 0),
-        .rune_detach => service.detach(&engine, 0),
+        .rune_attach => service.attach(engine, 0, 0, 0),
+        .rune_detach => service.detach(engine, 0),
     };
     switch (outcome) {
         .ok => |receipt| {

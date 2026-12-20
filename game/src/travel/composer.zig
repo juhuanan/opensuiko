@@ -275,18 +275,6 @@ pub const List = struct {
     }
 };
 
-/// The call shape of the existing field sprite handler: a source rectangle size
-/// and a destination origin.  The atlas rectangle is the caller's mapping and is
-/// deliberately not part of this packet.
-pub const Sink = struct {
-    context: *anyopaque,
-    draw: *const fn (context: *anyopaque, width: i32, height: i32, x: i32, y: i32) void,
-
-    pub fn piece(self: Sink, item: Placed) void {
-        self.draw(self.context, item.screen.w, item.screen.h, item.screen.x, item.screen.y);
-    }
-};
-
 pub const Opened = struct {
     parsed: zon_load.Parsed(Asset),
 
@@ -485,11 +473,11 @@ pub fn compose(list: *List, asset: *const Asset, room: *const Room, players: []c
     }
 }
 
-/// Compose and hand every piece to the caller's handler in emitted order.
-pub fn emit(asset: *const Asset, room: *const Room, players: []const Player, frame: Frame, sink: Sink) !void {
+/// Compose and hand every piece to the caller's typed handler in emitted order.
+pub fn emit(asset: *const Asset, room: *const Room, players: []const Player, frame: Frame, sink: anytype) !void {
     var list: List = .{};
     try compose(&list, asset, room, players, frame);
-    for (list.items[0..list.length]) |item| sink.piece(item);
+    for (list.items[0..list.length]) |item| sink.draw(item.screen.w, item.screen.h, item.screen.x, item.screen.y);
 }
 
 fn validateCamera(asset: *const Asset) !void {

@@ -36,16 +36,14 @@ const Store = struct {
     inventory: [9]?u16 = .{ 25, null, null, null, null, null, null, null, null },
     storage: [4]u16 = .{ 0, 0, 0, 0 },
 
-    fn deposit(ctx: *anyopaque, member: usize, slot: usize) anyerror!void {
-        const self: *Store = @ptrCast(@alignCast(ctx));
+    pub fn deposit(self: *Store, member: usize, slot: usize) anyerror!void {
         if (member != 0) return error.InvalidMember;
         if (slot != 0 or self.inventory[0] == null) return error.InvalidItem;
         self.storage[0] += 1;
         self.inventory[0] = null;
     }
 
-    fn withdraw(ctx: *anyopaque, member: usize, native_id: u16) anyerror!void {
-        const self: *Store = @ptrCast(@alignCast(ctx));
+    pub fn withdraw(self: *Store, member: usize, native_id: u16) anyerror!void {
         if (member != 0) return error.InvalidMember;
         if (native_id != 25) return error.UnsupportedItem;
         if (self.storage[0] == 0) return error.ItemNotStored;
@@ -53,10 +51,6 @@ const Store = struct {
         self.inventory[0] = 25;
     }
 };
-
-fn engine(store: *Store) hq_services.Engine {
-    return .{ .ctx = @ptrCast(store), .deposit = Store.deposit, .withdraw = Store.withdraw };
-}
 
 test "static descriptor rows are contiguous, aligned and fully resolved" {
     try std.testing.expectEqual(@as(usize, 62), provenance.castle_resources.len);
@@ -196,8 +190,7 @@ test "warehouse host frontier: source row admits only the non-canonical overlay"
     try std.testing.expectEqualStrings("azukari_entry", host.returnTarget());
 
     var store = Store{};
-    const eng = engine(&store);
-    const deposited = host.deposit(&eng, 0, 0);
+    const deposited = host.deposit(&store, 0, 0);
     switch (deposited) {
         .ok => {},
         .failed => |blocked| {
@@ -209,7 +202,7 @@ test "warehouse host frontier: source row admits only the non-canonical overlay"
     try std.testing.expect(store.inventory[0] == null);
     try std.testing.expectEqual(hq_services.Phase.menu, host.phase);
 
-    const withdrawn = host.withdraw(&eng, 0, 25);
+    const withdrawn = host.withdraw(&store, 0, 25);
     switch (withdrawn) {
         .ok => {},
         .failed => return error.UnexpectedRefusal,
