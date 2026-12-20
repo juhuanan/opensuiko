@@ -11,6 +11,7 @@ pub const MoviePlayer = struct {
     allocator: std.mem.Allocator,
     root: []const u8,
     audio_ready: bool,
+    allow_modified: bool = false,
     active_stage: ?title_mod.MovieStage = null,
     active_name: ?[]const u8 = null,
     s2_active: bool = false,
@@ -180,7 +181,7 @@ pub const MoviePlayer = struct {
         const file = try std.Io.Dir.cwd().openFile(self.io, full_vid, .{ .mode = .read_only, .allow_directory = false });
         errdefer if (file_owned) file.close(self.io);
 
-        const index = try archive.Index.load(self.allocator, self.io, file, if (s2) archive.s2_opening else null);
+        const index = try archive.Index.load(self.allocator, self.io, file, if (s2 and !self.allow_modified) archive.s2_opening else null);
         const entries = index.frames;
         var entries_owned = true;
         errdefer if (entries_owned) self.allocator.free(entries);

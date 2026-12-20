@@ -126,6 +126,7 @@ pub const Resources = struct {
         audio_player.setEffectsVolume(state.menu.preferences.effectsVolume());
 
         var movie_player = movie_player_mod.MoviePlayer.init(init_ctx.io, allocator, path, audio_player.ready);
+        movie_player.allow_modified = audio_player.allow_modified;
         errdefer movie_player.deinit();
 
         var title_media = title_view.Media.init(allocator, path, audio_player.ready);

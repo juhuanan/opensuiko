@@ -61,11 +61,16 @@ pub const Player = struct {
     volume: f32 = 0.6,
     effects_volume: f32 = 0.8,
     ready: bool = false,
+    allow_modified: bool = false,
 
     pub fn init(init_context: std.process.Init, root: []const u8, region_bgm: ?route.RegionBgmContent) !Player {
         const allocator = init_context.gpa;
         rl.initAudioDevice();
-        var self: Player = .{ .io = init_context.io, .ready = rl.isAudioDeviceReady(), .region_bgm = region_bgm };
+        const allow_modified = if (init_context.environ_map.get("OPENSUIKO_ALLOW_MODIFIED")) |v|
+            (v.len > 0 and !std.mem.eql(u8, v, "0"))
+        else
+            false;
+        var self: Player = .{ .io = init_context.io, .ready = rl.isAudioDeviceReady(), .allow_modified = allow_modified, .region_bgm = region_bgm };
         errdefer self.deinit();
         if (!self.ready) return self;
         self.allocator = allocator;
@@ -80,7 +85,7 @@ pub const Player = struct {
             defer allocator.free(raw);
             self.battle_content = try route.loadBattle(allocator, raw);
             for (self.battle_content.?.value.tracks) |track| {
-                const stream = try loadChecked(init_context, root, track);
+                const stream = try loadChecked(init_context, root, track, allow_modified);
                 switch (track.id) {
                     .battle => self.battle = stream,
                     .boss => self.boss = stream,
@@ -97,7 +102,7 @@ pub const Player = struct {
             defer allocator.free(raw);
             self.dice_content = try route.loadDice(allocator, raw);
             for (self.dice_content.?.value.tracks) |track| {
-                const stream = try loadChecked(init_context, root, track);
+                const stream = try loadChecked(init_context, root, track, allow_modified);
                 if (track.id == .area_b) self.area_b = stream else self.dice = stream;
             }
         }
@@ -114,7 +119,7 @@ pub const Player = struct {
                     if (!std.mem.eql(u8, track.sha256, other.sha256) or track.volume != other.volume or track.loop_start_frame != other.loop_start_frame or track.sample_rate != other.sample_rate or track.frames != other.frames) return error.ConflictingFieldAudio;
                     continue;
                 }
-                const stream = try loadChecked(init_context, root, track);
+                const stream = try loadChecked(init_context, root, track, allow_modified);
                 switch (track.id) {
                     .area_b => self.area_b = stream,
                     .ruins => self.ruins = stream,
@@ -135,7 +140,7 @@ pub const Player = struct {
         if (defeat_bytes) |raw| {
             defer allocator.free(raw);
             self.defeat_content = try route.loadDefeat(allocator, raw);
-            self.defeat = try loadChecked(init_context, root, self.defeat_content.?.value.track());
+            self.defeat = try loadChecked(init_context, root, self.defeat_content.?.value.track(), allow_modified);
         }
         const sound_bytes: ?[]u8 = route.readNativeManifest(directory, init_context.io, allocator, route.SoundContent.manifest_path, route.SoundContent.max_bytes) catch |err| switch (err) {
             error.FileNotFound => null,
@@ -147,9 +152,11 @@ pub const Player = struct {
             for (self.sound_content.?.value.cues, 0..) |cue, index| {
                 const file = try std.fs.path.joinZ(allocator, &.{ root, "audio/sfx", cue.path });
                 defer allocator.free(file);
-                const wave_bytes = try std.Io.Dir.cwd().readFileAlloc(init_context.io, file, allocator, .limited(@as(usize, cue.frames) * 4 + 45));
-                defer allocator.free(wave_bytes);
-                if (!cue.matches(wave_bytes)) return error.BattleSoundResourceMismatch;
+                if (!allow_modified) {
+                    const wave_bytes = try std.Io.Dir.cwd().readFileAlloc(init_context.io, file, allocator, .limited(@as(usize, cue.frames) * 4 + 45));
+                    defer allocator.free(wave_bytes);
+                    if (!cue.matches(wave_bytes)) return error.BattleSoundResourceMismatch;
+                }
                 self.sounds[index] = rl.loadSound(file) catch return error.BattleSoundUnavailable;
             }
         }
@@ -158,13 +165,15 @@ pub const Player = struct {
         return self;
     }
 
-    fn loadChecked(init_context: std.process.Init, root: []const u8, track: route.StreamTrack) !rl.Music {
+    fn loadChecked(init_context: std.process.Init, root: []const u8, track: route.StreamTrack, allow_modified: bool) !rl.Music {
         const allocator = init_context.gpa;
-        const file = try std.fs.path.join(allocator, &.{ root, "audio", track.path });
-        defer allocator.free(file);
-        const wave_bytes = try std.Io.Dir.cwd().readFileAlloc(init_context.io, file, allocator, .limited(@as(usize, track.frames) * 4 + 1024));
-        defer allocator.free(wave_bytes);
-        if (!track.matches(wave_bytes)) return error.BattleAudioResourceMismatch;
+        if (!allow_modified) {
+            const file = try std.fs.path.join(allocator, &.{ root, "audio", track.path });
+            defer allocator.free(file);
+            const wave_bytes = try std.Io.Dir.cwd().readFileAlloc(init_context.io, file, allocator, .limited(@as(usize, track.frames) * 4 + 1024));
+            defer allocator.free(wave_bytes);
+            if (!track.matches(wave_bytes)) return error.BattleAudioResourceMismatch;
+        }
         const relative = try std.fs.path.join(allocator, &.{ "audio", track.path });
         defer allocator.free(relative);
         var stream = load(allocator, root, relative) orelse return error.BattleAudioStreamUnavailable;
@@ -603,7 +612,7 @@ pub const Player = struct {
 
     pub fn updateWar(self: *Player, session: anytype) !void {
         if (!self.ready) return;
-        if (self.war == null) self.war = try WarAudio.openForPlayback(self.io.?, self.allocator.?, self.root_dir.?, true);
+        if (self.war == null) self.war = try WarAudio.openForPlaybackWithOptions(self.io.?, self.allocator.?, self.root_dir.?, true, self.allow_modified);
         self.war.?.update(session, self.volume, self.effects_volume);
     }
 

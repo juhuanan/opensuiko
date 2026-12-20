@@ -10,7 +10,11 @@ pub const Platform = struct {
     transport: sound.Transport = .{},
 
     pub fn openForPlayback(io: std.Io, allocator: std.mem.Allocator, root: []const u8, device: bool) !Platform {
-        return open(io, allocator, root, device) catch |err| switch (err) {
+        return openForPlaybackWithOptions(io, allocator, root, device, false);
+    }
+
+    pub fn openForPlaybackWithOptions(io: std.Io, allocator: std.mem.Allocator, root: []const u8, device: bool, allow_modified: bool) !Platform {
+        return openWithOptions(io, allocator, root, device, allow_modified) catch |err| switch (err) {
             error.WarAudioNotInstalled => {
                 if (device) std.log.warn("War audio is missing from the content package. Use compile-war-audio to add audio/war.", .{});
                 return .{};
@@ -21,6 +25,10 @@ pub const Platform = struct {
 
     /// Headless checks traverse exactly the same package and WAV validation path.
     pub fn open(io: std.Io, allocator: std.mem.Allocator, root: []const u8, device: bool) !Platform {
+        return openWithOptions(io, allocator, root, device, false);
+    }
+
+    pub fn openWithOptions(io: std.Io, allocator: std.mem.Allocator, root: []const u8, device: bool, allow_modified: bool) !Platform {
         const folder = try std.fs.path.join(allocator, &.{ root, "audio/war" });
         defer allocator.free(folder);
         var dir = std.Io.Dir.cwd().openDir(io, folder, .{}) catch |err| switch (err) {
@@ -37,7 +45,7 @@ pub const Platform = struct {
         errdefer self.deinit();
         for (parsed.value.tracks, &self.music) |track, *music| {
             const name = sound.filename(@backingInt(track.score));
-            try verify(io, allocator, dir, &name, track.file, 37800);
+            if (!allow_modified) try verify(io, allocator, dir, &name, track.file, 37800);
             music.* = .{ .stream = null, .restart_ticks = track.restart_ticks, .volume = track.volume };
             if (device) {
                 const path = try std.fs.path.joinZ(allocator, &.{ folder, &name });
@@ -49,7 +57,7 @@ pub const Platform = struct {
         }
         for (parsed.value.effects, &self.effects) |effect, *voice| {
             const name = sound.filename(@backingInt(effect.cue));
-            try verify(io, allocator, dir, &name, effect.file, 44100);
+            if (!allow_modified) try verify(io, allocator, dir, &name, effect.file, 44100);
             if (device) {
                 const path = try std.fs.path.joinZ(allocator, &.{ folder, &name });
                 defer allocator.free(path);
