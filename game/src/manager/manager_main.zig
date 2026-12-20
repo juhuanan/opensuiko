@@ -239,7 +239,7 @@ const App = struct {
         @memcpy(self.active_pkg_label[0..ln], label[0..ln]);
         self.active_pkg_label_len = ln;
 
-        if (playground.Playground.init(self.init_ctx, abs_path)) |pg_val| {
+        if (playground.Playground.initWithOptions(self.init_ctx, abs_path, self.allow_modified)) |pg_val| {
             self.pg = pg_val;
             self.pg_view = playground_view.SandboxRenderer.init(self.gpa, self.pg.?) catch null;
             self.asset_index = try manager_state.AssetIndex.scan(self.io, self.gpa, abs_path, &self.pg.?.boot);
@@ -710,8 +710,16 @@ const App = struct {
         // Top-right active package + mod mode + shaders + validate + launch buttons
         if (gui.toggleButton(.{ .x = w - 418, .y = 8, .w = 92, .h = 30 }, "Mod Mode", self.allow_modified)) {
             self.allow_modified = !self.allow_modified;
+            if (self.active_pkg_path) |pkg| {
+                const path_copy = self.gpa.dupe(u8, pkg) catch null;
+                defer if (path_copy) |p| self.gpa.free(p);
+                var label_copy: [128]u8 = @splat(0);
+                const label_len = self.active_pkg_label_len;
+                @memcpy(label_copy[0..label_len], self.active_pkg_label[0..label_len]);
+                if (path_copy) |p| self.openPackage(p, label_copy[0..label_len]) catch {};
+            }
             self.setStatus(if (self.allow_modified)
-                "Mod Mode ON: Validate & Play Game bypass retail SHA-256 pins (structural checks stay active)."
+                "Mod Mode ON: in-app tabs, Validate, and Play Game bypass retail SHA-256 pins (structural checks stay active)."
             else
                 "Mod Mode OFF: strict retail SHA-256 verification active.");
         }

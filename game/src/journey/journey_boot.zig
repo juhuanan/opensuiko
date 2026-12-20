@@ -298,6 +298,16 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
 /// `disc-source.zon` against the executable's compile-time `-Dpackage-content`.
 /// Used by multi-package tools such as `suikoden-manager` and cross-region tests.
 pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey_files: bool, diagnostic: *journey_content.Diagnostic) !Boot {
+    return loadDirectoryWithOptions(init, dir_path, check_journey_files, diagnostic, null);
+}
+
+pub fn loadDirectoryWithOptions(
+    init: std.process.Init,
+    dir_path: []const u8,
+    check_journey_files: bool,
+    diagnostic: *journey_content.Diagnostic,
+    allow_modified_override: ?bool,
+) !Boot {
     const allocator = init.gpa;
     const executable_directory = try std.process.executableDirPathAlloc(init.io, allocator);
     defer allocator.free(executable_directory);
@@ -305,7 +315,7 @@ pub fn loadDirectory(init: std.process.Init, dir_path: []const u8, check_journey
     defer content_diagnostic.deinit();
     const path = try allocator.dupe(u8, dir_path);
     errdefer allocator.free(path);
-    const allow_modified = if (init.environ_map.get("OPENSUIKO_ALLOW_MODIFIED")) |v|
+    const allow_modified = allow_modified_override orelse if (init.environ_map.get("OPENSUIKO_ALLOW_MODIFIED")) |v|
         (v.len > 0 and !std.mem.eql(u8, v, "0"))
     else
         false;

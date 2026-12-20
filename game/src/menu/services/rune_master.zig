@@ -54,29 +54,65 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
                     const combat = state.combat.?;
                     const profile = combat.partyProfile(state.target);
                     if (state.phase == .confirm_rune_attach) {
+                        const slots = combat.characterAt(state.target).rune_slots;
+                        const free_slot: ?@import("battle").RuneSlot = if (slots.right_hand == null)
+                            .right_hand
+                        else if (slots.left_hand == null)
+                            .left_hand
+                        else if (slots.head == null)
+                            .head
+                        else
+                            null;
                         if (profile.rune_locked) {
                             state.message = "This rune cannot be removed or replaced.";
-                        } else if (combat.characterAt(state.target).rune != null) {
-                            state.message = "Remove the current rune first.";
+                        } else if (free_slot == null) {
+                            state.message = "Remove a current rune first.";
                         } else if (state.slot >= state.s2_bag_len) {
                             state.message = "No usable rune or crystal was selected.";
                         } else if (pause.State.s2RuneIndex(combat, state.s2_bag_buf[state.slot])) |rune_idx| {
-                            combat.characterMut(state.target).rune = rune_idx;
-                            combat.characterMut(state.target).rune_slots.right_hand = rune_idx;
+                            combat.attachRuneSlot(state.target, free_slot.?, rune_idx) catch {
+                                state.message = "No usable rune or crystal was selected.";
+                                state.member = state.target;
+                                state.character_page = .rune_service;
+                                state.phase = .character_notice;
+                                return;
+                            };
                             combat.refreshMagicCapacity(state.target);
                             _ = state.s2BagRemove(state.slot);
                             state.message = "Rune changed. Spell charges preserved.";
                         } else state.message = "No usable rune or crystal was selected.";
                     } else {
+                        const slots = combat.characterAt(state.target).rune_slots;
+                        const remove_slot: ?@import("battle").RuneSlot = if (slots.right_hand != null)
+                            .right_hand
+                        else if (slots.left_hand != null)
+                            .left_hand
+                        else if (slots.head != null)
+                            .head
+                        else
+                            null;
                         if (profile.rune_locked) {
                             state.message = "This rune cannot be removed or replaced.";
-                        } else if (combat.characterAt(state.target).rune) |rune_idx| {
+                        } else if (remove_slot != null or combat.characterAt(state.target).rune != null) {
                             if (state.s2_bag_len >= state.s2_bag_buf.len) {
                                 state.message = "Make room in the party bag first.";
                             } else {
-                                const def = combat.content.systems.?.runes[rune_idx];
-                                combat.characterMut(state.target).rune = null;
-                                combat.characterMut(state.target).rune_slots.right_hand = null;
+                                const removed_idx = if (remove_slot) |sl| blk: {
+                                    const ri = slots.slot(sl).?;
+                                    combat.detachRuneSlot(state.target, sl) catch {
+                                        state.message = "This rune cannot be removed or replaced.";
+                                        state.member = state.target;
+                                        state.character_page = .rune_service;
+                                        state.phase = .character_notice;
+                                        return;
+                                    };
+                                    break :blk ri;
+                                } else blk: {
+                                    const ri = combat.characterAt(state.target).rune.?;
+                                    combat.characterMut(state.target).rune = null;
+                                    break :blk ri;
+                                };
+                                const def = combat.content.systems.?.runes[removed_idx];
                                 _ = state.s2BagPush(.{
                                     .category = 2,
                                     .index = pause.State.s2ParseId("s2_embl_", def.id) orelse 0,

@@ -383,14 +383,12 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
             context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) context.label(.menu, "Remove", "Remove") else bag[index - 1].name }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
         }
         const selected = if (menu.slot == 0 or menu.slot > bag.len) null else pause.State.s2EquipmentIndex(combat, bag[menu.slot - 1]);
-        var preview = combat.*;
         const available = if (menu.slot == 0 or selected != null) checked: {
             combat.checkEquipment(menu.member, menu.equipment_slot, selected) catch break :checked false;
             break :checked true;
         } else false;
-        if (available) preview.characterMut(menu.member).loadout.set(menu.equipment_slot, selected);
         const current = combat.stats(menu.member);
-        const next = preview.stats(menu.member);
+        const next = if (available) combat.previewStatsWithEquipment(menu.member, menu.equipment_slot, selected) else current;
         context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "ATK", "ATK"), current.attack, next.attack, context.label(.menu, "DEF", "DEF"), current.defense, next.defense }, 174, 290, 15, .sky_blue);
         context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "MGC", "MGC"), current.magic, next.magic, context.label(.menu, "SPD", "SPD"), current.speed, next.speed }, 174, 315, 15, .sky_blue);
         menuText(context, "Z: equip/remove   X: back", 174, 350, 14, .light_gray);
@@ -407,25 +405,49 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
         context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) context.label(.menu, "Remove", "Remove") else stackName(context, inventory.slots[index - 1].?) }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
     }
     const selected = if (menu.slot == 0) null else combat.gearIndex(inventory.slots[menu.slot - 1].?.id);
-    var preview = combat.*;
     const available = if (menu.slot == 0 or selected != null) checked: {
         combat.checkEquipment(menu.member, menu.equipment_slot, selected) catch break :checked false;
         break :checked true;
     } else false;
-    if (available) preview.characterMut(menu.member).loadout.set(menu.equipment_slot, selected);
     const current = combat.stats(menu.member);
-    const next = preview.stats(menu.member);
+    const next = if (available) combat.previewStatsWithEquipment(menu.member, menu.equipment_slot, selected) else current;
     context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "ATK", "ATK"), current.attack, next.attack, context.label(.menu, "DEF", "DEF"), current.defense, next.defense }, 174, 290, 15, .sky_blue);
     context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "MGC", "MGC"), current.magic, next.magic, context.label(.menu, "SPD", "SPD"), current.speed, next.speed }, 174, 315, 15, .sky_blue);
     menuText(context, "Z: equip/remove   X: back", 174, 350, 14, .light_gray);
+}
+
+fn formatMemberRunes(combat: anytype, member: usize, context: *const ui.Context, buf: []u8) []const u8 {
+    const ch = combat.characterAt(member);
+    const rules = combat.content.systems orelse return context.label(.menu, "None", "None");
+    if (!ch.rune_slots.isEmpty()) {
+        var pos: usize = 0;
+        const pairs = [_]struct { tag: []const u8, idx: ?usize }{
+            .{ .tag = "RH:", .idx = ch.rune_slots.right_hand },
+            .{ .tag = "LH:", .idx = ch.rune_slots.left_hand },
+            .{ .tag = "HD:", .idx = ch.rune_slots.head },
+        };
+        for (pairs) |pair| if (pair.idx) |ri| if (ri < rules.runes.len) {
+            const r = rules.runes[ri];
+            const sep: []const u8 = if (pos > 0) " " else "";
+            const piece = std.fmt.bufPrint(buf[pos..], "{s}{s}{s}", .{ sep, pair.tag, context.label(.rune, r.id, r.name) }) catch break;
+            pos += piece.len;
+        };
+        if (pos > 0) return buf[0..pos];
+    }
+    if (combat.primaryOrSlotRune(member)) |r| return context.label(.rune, r.id, r.name);
+    return context.label(.menu, "None", "None");
 }
 
 fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) void {
     const combat = menu.combat.?;
     frame(context, layout.detail_344);
     context.numberText("{s}: {s}", .{ context.label(.menu, "Rune", "Rune"), context.memberName(combat.progress.party.at(menu.member)) }, 174, 64, 20, .gold);
-    if (combat.rune(menu.member)) |rune| {
+    if (combat.primaryOrSlotRune(menu.member)) |rune| {
         context.numberText("{s}  {s} {d}", .{ context.label(.rune, rune.id, rune.name), context.label(.menu, "MGC", "MGC"), combat.stats(menu.member).magic }, 174, 99, 17, .sky_blue);
+        if (menu.is_s2 and combat.characterAt(menu.member).rune_slots.count() > 1) {
+            var slot_buf: [96]u8 = undefined;
+            context.text(formatMemberRunes(combat, menu.member, context, &slot_buf), 174, 121, 11, .light_gray);
+        }
         for (rune.spell_names, rune.spells, 0..) |name, spell, i| {
             const usable = spell != null and combat.content.systems.?.spells[spell.?].allies and combat.content.systems.?.spells[spell.?].field_use and combat.canCast(menu.member, spell.?);
             context.numberText("{s}{s}", .{ if (menu.slot == i) "> " else "  ", name }, 174, 140 + @as(i32, @intCast(i)) * 35, 16, if (usable) .ray_white else .gray);
@@ -437,10 +459,14 @@ fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) vo
     if (!menu.travel_context) context.numberText("{s}Manage: attach / remove", .{if (menu.slot == 4) "> " else "  "}, 174, 282, 16, .gold);
     menuText(context, "Left/Right: member   Enter: use", 174, 353, 14, .light_gray);
     if (menu.phase == .rune_target) {
-        context.window(158, 92, 344, 254);
-        const spell = combat.content.systems.?.spells[combat.rune(menu.member).?.spells[menu.slot].?];
-        menuText(context, if (spell.group) "All allies" else "Rune target", 174, 108, 20, .gold);
-        for (game.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  {s} {d}/{d}", .{ if (spell.group or menu.target == i) "> " else "  ", context.memberName(member), context.label(.menu, "HP", "HP"), member.hp, member.max_hp }, 174, 144 + @as(i32, @intCast(i)) * 29, 16, .ray_white);
+        if (combat.primaryOrSlotRune(menu.member)) |active_rune| {
+            if (menu.slot < active_rune.spells.len) if (active_rune.spells[menu.slot]) |spell_idx| {
+                context.window(158, 92, 344, 254);
+                const spell = combat.content.systems.?.spells[spell_idx];
+                menuText(context, if (spell.group) "All allies" else "Rune target", 174, 108, 20, .gold);
+                for (game.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  {s} {d}/{d}", .{ if (spell.group or menu.target == i) "> " else "  ", context.memberName(member), context.label(.menu, "HP", "HP"), member.hp, member.max_hp }, 174, 144 + @as(i32, @intCast(i)) * 29, 16, .ray_white);
+            };
+        }
     }
 }
 
@@ -462,7 +488,12 @@ fn drawStrength(menu: pause.State, game: field.State, context: *const ui.Context
                 } else context.label(.menu, "None", "None");
                 context.numberText("{s}: {s}", .{ context.label(.menu, labels[i], labels[i]), name }, 178, 195 + @as(i32, @intCast(i)) * 22, 15, .ray_white);
             }
-            context.numberText("{s}: {s}", .{ context.label(.menu, "Rune", "Rune"), if (combat.rune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else context.label(.menu, "None", "None") }, 178, 309, 15, .sky_blue);
+            var rune_buf: [96]u8 = undefined;
+            const rune_summary = if (menu.is_s2) formatMemberRunes(combat, menu.member, context, &rune_buf) else if (combat.primaryOrSlotRune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else context.label(.menu, "None", "None");
+            context.numberText("{s}: {s}", .{ context.label(.menu, "Rune", "Rune"), rune_summary }, 178, 309, 14, .sky_blue);
+            if (menu.is_s2 and combat.characterAt(menu.member).extra.s2_weapon_rune != .none) {
+                context.numberText("Wpn Rune: {s}", .{combat.characterAt(menu.member).extra.s2_weapon_rune.label()}, 178, 330, 13, .gold);
+            }
         } else {
             const stats = combat.stats(menu.member);
             context.numberText("{s} {d}    {s} {d}/1000", .{ context.label(.menu, "LV", "Level"), combat.characterAt(menu.member).level, context.label(.menu, "EXP", "EXP"), combat.characterAt(menu.member).experience }, 178, 195, 16, .sky_blue);
@@ -485,7 +516,9 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
     frame(context, layout.wide);
     menuText(context, if (menu.rune_from_menu) "Rune management" else "Rune master", 48, 72, 22, .gold);
     if (menu.phase == .rune_service) {
-        context.numberText("{s}: {s}", .{ context.memberName(combat.progress.party.at(menu.member)), if (combat.rune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else context.label(.menu, "None", "No rune") }, 48, 121, 18, .ray_white);
+        var rune_buf: [96]u8 = undefined;
+        const rune_summary = if (menu.is_s2) formatMemberRunes(combat, menu.member, context, &rune_buf) else if (combat.primaryOrSlotRune(menu.member)) |rune| context.label(.rune, rune.id, rune.name) else context.label(.menu, "None", "No rune");
+        context.numberText("{s}: {s}", .{ context.memberName(combat.progress.party.at(menu.member)), rune_summary }, 48, 121, 17, .ray_white);
         if (combat.partyProfile(menu.member).rune_locked) menuText(context, "Fixed rune", 48, 150, 15, .gold);
         for ([_][]const u8{ "Attach crystal", "Remove rune", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.service_action == index) "> " else "  ", context.label(.menu, label, label) }, 48, 190 + @as(i32, @intCast(index)) * 32, 18, .ray_white);
         menuText(context, "Prototype service: no fee.", 48, 304, 14, .sky_blue);
@@ -497,8 +530,10 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
             menuText(context, "Orbs in Party Bag", 48, 144, 16, .ray_white);
             const start = menu.slot -| 5;
             if (bag.len == 0) menuText(context, "No items", 48, 185, 17, .light_gray);
+            const slots = combat.characterAt(menu.target).rune_slots;
+            const has_open_slot = slots.right_hand == null or slots.left_hand == null or slots.head == null;
             for (start..@min(start + 6, bag.len)) |index| {
-                const usable = pause.State.s2RuneIndex(combat, bag[index]) != null and !combat.partyProfile(menu.target).rune_locked and combat.characterAt(menu.target).rune == null;
+                const usable = pause.State.s2RuneIndex(combat, bag[index]) != null and !combat.partyProfile(menu.target).rune_locked and has_open_slot;
                 context.numberText("{s}{s}", .{ if (menu.slot == index) "> " else "  ", bag[index].name }, 48, 180 + @as(i32, @intCast(index - start)) * 22, 16, if (usable) .ray_white else .gray);
             }
             menuText(context, "Up/Down: item   Z: select", 48, 334, 14, .light_gray);
@@ -532,9 +567,7 @@ fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
     context.numberText("{s}: {s}", .{ context.memberName(combat.progress.party.at(menu.member)), combat.weaponName(menu.member) }, 48, 120, 20, .ray_white);
     context.numberText("Weapon {s} {d}   {s} {d}", .{ context.label(.menu, "LV", "level"), level, context.label(.menu, "ATK", "ATK"), combat.stats(menu.member).attack }, 48, 163, 18, .ray_white);
     if (combat.sharpenPrice(menu.member, menu.service_limit)) |price| {
-        var preview = combat.*;
-        preview.characterMut(menu.member).weapon_level += 1;
-        const next = preview.stats(menu.member).attack;
+        const next = combat.previewStatsWithWeaponLevel(menu.member, level + 1).attack;
         context.numberText("{s} {d} -> {d}   {s} {d} -> {d}", .{ context.label(.menu, "LV", "Level"), level, level + 1, context.label(.menu, "ATK", "ATK"), combat.stats(menu.member).attack, next }, 48, 211, 18, .sky_blue);
         context.numberText("Price: {d} {s}", .{ price, context.label(.menu, "bits", "bits") }, 48, 245, 18, .ray_white);
         if (menu.phase == .confirm_blacksmith) drawYesNo(context, menu.yes, 48, 294, 20, .ray_white);

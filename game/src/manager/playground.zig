@@ -70,6 +70,10 @@ pub const Playground = struct {
     s1_war_parsed: ?war.ParsedPacket = null,
 
     pub fn init(init_ctx: std.process.Init, pkg_dir: []const u8) !*Playground {
+        return initWithOptions(init_ctx, pkg_dir, null);
+    }
+
+    pub fn initWithOptions(init_ctx: std.process.Init, pkg_dir: []const u8, allow_modified: ?bool) !*Playground {
         var diag: journey_content.Diagnostic = .{};
         const self = try init_ctx.gpa.create(Playground);
         errdefer init_ctx.gpa.destroy(self);
@@ -77,7 +81,7 @@ pub const Playground = struct {
         self.* = .{
             .gpa = init_ctx.gpa,
             .io = init_ctx.io,
-            .boot = try journey_boot.loadDirectory(init_ctx, pkg_dir, false, &diag),
+            .boot = try journey_boot.loadDirectoryWithOptions(init_ctx, pkg_dir, false, &diag, allow_modified),
             .state = undefined,
             .arena = std.heap.ArenaAllocator.init(init_ctx.gpa),
         };
@@ -371,20 +375,15 @@ test "Playground initializes cleanly and launches Battle, Duel, and War on s2-op
     const candidates = [_][]const u8{
         "kit/work/scratch/s2-opening",
         "../kit/work/scratch/s2-opening",
-        "../../scratch/s2-opening",
-        "../../../scratch/s2-opening",
     };
     const io = std.testing.io;
-    const abs_pack: [:0]u8 = for (candidates) |cand| {
-        if (std.Io.Dir.cwd().realPathFileAlloc(io, cand, std.testing.allocator)) |real| {
-            if (std.Io.Dir.cwd().openDir(io, real, .{})) |d| {
-                var dir = d;
-                dir.close(io);
-                break real;
-            } else |_| std.testing.allocator.free(real);
+    const pack_path: []const u8 = for (candidates) |cand| {
+        if (std.Io.Dir.cwd().openDir(io, cand, .{})) |d| {
+            var dir = d;
+            dir.close(io);
+            break cand;
         } else |_| {}
     } else return;
-    defer std.testing.allocator.free(abs_pack);
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -400,7 +399,7 @@ test "Playground initializes cleanly and launches Battle, Duel, and War on s2-op
         .preopens = .empty,
     };
 
-    var pg = try Playground.init(init, abs_pack);
+    var pg = try Playground.init(init, pack_path);
     defer pg.deinit();
 
     try std.testing.expect(pg.scenarioCount(.party_battle) >= 1);

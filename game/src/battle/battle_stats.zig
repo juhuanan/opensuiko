@@ -143,6 +143,20 @@ pub fn stats(self: *const State, index: usize) Stats {
     return self.withTemporaryStats(index, result);
 }
 
+pub fn previewStatsWithEquipment(self: *const State, index: usize, slot: systems.EquipmentSlot, item: ?usize) Stats {
+    if (index >= self.partyCount()) return self.stats(index);
+    var owned = self.ownedMember(index);
+    owned.loadout.set(slot, item);
+    return self.withTemporaryStats(index, equippedStats(self.content, owned, self.weaponAugment(index)));
+}
+
+pub fn previewStatsWithWeaponLevel(self: *const State, index: usize, weapon_level: u8) Stats {
+    if (index >= self.partyCount()) return self.stats(index);
+    var owned = self.ownedMember(index);
+    owned.weapon_level = weapon_level;
+    return self.withTemporaryStats(index, equippedStats(self.content, owned, self.weaponAugment(index)));
+}
+
 pub fn equippedStats(content: battle.Content, owned_member: battle.OwnedMember, augment: systems.WeaponAugment) Stats {
     return content.characterRules().equippedStats(owned_member, augment);
 }

@@ -92,20 +92,30 @@ pub fn drawMapsTab(self: anytype, area: gui.Rect) void {
         rl.drawRectangleLinesEx(.{ .x = ox, .y = oy, .width = rw_f, .height = rh_f }, 1.0, gui.border_col);
 
         if (scene_tex) |tex| {
-            for (room.draws) |d| {
-                const is_fg = d.depth > 16;
-                if (is_fg and !self.show_fg) continue;
-                if (!is_fg and !self.show_bg) continue;
-                const sampled = d.sample(self.anim_ticks);
-                rl.drawTexturePro(
-                    tex,
-                    .{ .x = @floatFromInt(sampled.rect.x), .y = @floatFromInt(sampled.rect.y), .width = @floatFromInt(sampled.rect.w), .height = @floatFromInt(sampled.rect.h) },
-                    .{ .x = ox + @as(f32, @floatFromInt(sampled.x)) * self.map_zoom, .y = oy + @as(f32, @floatFromInt(sampled.y)) * self.map_zoom, .width = @as(f32, @floatFromInt(sampled.rect.w)) * self.map_zoom, .height = @as(f32, @floatFromInt(sampled.rect.h)) * self.map_zoom },
-                    .{ .x = 0, .y = 0 },
-                    0,
-                    .white,
-                );
-            }
+            if (self.frame_arena.allocator().alloc(usize, room.draws.len)) |draw_indices| {
+                for (draw_indices, 0..) |*slot, i| slot.* = i;
+                std.mem.sort(usize, draw_indices, room.draws, struct {
+                    fn less(draws: []const field.Draw, a: usize, b: usize) bool {
+                        if (draws[a].depth == draws[b].depth) return a < b;
+                        return draws[a].depth < draws[b].depth;
+                    }
+                }.less);
+                for (draw_indices) |di| {
+                    const d = room.draws[di];
+                    const is_fg = d.depth > 16;
+                    if (is_fg and !self.show_fg) continue;
+                    if (!is_fg and !self.show_bg) continue;
+                    const sampled = d.sample(self.anim_ticks);
+                    rl.drawTexturePro(
+                        tex,
+                        .{ .x = @floatFromInt(sampled.rect.x), .y = @floatFromInt(sampled.rect.y), .width = @floatFromInt(sampled.rect.w), .height = @floatFromInt(sampled.rect.h) },
+                        .{ .x = ox + @as(f32, @floatFromInt(sampled.x)) * self.map_zoom, .y = oy + @as(f32, @floatFromInt(sampled.y)) * self.map_zoom, .width = @as(f32, @floatFromInt(sampled.rect.w)) * self.map_zoom, .height = @as(f32, @floatFromInt(sampled.rect.h)) * self.map_zoom },
+                        .{ .x = 0, .y = 0 },
+                        0,
+                        .white,
+                    );
+                }
+            } else |_| {}
         }
 
         // Collision Grid (16px cells)
