@@ -78,20 +78,19 @@ pub fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceReque
     switch (svc.kind) {
         .inn => {
             const rate: u16 = if (resource) |r| r.potch_per_member orelse svc.price_per_member else svc.price_per_member;
-            const cost: u32 = @as(u32, rate) * @as(u32, @intCast(state.field_state.progress.party.len));
-            if (cost > 0 and state.field_state.progress.money < cost) {
+            const cost: u32 = @as(u32, rate) * @as(u32, @intCast(state.combat.progress.party.len));
+            if (cost > 0 and !state.spendMoney(cost)) {
                 state.menu.notify("Not enough potch.");
                 return .none;
             }
-            state.field_state.progress.money -= cost;
-            for (0..state.field_state.progress.party.len) |i| {
-                const member = state.field_state.progress.party.at(i);
+            for (0..state.combat.progress.party.len) |i| {
+                const member = state.combat.progress.party.at(i);
                 member.hp = member.max_hp;
                 member.rune_charges = member.max_rune_charges;
                 member.status = .healthy;
             }
             state.field_state.rest_ticks = 60;
-            state.syncProgressFromField();
+            state.syncProgressToField();
             return .none;
         },
         .item_shop, .armor_shop, .hq_shop, .trading_post, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point, .bathhouse, .library, .window_styles, .sound_themes, .music_player => {

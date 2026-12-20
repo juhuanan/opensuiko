@@ -164,11 +164,13 @@ fn validateStrikeReactions(bundle: *const journey_content.Bundle) !void {
 }
 
 fn run(init: std.process.Init, args: []const [:0]const u8, diagnostic: *journey_content.Diagnostic) !void {
-    var boot_state = try boot.load(init, args, false, diagnostic);
+    const boot_state = try init.gpa.create(boot.Boot);
+    defer init.gpa.destroy(boot_state);
+    try boot.loadInto(boot_state, init, args, false, diagnostic);
     defer boot_state.deinit();
     validateStrikeReactions(&boot_state.bundle) catch |err| {
         diagnostic.* = .{ .path = "battle/spells.zon", .cause = err };
         return err;
     };
-    try frame.run(init, &boot_state);
+    try frame.run(init, boot_state);
 }

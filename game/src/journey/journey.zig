@@ -339,7 +339,14 @@ pub const S2State = struct {
 pub const State = struct {
     package: field.Package,
     data: Data,
+    /// Value-staged field state. `combat.progress` is the canonical persistent
+    /// progress; `field_state.progress` mirrors it so field events can stage
+    /// copies (`stageField`) and roll back atomically on error.
     field_state: field.State,
+    /// Persistent battle/party/wallet/story owner. Prefer the synchronized
+    /// helpers (`progress`, `setMoney`, `addMoney`, `spendMoney`,
+    /// `commitProgress`, `stageField`/`commitFieldTransaction`) over editing
+    /// one side directly.
     combat: battle.State,
     menu: pause.State = .{},
     mode: Mode = .field,
@@ -512,6 +519,22 @@ pub const State = struct {
         self.field_state.progress = next;
     }
 
+    pub fn setMoney(self: *State, amount: u32) void {
+        const clamped = @min(field.game_state.max_money, amount);
+        self.combat.progress.money = clamped;
+        self.field_state.progress.money = clamped;
+    }
+
+    pub fn addMoney(self: *State, delta: u32) void {
+        self.setMoney(self.combat.progress.money +| delta);
+    }
+
+    pub fn spendMoney(self: *State, cost: u32) bool {
+        if (self.combat.progress.money < cost) return false;
+        self.setMoney(self.combat.progress.money - cost);
+        return true;
+    }
+
     pub fn stageField(self: *const State) field.State {
         var staged = self.field_state;
         staged.progress = self.combat.progress;
@@ -656,7 +679,7 @@ pub const State = struct {
         return roster.swapReserve(self, member_id, reserve_id);
     }
 
-    pub fn canRecruitMaas(self: State) bool {
+    pub fn canRecruitMaas(self: *const State) bool {
         const definition = self.data.recruitment orelse return false;
         const story = self.combat.progress.story;
         return story.recruitment_tier >= definition.minimum_tier and !story.maas_recruited and !story.maas_recruitment_blocked;

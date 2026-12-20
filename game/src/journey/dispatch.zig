@@ -180,13 +180,12 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
                 });
                 if (done) |res| {
                     if (res.potch_reward > 0) {
-                        state.field_state.progress.money = @min(@as(u32, 999_999), state.field_state.progress.money +| res.potch_reward);
+                        state.addMoney(res.potch_reward);
                     }
                     if (state.s2.vm) |*vm| {
                         vm.last_choice = if (res.won) 0 else 1;
                     }
                     state.s2.minigame = null;
-                    state.syncProgressFromField();
                 }
             }
             state.elapsed_ticks +|= 1;
@@ -321,8 +320,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             });
             const money_delta = vm.takeMoneyDelta();
             if (money_delta > 0) {
-                state.field_state.progress.money +|= @intCast(money_delta);
-                state.combat.progress.money = state.field_state.progress.money;
+                state.addMoney(@intCast(money_delta));
             }
             if (vm.takeWarp()) |warp| {
                 if (state.package.roomIndex(warp.room_id)) |dest_idx| {
@@ -363,9 +361,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                         return .none;
                     },
                     .inn => |cost| {
-                        if (state.field_state.progress.money >= cost) {
-                            state.field_state.progress.money -= cost;
-                            state.combat.progress.money = state.field_state.progress.money;
+                        if (state.spendMoney(cost)) {
                             for (0..state.combat.partyCount()) |mi| {
                                 const m = state.combat.progress.party.at(mi);
                                 m.hp = m.max_hp;

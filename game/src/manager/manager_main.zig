@@ -125,10 +125,15 @@ const App = struct {
     cached_job_gen: u64 = std.math.maxInt(u64),
     cached_job_snap: ?runner.Snapshot = null,
 
-    fn initApp(init_ctx: std.process.Init) !App {
+    fn createApp(init_ctx: std.process.Init) !*App {
         const gpa = init_ctx.gpa;
         const io = init_ctx.io;
         const root = try library.defaultLibraryRoot(io, gpa, init_ctx.environ_map);
+        const app = gpa.create(App) catch |err| {
+            gpa.free(root);
+            return err;
+        };
+        errdefer gpa.destroy(app);
         rl.initAudioDevice();
         const audio_ok = rl.isAudioDeviceReady();
 
@@ -137,7 +142,7 @@ const App = struct {
         else
             false;
 
-        var app: App = .{
+        app.* = .{
             .init_ctx = init_ctx,
             .gpa = gpa,
             .io = io,
@@ -148,6 +153,7 @@ const App = struct {
             .frame_arena = std.heap.ArenaAllocator.init(gpa),
             .job_snap_arena = std.heap.ArenaAllocator.init(gpa),
         };
+        errdefer app.deinitApp();
         app.out_field.set("s2-custom");
         app.scope_custom_field.set("VA01,VA05");
         app.setStatus("Drop a PS1/PSP/PC/Saturn Suikoden disc or folder anywhere to detect & rip.");
@@ -987,8 +993,11 @@ pub fn main(init: std.process.Init) !void {
     });
     defer rl.closeWindow();
 
-    var app = try App.initApp(init);
-    defer app.deinitApp();
+    const app = try App.createApp(init);
+    defer {
+        app.deinitApp();
+        init.gpa.destroy(app);
+    }
 
     while (!rl.windowShouldClose()) {
         app.updateFrame(rl.getFrameTime());

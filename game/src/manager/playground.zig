@@ -81,14 +81,13 @@ pub const Playground = struct {
         self.* = .{
             .gpa = init_ctx.gpa,
             .io = init_ctx.io,
-            .boot = try journey_boot.loadDirectoryWithOptions(init_ctx, pkg_dir, false, &diag, allow_modified),
+            .boot = undefined,
             .state = undefined,
             .arena = std.heap.ArenaAllocator.init(init_ctx.gpa),
         };
-        errdefer {
-            self.arena.deinit();
-            self.boot.deinit();
-        }
+        errdefer self.arena.deinit();
+        try journey_boot.loadDirectoryWithOptionsInto(&self.boot, init_ctx, pkg_dir, false, &diag, allow_modified);
+        errdefer self.boot.deinit();
         self.state = &self.boot.state;
         self.state.bind();
         self.state.s2.live_battles = true;

@@ -28,8 +28,6 @@ pub fn register(
         }),
         .filters = if (world_filter orelse r.test_filter) |filter| &.{filter} else &.{},
     });
-    // Additive Opening field-event state; keep deep replay fixtures off the default test stack.
-    world_tests.stack_size = 64 * 1024 * 1024;
     const world_run = b.addRunArtifact(world_tests);
     b.step("test-world", "Check source world traversal and encounter boundaries without media").dependOn(&world_run.step);
     r.registerTestFile("tests/world.zig", &world_run.step);
@@ -45,7 +43,6 @@ pub fn register(
         "tests/world_rendering.zig",
         "tests/world_traversal.zig",
     }, world_test_deps, false)) |domain| {
-        domain.stack_size = world_tests.stack_size;
         domain.filters = world_tests.filters;
     }
 
@@ -480,8 +477,7 @@ pub fn register(
     _ = r.addTest(s2_slice_tests, "tests/s2_duel_campaign_package.zig", &.{ "journey_content", "duel", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
-    const s2_bridge_test = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "clear_data", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "audio_route" }, true);
-    s2_bridge_test.stack_size = 64 * 1024 * 1024;
+    _ = r.addTest(s2_slice_tests, "tests/s2_battle_bridge.zig", &.{ "clear_data", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "audio_route" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");

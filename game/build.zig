@@ -47,7 +47,7 @@ pub fn build(b: *std.Build) !void {
 
     const manager_deps: []const []const u8 = &.{ "battle", "duel", "field", "journey", "journey_boot", "journey_content", "manager_bgr555", "manager_library", "manager_runner", "manager_state", "manager_playground", "pause_menu", "platform_views", "raylib", "raylib_app", "shader_plugins", "ui", "war_content", "war_manifest_data", "war_view", "war_view_platform" };
     const manager_exe = r.addRayExe("suikoden-manager", "src/manager/manager_main.zig", raylib, manager_deps);
-    manager_exe.stack_size = 64 * 1024 * 1024;
+    if (target.result.os.tag == .windows) manager_exe.stack_size = 8 * 1024 * 1024;
     const install_manager = b.addInstallArtifact(manager_exe, .{});
     b.step("build-manager", "Build the standalone Asset Manager, Gallery & Combat Playground desktop tool").dependOn(&install_manager.step);
 
@@ -56,14 +56,13 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(manager_tests, "src/manager/library.zig", &.{}, false);
     _ = r.addTest(manager_tests, "src/manager/runner.zig", &.{}, false);
     _ = r.addTest(manager_tests, "src/manager/state.zig", &.{ "battle", "field", "journey_boot", "manager_bgr555" }, false);
-    const pg_test = r.addTest(manager_tests, "src/manager/playground.zig", &.{ "battle", "duel", "journey", "journey_boot", "journey_content", "pause_menu", "s2_event_runtime", "war", "war_scenarios_data", "war_session" }, true);
-    pg_test.stack_size = 64 * 1024 * 1024;
+    _ = r.addTest(manager_tests, "src/manager/playground.zig", &.{ "battle", "duel", "journey", "journey_boot", "journey_content", "pause_menu", "s2_event_runtime", "war", "war_scenarios_data", "war_session" }, true);
 
     const campaign_test = b.step("test-campaign", "Run consolidated campaign and domain integration tests");
 
     // Primary native executable (headless diagnostics, journey runtime, war mode).
     const journey_exe = r.addRayExe("suikoden-journey", "src/journey/journey_main.zig", raylib, &.{ "journey_boot", "journey_frame", "journey_content", "journey_persistence", "saturn_package", "psp_package", "war_mode", "raylib" });
-    journey_exe.stack_size = 64 * 1024 * 1024;
+    if (target.result.os.tag == .windows) journey_exe.stack_size = 8 * 1024 * 1024;
     const install_journey = b.addInstallArtifact(journey_exe, .{});
     b.getInstallStep().dependOn(&install_journey.step);
     b.step("build-journey", "Build only the connected game without launching a window").dependOn(&install_journey.step);
@@ -88,7 +87,6 @@ pub fn build(b: *std.Build) !void {
             .imports = r.imports(replay_deps),
         }),
     });
-    replay.stack_size = 64 * 1024 * 1024;
     b.step("simulation-replay", "Build the headless simulation replay runner").dependOn(&b.addInstallArtifact(replay, .{}).step);
 
     const install_exe = r.addHostTool("compile-install", "Auto-detect Suikoden I & II sources across platforms and export campaigns", "suikoden-install", "src/compiler/install_main.zig", install_deps);

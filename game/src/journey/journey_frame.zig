@@ -170,14 +170,18 @@ const App = struct {
     title_clock: clocks.FixedStepClock(pause.title.ticks_per_second) = .{},
     presentation: render_mod.Presentation = .{},
 
-    fn init(init_ctx: std.process.Init, boot_state: *boot.Boot, initial_state: journey.State) !App {
-        var app = App{
+    fn create(init_ctx: std.process.Init, boot_state: *boot.Boot, preferences: pause.settings.Value) !*App {
+        const app = try init_ctx.gpa.create(App);
+        errdefer init_ctx.gpa.destroy(app);
+        app.* = .{
             .init_ctx = init_ctx,
             .boot_state = boot_state,
-            .state = initial_state,
-            .resources = try resources_mod.Resources.init(init_ctx, boot_state, &initial_state),
+            .state = boot_state.state,
+            .resources = undefined,
             .title = boot_state.prepareTitle(),
         };
+        app.state.menu.preferences = preferences;
+        app.resources = try resources_mod.Resources.init(init_ctx, boot_state, &app.state);
         app.state.s2.live_battles = true;
         app.syncShaderChoices();
         _ = app.input.recovery.begin(.title);
@@ -197,12 +201,12 @@ const App = struct {
         self.state.releaseRestoredSave();
     }
 
-    fn resetSession(self: *App, next: journey.State, clear_edges: bool) void {
+    fn resetSessionFrom(self: *App, next: *const journey.State, clear_edges: bool) void {
         const preferences = self.state.menu.preferences;
         self.resources.movie_player.stop();
         self.resources.syncPartyBackground(false) catch {};
         self.state.releaseRestoredSave();
-        self.state = next;
+        self.state = next.*;
         self.state.s2.live_battles = true;
         self.state.bind();
         self.state.menu.preferences = preferences;
@@ -210,6 +214,11 @@ const App = struct {
         self.simulation_clock = .{};
         self.title_clock = .{};
         self.input.resetForGameplay(clear_edges);
+    }
+
+    fn resetNewGame(self: *App, clear_edges: bool) !void {
+        try self.boot_state.newStateNamedInto(&self.boot_state.state, null);
+        self.resetSessionFrom(&self.boot_state.state, clear_edges);
     }
 
     fn stepTitle(self: *App, frame_input: input_mod.FrameInput, frame_seconds: f32) !struct { running: bool, ticks: u8 } {
@@ -229,8 +238,8 @@ const App = struct {
         self.input.typed_len = 0;
         switch (step.effect) {
             .quit => return .{ .running = false, .ticks = 0 },
-            .start_opening => self.resetSession(step.opening.?.*, false),
-            .start_episode => self.resetSession(try self.boot_state.newState(), false),
+            .start_opening => self.resetSessionFrom(step.opening.?, false),
+            .start_episode => try self.resetNewGame(false),
             .inspect => if (self.boot_state.save_path) |save| {
                 persistence.apply(self.init_ctx, save, &self.state, .inspect_saves) catch {
                     self.title.message = "The save directory could not be read.";
@@ -266,7 +275,7 @@ const App = struct {
                 },
                 .launch_event_snapshot => self.title.message = "Event Viewer snapshot selected.",
                 .play_ending, .play_staff_roll => {
-                    self.resetSession(try self.boot_state.newState(), false);
+                    try self.resetNewGame(false);
                     if (self.state.startEnding(self.init_ctx.gpa)) |_| {
                         self.title.phase = .playing;
                     } else |_| {
@@ -303,7 +312,7 @@ const App = struct {
             self.resources.syncAudioVolumes(self.state.menu.preferences);
             _ = self.resources.post_shader.select(self.state.menu.preferences.shader.slice(), true);
         } else if (effect == .new_game) {
-            self.resetSession(try self.boot_state.newState(), true);
+            try self.resetNewGame(true);
         } else if (effect != .none) {
             if (self.boot_state.save_path) |save| {
                 persistence.apply(self.init_ctx, save, &self.state, effect) catch |err| {
@@ -445,8 +454,7 @@ const App = struct {
 
 pub fn run(init: std.process.Init, boot_state: *boot.Boot) !void {
     try atlas_checks.checkStartupAtlases(init.gpa, boot_state);
-    var initial_state = boot_state.state;
-    initial_state.menu.preferences = settings_platform.load(init, boot_state.save_path);
+    const preferences = settings_platform.load(init, boot_state.save_path);
     try raylib_app.initWindow(.{
         .width = 1280,
         .height = 960,
@@ -454,13 +462,16 @@ pub fn run(init: std.process.Init, boot_state: *boot.Boot) !void {
         .min_width = 640,
         .min_height = 480,
         .resizable = true,
-        .vsync = initial_state.menu.preferences.vsync,
+        .vsync = preferences.vsync,
         .high_dpi = true,
     });
     defer rl.closeWindow();
-    settings_platform.apply(initial_state.menu.preferences);
-    var app = try App.init(init, boot_state, initial_state);
-    defer app.deinit();
+    settings_platform.apply(preferences);
+    const app = try App.create(init, boot_state, preferences);
+    defer {
+        app.deinit();
+        init.gpa.destroy(app);
+    }
     app.state.bind();
     while (!rl.windowShouldClose()) {
         const frame_seconds = rl.getFrameTime();

@@ -159,7 +159,7 @@ pub const Boot = struct {
         return .{ .effect = effect, .opening = &self.state };
     }
 
-    pub fn namingDefault(self: Boot) []const u8 {
+    pub fn namingDefault(self: *const Boot) []const u8 {
         return self.seed.?.value.default_name;
     }
 
@@ -272,6 +272,14 @@ pub const Boot = struct {
 };
 
 pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_files: bool, diagnostic: *journey_content.Diagnostic) !Boot {
+    var result: Boot = undefined;
+    try loadInto(&result, init, args, check_journey_files, diagnostic);
+    return result;
+}
+
+/// Heap-friendly in-place variant of `load` so callers can initialize a
+/// heap-allocated `Boot` without placing it on the stack.
+pub fn loadInto(out: *Boot, init: std.process.Init, args: []const [:0]const u8, check_journey_files: bool, diagnostic: *journey_content.Diagnostic) !void {
     const allocator = init.gpa;
     const first: usize = 1;
     if (args.len > first + 1) return error.InvalidArguments;
@@ -291,7 +299,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
         return err;
     };
     defer content_location.deinit();
-    return loadDirectory(init, content_location.path, check_journey_files, diagnostic);
+    try loadDirectoryWithOptionsInto(out, init, content_location.path, check_journey_files, diagnostic, null);
 }
 
 /// Load a package directly from `dir_path` without comparing its
@@ -308,6 +316,19 @@ pub fn loadDirectoryWithOptions(
     diagnostic: *journey_content.Diagnostic,
     allow_modified_override: ?bool,
 ) !Boot {
+    var result: Boot = undefined;
+    try loadDirectoryWithOptionsInto(&result, init, dir_path, check_journey_files, diagnostic, allow_modified_override);
+    return result;
+}
+
+pub fn loadDirectoryWithOptionsInto(
+    out: *Boot,
+    init: std.process.Init,
+    dir_path: []const u8,
+    check_journey_files: bool,
+    diagnostic: *journey_content.Diagnostic,
+    allow_modified_override: ?bool,
+) !void {
     const allocator = init.gpa;
     const executable_directory = try std.process.executableDirPathAlloc(init.io, allocator);
     defer allocator.free(executable_directory);
@@ -430,9 +451,8 @@ pub fn loadDirectoryWithOptions(
         d.close(init.io);
         break :blk_gal true;
     } else |_| false;
-    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .s2_startup_logo = s2_startup_logo, .has_gallery_dir = has_gallery_dir, .members = members, .state = undefined };
-    try result.newStateNamedInto(&result.state, null);
-    return result;
+    out.* = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .s2_opening_media = s2_opening_media, .s2_startup_logo = s2_startup_logo, .has_gallery_dir = has_gallery_dir, .members = members, .state = undefined };
+    try out.newStateNamedInto(&out.state, null);
 }
 
 /// An explicit SUIKODEN_USER_DATA is the exact root on either game. Only the
