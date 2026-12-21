@@ -76,6 +76,7 @@ pub fn register(
         .{ "content_identity", "src/core/content_identity.zig", &.{} },
         .{ "s2_war_plan", "src/war/s2_deployment.zig", &.{"content_identity"} },
         .{ "s2_status_vram", "src/compiler/psx_vram.zig", &.{} },
+        .{ "compiler_shared", "src/compiler/shared.zig", &.{} },
         .{ "s2_ordinary_formations", "src/content/s2_ordinary_formations.zig", &.{} },
         .{ "zon_load", "src/core/zon_load.zig", &.{"content_identity"} },
         .{ "s2_item_catalogue", "src/content/s2_item_catalogue.zig", &.{"zon_load"} },

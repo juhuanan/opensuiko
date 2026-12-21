@@ -5,6 +5,7 @@ const modules = @import("build/modules.zig");
 const tests = @import("build/tests.zig");
 
 const install_deps = &[_][]const u8{
+    "compiler_shared",
     "character_ids",
     "growth_content",
     "character_content",

@@ -5,23 +5,24 @@
 //! and Sega Saturn (`T-9525G`), and dispatches native campaign compilation to a
 //! caller-chosen candidate output directory.
 const std = @import("std");
-const catalog = @import("catalog.zig");
-const cli_paths = @import("cli_paths.zig");
-const disc = @import("disc.zig");
-const pc_iso = @import("pc_iso.zig");
-const pc_package = @import("pc_package.zig");
-const pc_s2_journey = @import("pc_s2_journey.zig");
-const ps1_release = @import("ps1_release.zig");
-const psp_iso = @import("psp_iso.zig");
-const psp_package = @import("psp_package.zig");
-const psp_s1_journey = @import("psp_s1_journey.zig");
-const psp_s2_journey = @import("psp_s2_journey.zig");
-const s2_campaign_export = @import("s2_campaign_export.zig");
-const s2_release = @import("s2_release.zig");
-const saturn_playable = @import("saturn_playable.zig");
-const saturn_release = @import("saturn_release.zig");
-const saturn_vfs = @import("saturn_vfs.zig");
-const zon = @import("zon_fmt.zig");
+const shared = @import("compiler_shared");
+const catalog = shared.catalog;
+const cli_paths = shared.cli_paths;
+const disc = shared.disc;
+const pc_iso = @import("pc/pc_iso.zig");
+const pc_package = @import("pc/pc_package.zig");
+const pc_s2_journey = @import("pc/pc_s2_journey.zig");
+const ps1_release = shared.ps1_release;
+const psp_iso = @import("psp/psp_iso.zig");
+const psp_package = @import("psp/psp_package.zig");
+const psp_s1_journey = @import("psp/psp_s1_journey.zig");
+const psp_s2_journey = @import("psp/psp_s2_journey.zig");
+const s2_campaign_export = @import("s2/s2_campaign_export.zig");
+const s2_release = @import("s2/s2_release.zig");
+const saturn_playable = @import("saturn/saturn_playable.zig");
+const saturn_release = @import("saturn/saturn_release.zig");
+const saturn_vfs = @import("saturn/saturn_vfs.zig");
+const zon = shared.zon_fmt;
 
 const protected_dirs = [_][]const u8{
     "kit/work/accepted",

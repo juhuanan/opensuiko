@@ -298,135 +298,135 @@ pub fn register(
     _ = r.addTest(ui_media_tests, "src/menu/title.zig", &.{ "field", "s2_title_name_input", "save_slots", "clear_data", "gallery" }, false);
     compiler_tests.dependOn(ui_media_tests);
 
-    _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn_main.zig", &.{ "character_ids", "growth_content", "character_content" });
+    _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn/saturn_main.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" });
     const saturn_tests = b.step("test-saturn", "Run Sega Saturn disc, CUE, color, and asset extractor tests");
     r.addTests(saturn_tests, &.{
-        "src/compiler/saturn_color.zig",
-        "src/compiler/saturn_cue.zig",
-        "src/compiler/saturn_release.zig",
-        "src/compiler/saturn_vfs.zig",
-        "src/compiler/saturn_portraits.zig",
-        "src/compiler/saturn_vdp2.zig",
-        "src/compiler/saturn_ments.zig",
-        "src/compiler/saturn_audio.zig",
-        "src/compiler/saturn_mura.zig",
-        "src/compiler/saturn_world.zig",
-        "src/compiler/saturn_duels.zig",
-        "src/compiler/saturn_war.zig",
-        "src/compiler/saturn_video.zig",
-        "src/compiler/saturn_field.zig",
-        "src/compiler/saturn_services.zig",
-        "src/compiler/saturn_sfx.zig",
-        "src/compiler/saturn_extra_banks.zig",
-    }, &.{}, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_gameplay.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_war_rules.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_battle_data.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_world_data.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_monsters.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_engine_pack.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_playable.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
+        "src/compiler/saturn/saturn_color.zig",
+        "src/compiler/saturn/saturn_cue.zig",
+        "src/compiler/saturn/saturn_release.zig",
+        "src/compiler/saturn/saturn_vfs.zig",
+        "src/compiler/saturn/saturn_portraits.zig",
+        "src/compiler/saturn/saturn_vdp2.zig",
+        "src/compiler/saturn/saturn_ments.zig",
+        "src/compiler/saturn/saturn_audio.zig",
+        "src/compiler/saturn/saturn_mura.zig",
+        "src/compiler/saturn/saturn_world.zig",
+        "src/compiler/saturn/saturn_duels.zig",
+        "src/compiler/saturn/saturn_war.zig",
+        "src/compiler/saturn/saturn_video.zig",
+        "src/compiler/saturn/saturn_field.zig",
+        "src/compiler/saturn/saturn_services.zig",
+        "src/compiler/saturn/saturn_sfx.zig",
+        "src/compiler/saturn/saturn_extra_banks.zig",
+    }, &.{"compiler_shared"}, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_gameplay.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_war_rules.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_battle_data.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_world_data.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_monsters.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_engine_pack.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn/saturn_playable.zig", &.{ "compiler_shared", "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/package_host/saturn_package.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "tests/saturn_package_boot.zig", &.{"saturn_package"}, false);
     compiler_tests.dependOn(saturn_tests);
 
-    _ = r.addHostTool("compile-pc", "Inspect, verify, and extract 1998 Windows Suikoden PC assets", "suikoden-pc-compiler", "src/compiler/pc_main.zig", &.{});
+    _ = r.addHostTool("compile-pc", "Inspect, verify, and extract 1998 Windows Suikoden PC assets", "suikoden-pc-compiler", "src/compiler/pc/pc_main.zig", &.{"compiler_shared"});
     const pc_tests = b.step("test-pc", "Run pure-Zig Suikoden PC decoder and asset-pack tests");
     r.addTests(pc_tests, &.{
-        "src/compiler/pc_szdd.zig",
-        "src/compiler/pc_z2.zig",
-        "src/compiler/pc_is3.zig",
-        "src/compiler/pc_iso.zig",
-        "src/compiler/pc_avi.zig",
-        "src/compiler/pc_text.zig",
-        "src/compiler/pc_dat.zig",
-        "src/compiler/pc_datadll.zig",
-        "src/compiler/pc_area_dll.zig",
-        "src/compiler/pc_world_map.zig",
-        "src/compiler/pc_pack.zig",
-        "src/compiler/pc_s2_journey.zig",
-    }, &.{}, false);
+        "src/compiler/pc/pc_szdd.zig",
+        "src/compiler/pc/pc_z2.zig",
+        "src/compiler/pc/pc_is3.zig",
+        "src/compiler/pc/pc_iso.zig",
+        "src/compiler/pc/pc_avi.zig",
+        "src/compiler/pc/pc_text.zig",
+        "src/compiler/pc/pc_dat.zig",
+        "src/compiler/pc/pc_datadll.zig",
+        "src/compiler/pc/pc_area_dll.zig",
+        "src/compiler/pc/pc_world_map.zig",
+        "src/compiler/pc/pc_pack.zig",
+        "src/compiler/pc/pc_s2_journey.zig",
+    }, &.{"compiler_shared"}, false);
     compiler_tests.dependOn(pc_tests);
 
-    _ = r.addHostTool("compile-psp", "Inspect, verify, and extract PSP Genso Suikoden I & II assets", "suikoden-psp-compiler", "src/compiler/psp_main.zig", &.{});
+    _ = r.addHostTool("compile-psp", "Inspect, verify, and extract PSP Genso Suikoden I & II assets", "suikoden-psp-compiler", "src/compiler/psp/psp_main.zig", &.{"compiler_shared"});
     const psp_tests = b.step("test-psp", "Run pure-Zig PSP Genso Suikoden I & II decoder and asset extractor tests");
     r.addTests(psp_tests, &.{
-        "src/compiler/psp_iso.zig",
-        "src/compiler/psp_text.zig",
-        "src/compiler/psp_graphics.zig",
-        "src/compiler/psp_s2_graphics.zig",
-        "src/compiler/psp_s2_rooms.zig",
-        "src/compiler/psp_s1_journey.zig",
-        "src/compiler/psp_s2_journey.zig",
-        "src/compiler/psp_audio.zig",
-        "src/compiler/psp_mwo3.zig",
-        "src/compiler/psp_rooms.zig",
+        "src/compiler/psp/psp_iso.zig",
+        "src/compiler/psp/psp_text.zig",
+        "src/compiler/psp/psp_graphics.zig",
+        "src/compiler/psp/psp_s2_graphics.zig",
+        "src/compiler/psp/psp_s2_rooms.zig",
+        "src/compiler/psp/psp_s1_journey.zig",
+        "src/compiler/psp/psp_s2_journey.zig",
+        "src/compiler/psp/psp_audio.zig",
+        "src/compiler/psp/psp_mwo3.zig",
+        "src/compiler/psp/psp_rooms.zig",
         "src/core/viewport.zig",
         "src/saves/clear_data.zig",
-    }, &.{}, false);
+    }, &.{"compiler_shared"}, false);
     _ = r.addTest(psp_tests, "src/menu/gallery.zig", &.{"clear_data"}, false);
     _ = r.addTest(psp_tests, "src/package_host/psp_package.zig", &.{ "zon_load", "gallery", "viewport" }, false);
     _ = r.addTest(psp_tests, "tests/psp_package_boot.zig", &.{ "psp_package", "pause_menu" }, false);
     _ = r.addTest(psp_tests, "src/platform_recovery/display.zig", &.{"pause_menu"}, false);
     compiler_tests.dependOn(psp_tests);
 
-    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_level_growth", "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
+    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2/s2_main.zig", &.{ "compiler_shared", "s2_level_growth", "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
     const install_tests = b.step("test-install", "Run unified installer CLI unit tests");
     _ = r.addTest(install_tests, "src/compiler/install_main.zig", install_deps, false);
     compiler_tests.dependOn(install_tests);
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{
-        "src/compiler/s2_release.zig",
-        "src/compiler/s2_battle_encounters.zig",
-        "src/compiler/s2_battle_sources.zig",
-        "src/compiler/s2_combat_feedback.zig",
-        "src/compiler/s2_battle_continuation.zig",
-        "src/compiler/s2_battle_menu_source.zig",
+        "src/compiler/s2/s2_release.zig",
+        "src/compiler/s2/s2_battle_encounters.zig",
+        "src/compiler/s2/s2_battle_sources.zig",
+        "src/compiler/s2/s2_combat_feedback.zig",
+        "src/compiler/s2/s2_battle_continuation.zig",
+        "src/compiler/s2/s2_battle_menu_source.zig",
         "src/compiler/s2_lzss.zig",
-        "src/compiler/s2_japanese_text.zig",
-        "src/compiler/s2_text.zig",
-        "src/compiler/s2_tables.zig",
-        "src/compiler/s2_play.zig",
-        "src/compiler/s2_area.zig",
-        "src/compiler/s2_duels.zig",
-        "src/compiler/s2_audio.zig",
-        "src/compiler/s2_world.zig",
-        "src/compiler/s2_war.zig",
-        "src/compiler/s2_kdt2.zig",
-        "src/compiler/s2_event_vm.zig",
-        "src/compiler/s2_campaign_compiler.zig",
-        "src/compiler/s2_campaign_routes.zig",
-        "src/compiler/s2_opcode_coverage.zig",
-        "src/compiler/s2_retail_start.zig",
-        "src/compiler/s2_title_logo.zig",
-        "src/compiler/s2_field_package.zig",
-        "src/compiler/s2_campaign_export.zig",
-    }, &.{ "s2_ordinary_formations", "s2_war_plan", "s2_field_isa", "s2_program_args" }, false);
+        "src/compiler/s2/s2_japanese_text.zig",
+        "src/compiler/s2/s2_text.zig",
+        "src/compiler/s2/s2_tables.zig",
+        "src/compiler/s2/s2_play.zig",
+        "src/compiler/s2/s2_area.zig",
+        "src/compiler/s2/s2_duels.zig",
+        "src/compiler/s2/s2_audio.zig",
+        "src/compiler/s2/s2_world.zig",
+        "src/compiler/s2/s2_war.zig",
+        "src/compiler/s2/s2_kdt2.zig",
+        "src/compiler/s2/s2_event_vm.zig",
+        "src/compiler/s2/s2_campaign_compiler.zig",
+        "src/compiler/s2/s2_campaign_routes.zig",
+        "src/compiler/s2/s2_opcode_coverage.zig",
+        "src/compiler/s2/s2_retail_start.zig",
+        "src/compiler/s2/s2_title_logo.zig",
+        "src/compiler/s2/s2_field_package.zig",
+        "src/compiler/s2/s2_campaign_export.zig",
+    }, &.{ "compiler_shared", "s2_ordinary_formations", "s2_war_plan", "s2_field_isa", "s2_program_args" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_field_isa/s2_opcode_walk.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_program_args.zig", &.{"s2_field_isa"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_opcode_support.zig", &.{"s2_program_args"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_opcode_support.zig", &.{ "compiler_shared", "s2_program_args" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_actor_effects.zig", &.{"s2_field_isa"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_actor_effect_art.zig", &.{ "s2_program_args", "s2_duel_wire" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_actor_effect_art.zig", &.{ "compiler_shared", "s2_program_args", "s2_duel_wire" }, false);
     _ = r.addTest(s2_tests, "src/s2/s2_actor_effect_lifecycle.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/s2/s2_actor_effect_pose.zig", &.{"s2_program_args"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_camera_pan.zig", &.{"s2_field_isa"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_direct_motion_source_test.zig", &.{}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_direct_motion_source_test.zig", &.{"compiler_shared"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_actor_paths.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_program_calls.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_service_programs.zig", &.{ "s2_program_args", "s2_field_isa" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_service_programs.zig", &.{ "compiler_shared", "s2_program_args", "s2_field_isa" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_party_in.zig", &.{}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_party_in_source.zig", &.{"s2_program_args"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_party_in_source.zig", &.{ "compiler_shared", "s2_program_args" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_actor_names.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_party_faces.zig", &.{}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_party_faces.zig", &.{ "s2_program_args", "s2_duel_wire" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_party_faces.zig", &.{ "compiler_shared", "s2_program_args", "s2_duel_wire" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_title_name_input.zig", &.{"s2_actor_names"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_title_name_keys.zig", &.{"s2_start_party"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_name_source.zig", &.{ "s2_start_party", "s2_roster" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_title_name_keys.zig", &.{ "compiler_shared", "s2_start_party" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_name_source.zig", &.{ "compiler_shared", "s2_start_party", "s2_roster" }, false);
     _ = r.addTest(s2_tests, "src/s2/s2_party_in_worker.zig", &.{ "s2_actor_names", "field", "s2_program_args", "party_session" }, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_field_programs.zig", &.{"s2_program_args"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_route_defaults.zig", &.{"s2_campaign_graph"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_field_programs.zig", &.{ "compiler_shared", "s2_program_args" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_route_defaults.zig", &.{ "compiler_shared", "s2_campaign_graph" }, false);
     _ = r.addTest(s2_tests, "src/journey/s2_random_custody.zig", &.{ "s2_field_frame_random", "s2_event_runtime", "s2_start_party", "battle" }, true);
     _ = r.addTest(s2_tests, "src/journey/s2_field_growth.zig", &.{ "s2_level_growth", "s2_event_runtime", "journey_roster", "s2_start_party", "battle" }, true);
     _ = r.addTest(s2_tests, "src/s2/s2_minigames.zig", &.{"field"}, false);
@@ -434,23 +434,23 @@ pub fn register(
     _ = r.addTest(s2_tests, "src/content/s2_field_frame_random.zig", &.{"battle_rules"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_random_origin.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_field_random_room.zig", &.{}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_random_origin_source.zig", &.{"s2_start_party"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_field_random_source.zig", &.{"s2_program_args"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_level_growth_source.zig", &.{"s2_level_growth"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_random_origin_source.zig", &.{ "compiler_shared", "s2_start_party" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_field_random_source.zig", &.{ "compiler_shared", "s2_program_args" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_level_growth_source.zig", &.{ "compiler_shared", "s2_level_growth" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_level_sites.zig", &.{"s2_field_isa"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_start_party.zig", &.{ "s2_roster", "s2_level_growth", "s2_start_party", "s2_ordinary_formations" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_start_party.zig", &.{ "compiler_shared", "s2_roster", "s2_level_growth", "s2_start_party", "s2_ordinary_formations" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_route_meaning.zig", &.{}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_character_catalogue.zig", &.{ "s2_roster", "s2_roster_sites" }, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_tablet_source.zig", &.{"s2_roster"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_roster_sites.zig", &.{"s2_roster_sites"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_character_catalogue.zig", &.{ "compiler_shared", "s2_roster", "s2_roster_sites" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_tablet_source.zig", &.{ "compiler_shared", "s2_roster" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_roster_sites.zig", &.{ "compiler_shared", "s2_roster_sites" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_roster_sites.zig", &.{ "s2_campaign_scope", "zon_load" }, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_item_catalogue.zig", &.{"s2_item_catalogue"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_duel_program.zig", &.{"s2_duel_wire"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_war_scenarios.zig", &.{ "s2_war_plan", "war" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_item_catalogue.zig", &.{ "compiler_shared", "s2_item_catalogue" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_duel_program.zig", &.{ "compiler_shared", "s2_duel_wire" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2/s2_war_scenarios.zig", &.{ "compiler_shared", "s2_war_plan", "war" }, false);
     compiler_tests.dependOn(s2_tests);
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
-    _ = r.addTest(s2_slice_tests, "src/compiler/s2_spell_vfx.zig", &.{}, false);
+    _ = r.addTest(s2_slice_tests, "src/compiler/s2/s2_spell_vfx.zig", &.{"compiler_shared"}, false);
     _ = r.addTest(s2_slice_tests, "src/field/s1_story_runtime.zig", &.{ "field", "zon_load" }, false);
     _ = r.addTest(s2_slice_tests, "src/battle/battle_script.zig", &.{}, false);
     _ = r.addTest(s2_slice_tests, "src/s2/s2_event_runtime.zig", &.{ "s2_actor_names", "s2_roster", "field", "validation", "zon_load", "s2_program_args" }, false);
