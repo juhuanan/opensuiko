@@ -1,17 +1,17 @@
 //! Field pause menu state machine, root navigation, and facility dispatch.
 const std = @import("std");
-pub const title = @import("title.zig");
-pub const content_path = @import("content_path.zig");
+pub const title = @import("menu/title.zig");
+pub const content_path = @import("core/content_path.zig");
 const field = @import("field");
 const battle = @import("battle");
 pub const tablet = @import("hq").tablet;
 
-pub const controller = @import("controller.zig");
+pub const controller = @import("menu/controller.zig");
 /// The controller module is shared with the platform recovery layer;
 /// these aliases let that module name the existing types without owning a
 /// second copy of the file.
 pub const Output = controller.Output;
-pub const save_slots = @import("saves/save_slots.zig");
+pub const save_slots = @import("save_slots");
 pub const settings = @import("settings");
 pub const clear_data = @import("clear_data");
 pub const gallery = @import("gallery");

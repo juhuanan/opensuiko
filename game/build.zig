@@ -70,11 +70,11 @@ pub fn build(b: *std.Build) !void {
     // Compile the native runtime and views during headless checks without executing a window loop.
     if (r.test_file == null and r.test_filter == null) test_step.dependOn(&journey_exe.step);
 
-    _ = r.addHostTool("prepare-layout", "Ensure local work directories and compatibility aliases", "prepare-layout", "src/prepare_layout.zig", &.{});
+    _ = r.addHostTool("prepare-layout", "Ensure local work directories and compatibility aliases", "prepare-layout", "src/tools/prepare_layout.zig", &.{});
     const party_package_exe = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "character_ids", "field", "party_content", "character_content", "item_tables_content", "preparation_content" });
-    _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
-    _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
-    _ = r.addTest(test_step, "src/shader_plugins.zig", &.{"builtin_shaders"}, false);
+    _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/tools/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
+    _ = r.addTest(test_step, "src/tools/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
+    _ = r.addTest(test_step, "src/core/shader_plugins.zig", &.{"builtin_shaders"}, false);
 
     const replay_deps = &.{ "journey", "battle", "field", "field_events", "zon_load" };
     _ = r.addTest(test_step, "tests/simulation_replay.zig", replay_deps, false);

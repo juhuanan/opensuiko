@@ -16,7 +16,7 @@ pub fn register(
 ) void {
     // Core, world, and domain test suites.
     _ = r.addTest(test_step, "src/journey/journey_frame/clock.zig", &.{}, false);
-    _ = r.addTest(test_step, "src/fixed_q12.zig", &.{}, false);
+    _ = r.addTest(test_step, "src/core/fixed_q12.zig", &.{}, false);
     const world_filter = b.option([]const u8, "world-test-filter", "Run matching world tests only");
     const world_test_deps: []const []const u8 = &.{ "world", "field", "world_field", "world_battle", "battle", "world_view", "field_events", "party_session", "party_data", "route_transitions", "travel_modes", "travel_checkpoint", "route_data", "journey", "pause_menu", "campaign_policies", "combat_session", "character", "zon_load" };
     const world_tests = b.addTest(.{
@@ -148,12 +148,12 @@ pub fn register(
 
     const compiler_tests = b.step("test-compiler", "Run native compiler unit and fixture tests without rebuilding assets");
     const field_wire_tests = b.step("test-native-field", "Check a small typed field packet and its program references");
-    _ = r.addTest(field_wire_tests, "src/content_identity.zig", &.{}, false);
-    _ = r.addTest(compiler_tests, "src/zon_load.zig", &.{}, false);
-    _ = r.addTest(compiler_tests, "src/validation.zig", &.{}, false);
+    _ = r.addTest(field_wire_tests, "src/core/content_identity.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/core/zon_load.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/core/validation.zig", &.{}, false);
     _ = r.addTest(field_wire_tests, "tests/native_field_contract.zig", &.{ "field_events", "zon_load" }, false);
     compiler_tests.dependOn(field_wire_tests);
-    _ = r.addTest(compiler_tests, "src/prepare_layout.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/tools/prepare_layout.zig", &.{}, false);
     r.addTests(compiler_tests, &.{
         "src/compiler/cli_paths.zig",
         "src/compiler/rgba_png.zig",
@@ -295,7 +295,7 @@ pub fn register(
         "src/compiler/portrait_art.zig",
         "src/compiler/ending_source.zig",
     }, &.{}, false);
-    _ = r.addTest(ui_media_tests, "src/title.zig", &.{ "field", "s2_title_name_input", "clear_data", "gallery" }, false);
+    _ = r.addTest(ui_media_tests, "src/menu/title.zig", &.{ "field", "s2_title_name_input", "save_slots", "clear_data", "gallery" }, false);
     compiler_tests.dependOn(ui_media_tests);
 
     _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn_main.zig", &.{ "character_ids", "growth_content", "character_content" });
@@ -362,10 +362,10 @@ pub fn register(
         "src/compiler/psp_audio.zig",
         "src/compiler/psp_mwo3.zig",
         "src/compiler/psp_rooms.zig",
-        "src/viewport.zig",
+        "src/core/viewport.zig",
         "src/saves/clear_data.zig",
     }, &.{}, false);
-    _ = r.addTest(psp_tests, "src/gallery.zig", &.{"clear_data"}, false);
+    _ = r.addTest(psp_tests, "src/menu/gallery.zig", &.{"clear_data"}, false);
     _ = r.addTest(psp_tests, "src/package_host/psp_package.zig", &.{ "zon_load", "gallery", "viewport" }, false);
     _ = r.addTest(psp_tests, "tests/psp_package_boot.zig", &.{ "psp_package", "pause_menu" }, false);
     _ = r.addTest(psp_tests, "src/platform_recovery/display.zig", &.{"pause_menu"}, false);
@@ -451,7 +451,7 @@ pub fn register(
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
     _ = r.addTest(s2_slice_tests, "src/compiler/s2_spell_vfx.zig", &.{}, false);
-    _ = r.addTest(s2_slice_tests, "src/s1_story_runtime.zig", &.{ "field", "zon_load" }, false);
+    _ = r.addTest(s2_slice_tests, "src/field/s1_story_runtime.zig", &.{ "field", "zon_load" }, false);
     _ = r.addTest(s2_slice_tests, "src/battle/battle_script.zig", &.{}, false);
     _ = r.addTest(s2_slice_tests, "src/s2/s2_event_runtime.zig", &.{ "s2_actor_names", "s2_roster", "field", "validation", "zon_load", "s2_program_args" }, false);
     _ = r.addTest(s2_slice_tests, "tests/s2_ordinary_enemy_contact.zig", &.{ "battle", "battle_camera", "battle_rules", "party_session", "s2_ordinary_formations", "s2_status_vram" }, false);
